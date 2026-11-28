@@ -2868,10 +2868,17 @@ mod tests {
         state.click(Click::Pick(at("c.mov"), false, grid));
         assert_eq!(state.picked, [at("b.mov"), at("d.mov")]);
         state.click(Click::Pick(at("a.mov"), false, grid));
+        // control + E and the export button under the metadata export them in the same order
+        assert_eq!(state.export_files(), [at("a.mov"), at("b.mov"), at("d.mov")]);
         state.click(Click::OpenPicked);
         assert!(matches!(&state.chosen, Some(Chosen::PlayFiles(files)) if *files == [at("a.mov"), at("b.mov"), at("d.mov")]));
         state.click(Click::Card(at("c.mov")));
         assert!(state.picked.is_empty());
+        // with none picked, the one selected; and export opens the panel on them, reading nothing
+        assert_eq!(state.export_files(), [at("c.mov")]);
+        state.click(Click::Export(state.export_files()));
+        assert!(matches!(&state.chosen, Some(Chosen::Export(files)) if *files == [at("c.mov")]));
+        assert!(!state.asked.contains(&at("c.mov")), "nothing read for it");
     }
 
     fn listed_entry(folder: &Path, name: &str, kind: Kind) -> Entry {

@@ -19,8 +19,10 @@ use std::path::{Path, PathBuf};
 const STOPS: [Stop; 5] = [Stop::Smallest, Stop::Small, Stop::Balanced, Stop::High, Stop::Highest];
 /// the sidebar's rows: 12.5 type in 26, 1 apart (sheet 10 sets them 2 tighter than settings', for its fourteen)
 const ITEM: f32 = 26.0;
-/// the prompt at a close, and the picture behind it darkened as behind a panel
+/// the prompt at a close: 400 across, as high as its padding, its title (15 type) and its buttons 18 under it; and the
+/// picture behind it darkened as behind a panel
 const PROMPT: f32 = 400.0;
+const PROMPT_HIGH: f32 = 20.0 + 19.0 + 6.0 + 12.0 + 30.0 + 20.0;
 const SHADE: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 153);
 
 /// what the panel is on and what its rows ask for, while it is up
@@ -629,8 +631,8 @@ impl Ui {
             ui.allocate_exact_size(full.size(), Sense::click());
             ui.painter().rect_filled(Rect::from_min_max(Pos2::new(full.left(), full.top() + STRIP), full.max), 0.0, SHADE);
             let said = if running == 1 { "1 export is running".to_string() } else { format!("{running} exports are running") };
-            // its padding, the title, the note, and the buttons 12 under it
-            let rect = Rect::from_center_size(full.center(), Vec2::new(PROMPT, 20.0 + 19.0 + 6.0 + 16.1 + 6.0 + 12.0 + 30.0 + 20.0)).round();
+            // its padding, the title, and the buttons 18 under it
+            let rect = Rect::from_center_size(full.center(), Vec2::new(PROMPT, PROMPT_HIGH)).round();
             let painter = ui.painter().clone();
             painter.add(egui::Shadow { offset: [0, 10], blur: 28, spread: 0, color: Color32::from_black_alpha(128) }.as_shape(rect, 0.0));
             painter.rect_filled(rect, 0.0, SOLID);
@@ -640,7 +642,6 @@ impl Ui {
             let title = painter.layout_no_wrap(said, font("sans-semibold", 15.0), FG);
             let (at, _) = inside.allocate_exact_size(title.size(), Sense::hover());
             painter.galley(at.min, title, FG);
-            widgets::note(&mut inside, "a file that is stopped is not finished.");
             inside.add_space(12.0);
             answer = widgets::confirm(&mut inside, "close-prompt", "keep exporting", "stop them and close");
         });
@@ -799,10 +800,11 @@ fn draw_line(ui: &mut egui::Ui, rows: &mut Rows, line: Line, form: &mut Form, s:
         Line::BitRate => {
             let shown = spec.advanced.bit_rate.or(plan.and_then(|plan| plan.bit_rate)).map_or_else(String::new, mb);
             let note = if spec.advanced.bit_rate.is_some() { "in place of the quality" } else { "off: the quality decides it" };
+            // the field left as it was asks for nothing: clicking into it and out would change the preset
             match rows.row(ui, "bit-rate", "or a bit rate", panel::words(note), &[Part::Field(shown.clone(), "Mb/s", 40.0, panel::number), Part::Switch(spec.advanced.bit_rate.is_some())]) {
-                Some((0, Got::Typed(to))) => spec.advanced.bit_rate = to.parse::<f64>().ok().filter(|m| *m > 0.0).map(|m| (m * 1e6) as u64).or(spec.advanced.bit_rate),
+                Some((0, Got::Typed(to))) if to != shown => spec.advanced.bit_rate = to.parse::<f64>().ok().filter(|m| *m > 0.0).map(|m| (m * 1e6) as u64).or(spec.advanced.bit_rate),
                 Some((1, _)) if spec.advanced.bit_rate.is_some() => spec.advanced.bit_rate = None,
-                Some((1, _)) => spec.advanced.bit_rate = shown.parse::<f64>().ok().map(|m| (m * 1e6) as u64),
+                Some((1, _)) => spec.advanced.bit_rate = figured(ui, &shown, "bit-rate-0"),
                 _ => {}
             }
         }
@@ -828,11 +830,11 @@ fn draw_line(ui: &mut egui::Ui, rows: &mut Rows, line: Line, form: &mut Form, s:
             let parts = [Part::Choices(&["same", "half", "quarter"], lit), Part::Field(now_w.to_string(), "", 40.0, panel::number), Part::Words("×".to_string()), Part::Field(now_h.to_string(), "px", 40.0, panel::number)];
             let to = match rows.row(ui, "size", "size", Some(Note::Words(&note)), &parts) {
                 Some((0, Got::Chose(i))) => Some(sizes[i]),
-                Some((1, Got::Typed(typed))) => typed.parse::<f32>().ok().map(|to| {
+                Some((1, Got::Typed(typed))) if typed != now_w.to_string() => typed.parse::<f32>().ok().map(|to| {
                     let to = even(to.round() as u32);
                     (to, if form.keep_shape { even((to as f32 * h as f32 / w.max(1) as f32).round() as u32) } else { now_h })
                 }),
-                Some((3, Got::Typed(typed))) => typed.parse::<f32>().ok().map(|to| {
+                Some((3, Got::Typed(typed))) if typed != now_h.to_string() => typed.parse::<f32>().ok().map(|to| {
                     let to = even(to.round() as u32);
                     (if form.keep_shape { even((to as f32 * w as f32 / h.max(1) as f32).round() as u32) } else { now_w }, to)
                 }),
@@ -866,14 +868,24 @@ fn draw_line(ui: &mut egui::Ui, rows: &mut Rows, line: Line, form: &mut Form, s:
             let shown = spec.fit_under.or(plan.and_then(|plan| plan.bytes)).map_or_else(String::new, |bytes| figure(bytes as f64 / 1e6));
             let note = if spec.fit_under.is_some() { "the bit rate is worked out from the length" } else { "off: the file is as large as the quality makes it" };
             match rows.row(ui, "fit-under", "fit under a size", panel::words(note), &[Part::Field(shown.clone(), "MB", 46.0, panel::number), Part::Switch(spec.fit_under.is_some())]) {
-                Some((0, Got::Typed(to))) => spec.fit_under = to.parse::<f64>().ok().filter(|m| *m > 0.0).map(|m| (m * 1e6) as u64).or(spec.fit_under),
+                Some((0, Got::Typed(to))) if to != shown => spec.fit_under = to.parse::<f64>().ok().filter(|m| *m > 0.0).map(|m| (m * 1e6) as u64).or(spec.fit_under),
                 Some((1, _)) if spec.fit_under.is_some() => spec.fit_under = None,
-                Some((1, _)) => spec.fit_under = shown.parse::<f64>().ok().map(|m| (m * 1e6) as u64),
+                Some((1, _)) => spec.fit_under = figured(ui, &shown, "fit-under-0"),
                 _ => {}
             }
         }
     }
     false
+}
+
+/// a switch turned on beside a field of millions (Mb/s, MB): the figure the field shows, the plan's, or with none the
+/// field takes the keys for one to be typed, as no figure is made up for it. `field` is the field's name in its row
+fn figured(ui: &egui::Ui, shown: &str, field: &str) -> Option<u64> {
+    let figure = shown.parse::<f64>().ok().filter(|m| *m > 0.0).map(|m| (m * 1e6) as u64);
+    if figure.is_none() {
+        ui.memory_mut(|memory| memory.request_focus(ui.scope_id().with(field).with("edit")));
+    }
+    figure
 }
 
 /// a platform's name, as its sound row says it asks
@@ -1020,6 +1032,16 @@ mod tests {
         (panel.right() - 20.0, panel.top() + HEAD + 2.0 + 98.1 + 48.65 * i as f32 + 24.3)
     }
 
+    /// the page wheeled down as far as it goes, the pointer on it at `at`: egui eases a scroll, so it is given time
+    fn wheel_down(ui: &mut Ui, on: &Screen, at: (f32, f32)) {
+        drive_on(ui, on, &[(at.0, at.1, None)]);
+        ui.wheel(-40);
+        for i in 0..12 {
+            drive_on(ui, on, &[(at.0, at.1 + (i % 2) as f32, None)]);
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
+    }
+
     /// the export button, at the foot's right
     fn button(ui: &Ui) -> (f32, f32) {
         let panel = ui.panel.as_ref().unwrap().rect;
@@ -1151,6 +1173,119 @@ mod tests {
         assert_eq!(form(&ui).spec.advanced, Advanced::default());
     }
 
+    /// from the browser (its right-click menu's export, its button under the metadata, control + E over it): the
+    /// panel on the videos picked there exports them, with no trim, and its button says how many
+    #[test]
+    fn the_browser_exports_the_videos_picked_there() {
+        let files = vec![std::env::temp_dir().join("a.mov"), std::env::temp_dir().join("b.mov")];
+        let browsing = Screen { tabs: vec!["browser"], clip: None, browsing: true, ..screen(model(), &[]) };
+        let mut ui = Ui::new((1088, 612), 1.0, false, None, None);
+        ui.set_export_source(Some(source()));
+        ui.export_on(Page::Preset(ui.export_preset), Some(files.clone()));
+        drive_on(&mut ui, &browsing, &[(5.0, 5.0, None), (6.0, 5.0, None)]);
+        assert_eq!(form(&ui).files.as_deref(), Some(&files[..]));
+        let go = button(&ui);
+        assert_eq!(drive_on(&mut ui, &browsing, &click(go.0, go.1)), vec![Action::Export(fresh(Preset::Review, None, &DEFAULTS), files)]);
+    }
+
+    /// advanced's rows each change what export asks for: container, key frames, size (half, quarter, a width typed
+    /// with the shape kept), and in a fresh panel a bit rate (its switch on with no figure gives its field the keys),
+    /// the frame rate and fit under, the last two scrolled to; and on a platform, loudness. the rows' parts end at the
+    /// page's right less 11 for the scrollbar its long page has. format's rows are 25.5 under its name: container and
+    /// key frames' choices at their right ends, 40 high with no note, the others 48.65
+    #[test]
+    fn advanced_rows_set_what_export_asks_for() {
+        let on = screen(trimmed(), &[]);
+        let asked = |ui: &mut Ui, at: (f32, f32)| drive_on(ui, &on, &click(at.0, at.1));
+        // a field clicked, what it shows selected, and the text typed over it
+        let typed = |ui: &mut Ui, at: (f32, f32), text: &str| {
+            asked(ui, at);
+            ui.key(Key::A, keys::CTRL);
+            for c in text.chars() {
+                ui.char(c);
+            }
+            drive_on(ui, &on, &[(at.0, at.1, None)]);
+            ui.key(Key::Enter, keys::NONE);
+            drive_on(ui, &on, &[(at.0, at.1, None), (at.0, at.1, None)])
+        };
+        let advanced = |ui: &mut Ui| {
+            let panel = ui.panel.as_ref().unwrap().rect;
+            asked(ui, (panel.right() - 8.0 - 28.0 - 14.0 - 30.0 - 14.0 - 30.0, panel.top() + HEAD / 2.0));
+            assert!(form(ui).advanced);
+            (panel.right() - 20.0 - 11.0, panel.top() + HEAD + 2.0)
+        };
+        let mut ui = up(trimmed());
+        let (right, top) = advanced(&mut ui);
+        let (container, key_frames, size, keep) = (top + 25.5 + 20.0, top + 25.5 + 80.0 + 48.65 * 2.0 + 24.3, top + 25.5 + 80.0 + 48.65 * 3.0 + 25.5 + 24.3, top + 25.5 + 80.0 + 48.65 * 4.0 + 25.5 + 24.3);
+        asked(&mut ui, (right - 18.0, container));
+        assert_eq!(form(&ui).spec.advanced.container, Some(Container::Mov));
+        asked(&mut ui, (right - 14.0, key_frames));
+        assert_eq!(form(&ui).spec.advanced.all_key_frames, Some(true));
+        // along the size's choices, left of its fields (73, 6, the ×, 6, 56, 6): half and quarter of 1920 x 1080
+        let mut sizes = Vec::new();
+        for x in (0..30).map(|i| right - 170.0 - 6.0 * i as f32) {
+            asked(&mut ui, (x, size));
+            sizes.push(form(&ui).spec.advanced.size);
+        }
+        assert!(sizes.contains(&Some((960, 540))) && sizes.contains(&Some((480, 270))) && sizes.contains(&None), "{sizes:?}");
+        // a width typed, the shape kept: 1000 x 562.5, kept even
+        typed(&mut ui, (right - 73.0 - 6.0 - 8.0 - 6.0 - 28.0, size), "1000");
+        assert_eq!(form(&ui).spec.advanced.size, Some((1000, 562)));
+        asked(&mut ui, (right - 13.0, keep));
+        assert!(!form(&ui).keep_shape);
+        let go = button(&ui);
+        let export = asked(&mut ui, go);
+        let wanted = Advanced { container: Some(Container::Mov), size: Some((1000, 562)), all_key_frames: Some(true), ..Advanced::default() };
+        assert!(matches!(&export[..], [Action::Export(spec, _)] if spec.advanced == wanted), "{export:?}");
+
+        // a bit rate: on, with no figure the plan gives, its field takes the keys; typed, it is in place of the quality
+        let mut ui = up(trimmed());
+        let (right, top) = advanced(&mut ui);
+        let bit_rate = top + 25.5 + 80.0 + 48.65 + 24.3;
+        asked(&mut ui, (right - 13.0, bit_rate));
+        assert!(ui.typing(), "the field has the keys");
+        for c in "12".chars() {
+            ui.char(c);
+        }
+        drive_on(&mut ui, &on, &[(5.0, 5.0, None)]);
+        ui.key(Key::Enter, keys::NONE);
+        drive_on(&mut ui, &on, &[(5.0, 5.0, None), (6.0, 5.0, None)]);
+        assert_eq!(form(&ui).spec.advanced.bit_rate, Some(12_000_000));
+        // the page's end: wheeled down as far as it goes, the frame rate and fit under. format is one row shorter
+        // now, with no quality: 25.5, 80, 48.65 twice; size 25.5 and 48.65 twice; time 25.5, the trim and the rate;
+        // sound 25.5 and its row; file 25.5 and fit under, notes and save to; and 8. the page shows 406 of it
+        let rows = |n: f32| 48.65 * n;
+        let length = 25.5 + 80.0 + rows(2.0) + 25.5 + rows(2.0) + 25.5 + rows(2.0) + 25.5 + rows(1.0) + 25.5 + rows(3.0) + 8.0;
+        wheel_down(&mut ui, &on, (right - 200.0, top + 200.0));
+        let scrolled = length - 406.0;
+        let rate = top + 25.5 + 80.0 + rows(2.0) + 25.5 + rows(2.0) + 25.5 + rows(1.0) + 24.3 - scrolled;
+        typed(&mut ui, (right - 40.0, rate), "30");
+        assert_eq!(form(&ui).spec.advanced.rate, Some((30, 1)));
+        let fit = top + length - 8.0 - rows(3.0) + 24.3 - scrolled;
+        asked(&mut ui, (right - 13.0, fit));
+        assert!(ui.typing(), "fit under's field has the keys");
+        for c in "50".chars() {
+            ui.char(c);
+        }
+        drive_on(&mut ui, &on, &[(5.0, 5.0, None)]);
+        ui.key(Key::Enter, keys::NONE);
+        drive_on(&mut ui, &on, &[(5.0, 5.0, None), (6.0, 5.0, None)]);
+        assert_eq!(form(&ui).spec.fit_under, Some(50_000_000));
+        assert!(changed(&form(&ui).spec));
+
+        // loudness, on a platform: youtube, under the copies, the rule, the four for work and the platforms' name
+        let mut ui = up(trimmed());
+        let panel = ui.panel.as_ref().unwrap().rect;
+        asked(&mut ui, (panel.left() + 60.0, panel.top() + 31.0 + 3.0 * 27.0 + 17.0 + 4.0 * 27.0 + 21.0 + 13.0));
+        assert_eq!(form(&ui).page, Page::Preset(Preset::YouTube));
+        let (right, top) = advanced(&mut ui);
+        let length = 25.5 + 80.0 + rows(3.0) + 25.5 + rows(2.0) + 25.5 + rows(2.0) + 25.5 + rows(2.0) + 25.5 + rows(3.0) + 8.0;
+        wheel_down(&mut ui, &on, (right - 200.0, top + 200.0));
+        let loudness = top + length - 8.0 - rows(3.0) - 25.5 - rows(1.0) + 24.3 - (length - 406.0);
+        asked(&mut ui, (right - 13.0, loudness));
+        assert!(form(&ui).spec.loudness, "loudness -14 lufs, on");
+    }
+
     /// control + E opens the panel (the player sends it to `open_export`), on the clip up with only the trim on;
     /// over settings it closes settings and goes on to open export; with export up it exports, as the button does.
     /// the player's right-click menu has the row, found by its name
@@ -1235,13 +1370,19 @@ mod tests {
         assert_eq!(asked(&mut ui, button(1)), vec![Action::CancelExport(2)]);
         assert_eq!(asked(&mut ui, button(2)), vec![Action::RemoveExport(3)]);
         assert_eq!(asked(&mut ui, (panel.right() - 20.0 - 10.0, panel.bottom() - FOOT / 2.0)), vec![Action::CancelAllExports]);
+        // the strip up with the pointer on it, once it has faded in: its button's gray meter, and no accent
         ui.panel = None;
-        let mut out = ui.run(&on);
-        out.textures.clear();
-        let mut out = ui.run(&on);
-        let colors: Vec<Color32> = std::mem::take(&mut out.primitives).into_iter().filter_map(|p| if let egui::epaint::Primitive::Mesh(mesh) = p.primitive { Some(mesh) } else { None }).flat_map(|mesh| mesh.vertices).map(|v| v.color).collect();
-        out.textures.clear();
-        assert!(!colors.contains(&super::super::ACCENT), "the accent on the strip");
+        let colors = |ui: &mut Ui| {
+            ui.pointer_move(400.0, 16.0);
+            let mut out = ui.run(&on);
+            out.textures.clear();
+            std::mem::take(&mut out.primitives).into_iter().filter_map(|p| if let egui::epaint::Primitive::Mesh(mesh) = p.primitive { Some(mesh) } else { None }).flat_map(|mesh| mesh.vertices).map(|v| v.color).collect::<Vec<Color32>>()
+        };
+        colors(&mut ui);
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let drawn = colors(&mut ui);
+        assert!(drawn.contains(&FILL), "the meter's gray");
+        assert!(!drawn.contains(&super::super::ACCENT), "the accent on the strip");
     }
 
     /// a row of the list says where it stands in plain words; amber is a fault in the source file alone
@@ -1286,8 +1427,7 @@ mod tests {
         drive_on(&mut ui, &on, &[(5.0, 5.0, None)]);
         // the buttons at the prompt's foot, right of its middle: stop them and close at the right
         let middle = Pos2::new(544.0, 306.0);
-        let height = 20.0 + 19.0 + 6.0 + 16.1 + 6.0 + 12.0 + 30.0 + 20.0;
-        let foot = (middle.y + height / 2.0).round() - 20.0 - 15.0;
+        let foot = (middle.y + PROMPT_HIGH / 2.0).round() - 20.0 - 15.0;
         assert_eq!(drive_on(&mut ui, &on, &click(middle.x + PROMPT / 2.0 - 20.0 - 20.0, foot)), vec![Action::CancelAllExports, Action::Close]);
         assert!(ui.may_close(2), "the close that follows goes through");
         assert!(!ui.may_close(1));
