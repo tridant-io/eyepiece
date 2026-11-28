@@ -4360,7 +4360,7 @@ pub(super) mod tests {
         use crate::media::meta::{Row, Tone};
         let row = |label, value: &str, tone| Row { label, value: value.to_string(), tone };
         let meta = Meta { groups: vec![vec![row("codec", "hap q", Tone::Plain), row("size", "1920 × 1080", Tone::Plain)], vec![row("audio", "0.5 s longer than the picture", Tone::Fault), row("timecode", "none in file", Tone::Assumed)]] };
-        let screen = Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), clip: Some(Model { facts: Facts::Ready(&meta), ..model() }), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS };
+        let screen = Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(Model { facts: Facts::Ready(&meta), ..model() }), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS };
         let mut ui = Ui::new((640, 360), 1.0, false, None, None);
         ui.toggle_facts();
         // a pass for the panel to be laid out, and one for it to stand where it does
@@ -4417,7 +4417,7 @@ pub(super) mod tests {
         // a box at the picture's left, clear of the panel at the window's right: its left side 162.5 across
         let mut marks = Marks::default();
         marks.add(0, None, Mark { shape: Shape::Rectangle((4.0, 36.0), (14.0, 46.0)), ink: INKS[0] }, 1, 1);
-        let screen = Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), clip: Some(Model { facts: Facts::Ready(&meta), marks: Some(&marks), ..model() }), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS };
+        let screen = Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(Model { facts: Facts::Ready(&meta), marks: Some(&marks), ..model() }), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS };
         let mut ui = Ui::new((640, 360), 1.0, false, None, None);
         ui.toggle_facts();
         ui.toggle_markup();
