@@ -1342,13 +1342,12 @@ impl Ui {
             if opened {
                 self.commands_find.clear();
             }
-            let (has_trim, marks) = (trimmed(model).is_some(), self.mark_selected());
-            let (drawn, chosen) = keys::menu(ui, at, room, self.commands_rect, opened, &mut self.commands_find, !framed(model), model.held.is_some(), (has_trim, model.copy_notes, marks));
+            let marks = self.mark_selected();
+            let (drawn, chosen) = keys::menu(ui, at, room, self.commands_rect, opened, &mut self.commands_find, !framed(model), model.held.is_some(), (model.copy_notes, marks));
             self.commands_rect = drawn;
             if let Some(chosen) = chosen {
                 actions.push(match chosen {
                     keys::Chosen::Key(key, mods) => Action::Key(key, mods),
-                    keys::Chosen::Unkeyed(keys::Unkeyed::SaveWithoutSound) => Action::Save { trim: has_trim, sound: false, replace: false },
                     keys::Chosen::Unkeyed(keys::Unkeyed::CopyNotes) => Action::CopyNotes(!model.copy_notes),
                 });
                 self.commands = None;

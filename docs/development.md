@@ -232,7 +232,7 @@ stills and sequences have only been opened as the small files made for the tests
 
 ### the keys
 
-- the table of keys, the right-click menu and the tooltips are read from one list (`src/ui/keys.rs`), so they say the same; a command chosen in the menu goes the way its key does, but for save without sound, which has no key (none free says it). the arrows are not in the type the player carries, so the left and right arrow keys are named in words ("shift left").
+- the table of keys, the right-click menu and the tooltips are read from one list (`src/ui/keys.rs`), so they say the same; a command chosen in the menu goes the way its key does, but for the notes' switch for a copy, which has no key (none free says it). the arrows are not in the type the player carries, so the left and right arrow keys are named in words ("shift left").
 
 ## macOS
 
