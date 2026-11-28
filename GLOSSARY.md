@@ -108,6 +108,18 @@ _Avoid_: manifest alone (cargo's is Cargo.toml), checksums, SHA256SUMS
 what the update does with a download that failed: renamed `<name>.failed` in the update's folder, which only that file's next failure replaces. (until 0.3.0 the update also set aside each installed file it replaced, as `<name>.old-<version>`; the installer does that work now, adr 0008.)
 _Avoid_: backup, deleted, moved to trash
 
+**export**:
+a new file made from a clip to a preset: a copy, made in the player with nothing re-encoded, or a re-encode, made by ffmpeg's program beside it (adr 0009, 0011). written beside the clip, or in a folder chosen, under a name of its own, never over a file, and logged on its clip in `eyepiece.yaml`. a saved trim is a copy too, made from the bar.
+_Avoid_: render, transcode, convert, output
+
+**preset**:
+one row of the export panel's list, which says what an export makes: its kind of file, codec, size, rate and quality. there are three groups: copies, re-encodes for work, and platforms.
+_Avoid_: profile (that is a codec's own: prores 422 hq, h.264 high), template, format
+
+**the exports list**:
+the exports asked for in this run, in the order asked, each waiting, running, done, canceled or failed. one runs on the graphics card and one on the cpu at a time, copies alongside. an export's name is held from the moment it joins.
+_Avoid_: queue, jobs, render queue, batch
+
 **panel**:
 settings or help, drawn inside the window over whatever is up: a sidebar of pages and the page, 760 × 500 at the design's scale. the picture behind darkens, the bar steps aside and the strip stays. esc, its close mark, its button on the strip or a press outside it closes it.
 _Avoid_: dialog, modal (the update's modal is another thing), window, preferences
@@ -119,3 +131,4 @@ _Avoid_: dialog, modal (the update's modal is another thing), window, preference
 - a **mark** is markup drawn on a clip, shown over its group's range. the two **markers** on the timebar are the trim's in point and out point, and are not marks; the thin **bars** over the track are the groups. a marker is dragged to move its point, and is still a marker: a **handle** is a corner of a selected mark's bounds.
 - a **trim** is the part of a clip that plays in loop one. a group's **range** is the frames its marks show on. shift with [ and ] set the trim's points, and a group's in and out only in markup mode with the group selected.
 - **panel** alone is settings or help. the code and the design also say "the metadata panel" for the file's facts over the bar: that one is always named in full.
+- a **preset** is a row of the export panel's list. a **profile** is a codec's own level (prores 422 hq, h.264 high), which a preset's quality stop may choose: prores' stops walk its profiles.

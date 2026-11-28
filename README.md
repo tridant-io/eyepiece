@@ -76,7 +76,7 @@ click or drag to go to a frame: while playing, play goes on from where you let g
 ### saving a trim
 
 - with a trim set, a **trim** button stands on the bar, left of the loop. its menu says what the trim keeps, saves it and clears it.
-- a copy moves the file's own frames and sound into a new file of the same kind: nothing is re-encoded. where every frame is a key frame (prores, hap, notchlc) it is exactly the trim, and the menu says nothing more. with long groups (h.264, hevc) it starts at the key frame at or before the in point, and where frames are stored out of order it can end a frame or two past the out point; the menu names the frame it starts on and how many frames it keeps. an exact cut of those needs an encode, which is not built yet. image sequences are not saved yet.
+- a copy moves the file's own frames and sound into a new file of the same kind: nothing is re-encoded. where every frame is a key frame (prores, hap, notchlc) it is exactly the trim, and the menu says nothing more. with long groups (h.264, hevc) it starts at the key frame at or before the in point, and where frames are stored out of order it can end a frame or two past the out point; the menu names the frame it starts on and how many frames it keeps. an exact cut of those needs a re-encode, which [export](#export) makes. image sequences are not saved yet.
 - **save new file** writes `<name>_trim.mov` beside the clip, never over a file: then `<name>_trim 2.mov`, and so on. **keep sound** off leaves the sound out: `<name>_trim_nosound.mov`.
 - **replace original…** asks first. the copy is written and checked, then the original goes to the recycle bin (the trash on macOS) and the copy takes its name, and the tab shows it. the original is never deleted: replace is not offered where it could not go to a bin (a network volume, which has none; a bin that is off, or smaller than the file; a drive whose bin Windows keeps no setting for), and Windows is stopped at anything it would delete rather than recycle. if the original cannot go, both are kept and the note says why.
 - **save the trim without sound**, in the right-click menu, copies the trim without its sound, or with no trim set the whole clip: `<name>_nosound.mov`. it has no key.
@@ -86,6 +86,22 @@ click or drag to go to a frame: while playing, play goes on from where you let g
 - it is fast: a whole 552 MB prores 422 hq clip without its sound took 0.78 s, written and on the disk, and 51 frames of it 0.30 s (measured on the Windows development machine, 2026-11-26, with the clip in the system's cache).
 - before it says saved, eyepiece reads the copy back its own way: its frames, how long they last, its timecode and its sound. if one is not what was asked, the note says what differs. a copy that fails or is stopped is kept as `<name>.failed`, never deleted.
 - a copy runs while you keep working. the note low in the window says how far it has got, and **stop** stops it. one copy is saved at a time.
+
+---
+
+### export
+
+- export makes new files from the clip up, or from the videos picked in the browser, to a preset. each goes beside its clip, or in a folder you choose, named for the preset: `wall_review.mp4`, then `wall_review 2.mp4`. nothing is written over, and the clip itself is only read.
+- **copies** are made in eyepiece, as a saved trim is, with nothing re-encoded: **same as source**, **remove audio**, and **sound alone**, the clip's sound decoded to a wav of 24-bit pcm.
+- **for work**: **h.264 for review**, fitted inside 1920 × 1080 and never enlarged, in mp4; **prores 422 hq** and **hap q for media servers**, in mov; and an **image sequence** of png, 16-bit from a clip deeper than 8 bits, in a folder named for the clip, each file numbered as the clip numbers its frames.
+- **platforms**: youtube, 9:16 (shorts, reels, tiktok: 1080 × 1920, cropped to fill at the part you choose, or the whole picture with bars), framerate.tv, x, facebook, linkedin and vimeo. each is an h.264 mp4 that starts playing before it has all arrived, with aac sound, at the clip's rate up to 60 frames a second. the quality slider's middle stop is the platform's own published bit rate: youtube's at 1080p is 8 Mb/s, 12 at 48 to 60 frames a second. x's **fit under** starts at 512 MB, and works the bit rate out from the length.
+- re-encodes run in ffmpeg's own program, which ships beside eyepiece, at a lower priority than the player. h.264 and hevc are made only by the graphics card's encoder (nvidia, intel, amd), apple's, or, where there is neither, windows' own, which makes baseline h.264 only; aac only by windows' or apple's own. so youtube's 384 kb/s of sound is 256 on windows and 320 on a mac. prores is apple's on a mac, ffmpeg's elsewhere. hap is not made on a mac yet.
+- the first export finds which encoders work here, with a one-frame encode of each, and keeps the answer until the graphics card, its driver or ffmpeg changes: 0.7 to 1.9 s on the windows development machine, 0.16 s on an m2 (measured 2026-11-27). eyepiece never does this at launch.
+- the exports run in the order asked, one on the graphics card and one on the cpu at a time, copies alongside. each says how far it has got and can be canceled. a new file is written as `<name>.partial.<ext>` and takes its own name only when it is whole; one canceled or failed leaves nothing behind, except an image sequence, whose frames so far stay in its `.partial` folder. when one is done, a note says so and offers to reveal it.
+- a re-encode of a trim is exactly the trim, and starts at its in frame's timecode. every export carries the clip's color tags; an hdr clip keeps its own, and youtube takes it as 10-bit hevc. **loudness** normalizes the sound to -14 lufs.
+- with notes on, the clip's groups of marks go with the new file as its own notes, as a saved trim's do. every export is logged on its clip in the folder's `eyepiece.yaml`, a re-encode with the ffmpeg command that made it.
+- closing the window while exports run asks first: stop them and close, or keep the window. an update's restart waits until none runs.
+- not yet: a trim of a clip whose frames do not all last the same (export the whole of it), a sequence with frames missing in the part exported, more than a re-encode's first sound track, an image sequence's alpha.
 
 ---
 
@@ -349,6 +365,7 @@ in the browser, letters select names instead of running commands:
 | **stills** | png, jpeg, tiff, tga, dpx, exr: one file, or a numbered sequence as one clip |
 | **sound** | the clip's own sound track |
 | **decoding** | hap on the GPU. h.264, hevc and vp9 on the GPU where it can, else in software. prores and notchlc in software. on macOS, h.264, hevc and prores 422 use the system's decoder |
+| **export** | copies of any of these. h.264 and hevc from the GPU's or the system's own encoder, prores, hap (not on macOS yet) and png sequences. sound as aac from the system, or as pcm |
 | **untested** | hap q alpha and hap alpha-only on real files. exr compressions other than none, rle and zip |
 | **not yet** | mxf, mpeg-ts and other containers that do not list their frames up front |
 
@@ -356,7 +373,7 @@ in the browser, letters select names instead of running commands:
 
 - **the update check is all eyepiece sends.** at most once a day it asks GitHub for the latest release's manifest, with only `eyepiece/<version>` as its user agent: no account, id, file name or setting. a switch in settings turns it off, and a release is downloaded only when you press **update**.
 - on a network volume, the browser reads only the folder's listing until you open a file or ask.
-- what eyepiece keeps stays on your machine: its settings file, the preview cache and your screenshots. your notes are saved beside the clips they are on, in each folder's `eyepiece.yaml`, and go where the folder goes; a setting keeps them on your machine instead. a trim you save is written beside its clip, and logged in that folder's `eyepiece.yaml`.
+- what eyepiece keeps stays on your machine: its settings file, the preview cache and your screenshots. your notes are saved beside the clips they are on, in each folder's `eyepiece.yaml`, and go where the folder goes; a setting keeps them on your machine instead. a trim you save, or an export, is written beside its clip unless you choose a folder, and logged in that folder's `eyepiece.yaml`. the encoders the first export found are kept in eyepiece's own cache folder.
 
 ## build from source
 
