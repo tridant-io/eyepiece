@@ -26,6 +26,7 @@ use crate::preview::make::Pictures;
 use crate::preview::spare::Seam;
 use crate::view::{Guides, Look};
 use egui::text::{LayoutJob, TextFormat};
+use egui::text_selection::LabelSelectionState;
 use egui::{Align2, Color32, FontFamily, FontId, Pos2, Rect, Sense, Vec2};
 use icons::Icon;
 use std::path::{Path, PathBuf};
@@ -198,6 +199,17 @@ pub enum Shot {
     /// the picture as the window shows it
     View,
     Copy,
+}
+
+/// what control + C copied
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Copied {
+    /// this many marks, selected in markup mode, for control + V
+    Marks(usize),
+    /// the text selected in the metadata panel, which the next pass hands over (`Output::copied`)
+    Text,
+    /// neither: the frame is the player's to copy
+    Frame,
 }
 
 /// what a saved screenshot carries besides the picture: the screenshot menu's three switches
@@ -391,9 +403,12 @@ pub enum Action {
     /// starts one there. the group selected taken off, or with none every group that shows on the frame on screen
     Mark(usize, Mark),
     ClearMarks,
-    /// the mark at this place among those on this frame, changed (moved, scaled, inked, its text typed again) or,
-    /// with none, taken off
-    Change(usize, usize, Option<Mark>),
+    /// marks put on this frame together, as one change: pasted, or the copies a drag made. they join a group as a
+    /// mark drawn there does
+    Marks(usize, Vec<Mark>),
+    /// marks among those on this frame, each by its place there: changed (moved, scaled, inked, its text typed again)
+    /// or, with none, taken off. one change, however many they are
+    Change(usize, Vec<(usize, Option<Mark>)>),
     /// the group at this place among the clip's groups shows from this frame to this one, both kept
     Range(usize, (usize, usize)),
     /// the mark at this place among those on this frame moves into a group of its own, with the range it had
@@ -782,9 +797,10 @@ impl Ui {
         self.keys_held(mods);
     }
 
-    /// what is held now, as it changes between presses: shift keeps a box being drawn square.
+    /// what is held now, as it changes between presses: shift keeps a box being drawn square, control with a click
+    /// puts a mark in the selection or takes it out, and alt with a drag moves copies.
     pub fn keys_held(&mut self, mods: Mods) {
-        self.markup.shift = mods.shift;
+        self.markup.keys = mods;
     }
 
     pub fn pointer_button(&mut self, button: crate::event::Button, down: bool, x: f32, y: f32) {
@@ -862,9 +878,19 @@ impl Ui {
         over
     }
 
-    /// escape: drops the markup text being typed, or else closes the open menu, or else lets go of the mark and the
-    /// group selected, or else ends markup mode. false when there was nothing of ours to close.
+    /// text is selected in the metadata panel: control + C copies it, not the frame, unless marks are selected.
+    pub fn text_selected(&self) -> bool {
+        self.ctx.plugin::<LabelSelectionState>().lock().has_selection()
+    }
+
+    /// escape: lets go of the text selected in the metadata panel, or else drops the markup text being typed, or else
+    /// closes the open menu, or else lets go of the marks and the group selected, or else ends markup mode. false when
+    /// there was nothing of ours to close.
     pub fn escape(&mut self) -> bool {
+        if self.text_selected() {
+            self.ctx.plugin::<LabelSelectionState>().lock().clear_selection();
+            return true;
+        }
         if self.markup.drop_text() || self.markup.close_menu() | self.menu.take().is_some() | self.commands.take().is_some() | self.tab_menu.take().is_some() || self.markup.let_go_all() {
             return true;
         }
@@ -885,14 +911,34 @@ impl Ui {
         self.markup.on
     }
 
-    /// a mark is selected in markup mode: delete and backspace take it off.
+    /// marks are selected in markup mode: delete and backspace take them off.
     pub fn mark_selected(&self) -> bool {
         self.markup.on && self.markup.selects()
     }
 
-    /// lets go of the mark selected in markup mode, to take it off: its frame and its place among the frame's marks.
-    pub fn take_selected_mark(&mut self) -> Option<(usize, usize)> {
+    /// lets go of the marks selected in markup mode, to take them off: their frame and their places among the
+    /// frame's marks.
+    pub fn take_selected_marks(&mut self) -> Option<(usize, Vec<usize>)> {
         self.markup.on.then(|| self.markup.let_go()).flatten()
+    }
+
+    /// control + C: copies the marks selected in markup mode, for control + V; or else the text selected in the
+    /// metadata panel; or else neither, and the player copies the frame (the owner's order, 2026-11-27).
+    pub fn copy(&mut self) -> Copied {
+        match self.markup.on.then(|| self.markup.copy()).unwrap_or(0) {
+            0 if self.text_selected() => {
+                self.events.push(egui::Event::Copy);
+                Copied::Text
+            }
+            0 => Copied::Frame,
+            n => Copied::Marks(n),
+        }
+    }
+
+    /// control + V in markup mode: the marks copied go on the frame on screen in the next pass, which knows where
+    /// the picture is.
+    pub fn paste_marks(&mut self) {
+        self.markup.pasting = self.markup.on;
     }
 
     /// the group selected, by its place among the clip's groups: a mark drawn joins it, clear takes it off, and in
@@ -1138,7 +1184,7 @@ impl Ui {
         }
         let strip = Rect::from_min_size(full.min, Vec2::new(full.width(), STRIP));
         let bar = Rect::from_min_max(Pos2::new(full.left(), full.bottom() - bar_height(model)), full.max);
-        let over_markup = |p: Pos2| self.markup.on && (self.markup.row.is_some_and(|row| row.contains(p)) || (self.markup.menu.is_some() && self.markup.menu_rect.is_some_and(|menu| menu.contains(p))));
+        let over_markup = |p: Pos2| self.markup.on && (self.markup.row.is_some_and(|row| row.contains(p)) || self.markup.styles.is_some_and(|styles| styles.contains(p)) || (self.markup.menu.is_some() && self.markup.menu_rect.is_some_and(|menu| menu.contains(p))));
         let over = self.inside && pointer.is_some_and(|p| bar.contains(p) || strip.contains(p) || (self.menu.is_some() && self.menu_rect.contains(p)) || (self.tab_menu.is_some() && self.tab_menu_rect.contains(p)) || (self.facts_up && self.facts_rect.contains(p)) || (self.card.is_some() && self.card_rect.contains(p)) || over_markup(p));
         let held = ui.input(|i| i.pointer.any_down());
         // in markup mode the pointer is a cross where a drag would draw: on the picture, clear of everything over it
@@ -1287,8 +1333,8 @@ impl Ui {
             if opened {
                 self.commands_find.clear();
             }
-            let has_trim = trimmed(model).is_some();
-            let (drawn, chosen) = keys::menu(ui, at, room, self.commands_rect, opened, &mut self.commands_find, !framed(model), model.held.is_some(), (has_trim, model.copy_notes));
+            let (has_trim, marks) = (trimmed(model).is_some(), self.mark_selected());
+            let (drawn, chosen) = keys::menu(ui, at, room, self.commands_rect, opened, &mut self.commands_find, !framed(model), model.held.is_some(), (has_trim, model.copy_notes, marks));
             self.commands_rect = drawn;
             if let Some(chosen) = chosen {
                 actions.push(match chosen {
@@ -1923,7 +1969,9 @@ impl Ui {
                     }
                     self.hint(&info, keys::named(Key::I, keys::NONE));
                     self.facts_button = rect;
-                    let on = info.hovered() || (self.facts_up && ui.ctx().pointer_latest_pos().is_some_and(|p| self.facts_rect.contains(p)));
+                    // a selection of its text dragged past its edge keeps it up while the button is down
+                    let selecting = ui.input(|i| i.pointer.primary_down()) && self.text_selected();
+                    let on = info.hovered() || (self.facts_up && (selecting || ui.ctx().pointer_latest_pos().is_some_and(|p| self.facts_rect.contains(p))));
                     let (since, wait) = if on {
                         self.facts_left = None;
                         (*self.facts_since.get_or_insert(now), FACTS_IN)
@@ -4298,6 +4346,100 @@ pub(super) mod tests {
         std::thread::sleep(Duration::from_millis(250));
         drive(&mut ui, &[(301.0, 300.0, None), (300.0, 300.0, None)]);
         assert!(ui.card.is_none(), "it goes once the pointer has left both");
+    }
+
+    /// the metadata panel's values are selected with the pointer, for control + C (the owner's ask, 2026-11-27): a
+    /// drag takes the letters it passes, in one value or down several, a double click a word and a triple click a
+    /// value, and the key then copies the text (`Output::copied`) where with none selected it copies the frame
+    /// (`copy`). a fault's mark is not copied with its value. a click alone selects nothing; a
+    /// press anywhere else lets go of the text, and so does escape, before it does anything else. a drag on the panel
+    /// asks for nothing: it neither plays nor moves the window.
+    #[test]
+    fn the_metadata_panels_values_are_selected_with_the_pointer_and_copied() {
+        use crate::event::Button::Left;
+        use crate::media::meta::{Row, Tone};
+        let row = |label, value: &str, tone| Row { label, value: value.to_string(), tone };
+        let meta = Meta { groups: vec![vec![row("codec", "hap q", Tone::Plain), row("size", "1920 × 1080", Tone::Plain)], vec![row("audio", "0.5 s longer than the picture", Tone::Fault), row("timecode", "none in file", Tone::Assumed)]] };
+        let screen = Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), clip: Some(Model { facts: Facts::Ready(&meta), ..model() }), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS };
+        let mut ui = Ui::new((640, 360), 1.0, false, None, None);
+        ui.toggle_facts();
+        // a pass for the panel to be laid out, and one for it to stand where it does
+        drive_on(&mut ui, &screen, &[(100.0, 200.0, None), (100.0, 200.0, None)]);
+        // inside the panel's line and padding (13): its heading 16 high and 9 clear, then the rows, a line of 15.5
+        // each and 5 apart, a rule's 15 more between the groups; a value starts 96 in, and a letter of the mono is 6.9
+        // wide
+        let (left, top) = (ui.facts_rect.left() + 13.0 + 96.0, ui.facts_rect.top() + 13.0 + 25.0 + 7.0);
+        let rows = [top, top + 20.5, top + 52.0];
+        let drag = |from: (f32, f32), to: (f32, f32)| [(from.0, from.1, None), (from.0, from.1, Some((Left, true))), ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0, None), (to.0, to.1, None), (to.0, to.1, Some((Left, false))), (to.0, to.1, None)];
+        let copied = |ui: &mut Ui| {
+            ui.copy();
+            let mut out = ui.run(&screen);
+            out.textures.clear();
+            out.copied
+        };
+        assert!(!ui.text_selected());
+        assert_eq!(drive_on(&mut ui, &screen, &click(left + 10.0, rows[0])), vec![]);
+        assert!(!ui.text_selected(), "a click selects nothing: control + C is still the frame's");
+        assert_eq!(copied(&mut ui), None);
+        assert_eq!(drive_on(&mut ui, &screen, &drag((left + 0.5, rows[0]), (left + 21.5, rows[0]))), vec![], "a drag on the panel is the text's");
+        assert!(ui.text_selected());
+        assert_eq!(copied(&mut ui).as_deref(), Some("hap"), "the letters the drag passed");
+        assert!(ui.text_selected(), "copied, it is still selected");
+        // clicks are counted together by how soon they follow each other: these wait until the ones before are
+        // forgotten
+        let wait = || std::thread::sleep(Duration::from_millis(650));
+        wait();
+        drive_on(&mut ui, &screen, &[click(left + 10.0, rows[1]), click(left + 10.0, rows[1])].concat());
+        assert_eq!(copied(&mut ui).as_deref(), Some("1920"), "a double click takes a word");
+        // from the first value's start to past the end of the second's
+        drive_on(&mut ui, &screen, &drag((left + 0.5, rows[0]), (left + 200.0, rows[1])));
+        assert_eq!(copied(&mut ui).as_deref(), Some("hap q\n1920 × 1080"), "down two values, a line each");
+        wait();
+        drive_on(&mut ui, &screen, &[click(left + 60.0, rows[2]), click(left + 60.0, rows[2]), click(left + 60.0, rows[2])].concat());
+        assert_eq!(copied(&mut ui).as_deref(), Some("0.5 s longer than the picture"), "a triple click takes a value, and a fault's without its mark");
+        // a press on the picture lets go of it; so does escape, and does nothing else then
+        drive_on(&mut ui, &screen, &click(100.0, 200.0));
+        assert!(!ui.text_selected(), "a press elsewhere lets go of the text");
+        drive_on(&mut ui, &screen, &drag((left + 0.5, rows[0]), (left + 21.5, rows[0])));
+        ui.toggle_markup();
+        assert!(ui.text_selected() && ui.escape() && !ui.text_selected() && ui.markup(), "escape lets go of the text first");
+    }
+
+    /// control + C copies the marks selected in markup mode first, then the text selected in the metadata panel, then
+    /// the frame (the owner's order, 2026-11-27). with marks and text both selected it copies the marks, and the text
+    /// once the marks are let go. text selected in a panel that has gone is let go with it: the key is the frame's
+    #[test]
+    fn control_c_copies_the_marks_selected_then_the_text_selected_then_the_frame() {
+        use crate::event::Button::{Left, Right};
+        use crate::markup::{Mark, Marks, Shape, INKS};
+        use crate::media::meta::{Row, Tone};
+        let meta = Meta { groups: vec![vec![Row { label: "codec", value: "hap q".to_string(), tone: Tone::Plain }]] };
+        // a box at the picture's left, clear of the panel at the window's right: its left side 162.5 across
+        let mut marks = Marks::default();
+        marks.add(0, None, Mark { shape: Shape::Rectangle((4.0, 36.0), (14.0, 46.0)), ink: INKS[0] }, 1, 1);
+        let screen = Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), clip: Some(Model { facts: Facts::Ready(&meta), marks: Some(&marks), ..model() }), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS };
+        let mut ui = Ui::new((640, 360), 1.0, false, None, None);
+        ui.toggle_facts();
+        ui.toggle_markup();
+        drive_on(&mut ui, &screen, &[(100.0, 200.0, None), (100.0, 200.0, None)]);
+        let copied = |ui: &mut Ui| {
+            let copy = ui.copy();
+            let mut out = ui.run(&screen);
+            out.textures.clear();
+            (copy, out.copied)
+        };
+        // a right click selects the box; then a drag along the first value, as the test above makes it
+        drive_on(&mut ui, &screen, &[(162.5, 230.0, None), (162.5, 230.0, Some((Right, true))), (162.5, 230.0, Some((Right, false))), (162.5, 230.0, None)]);
+        let (left, row) = (ui.facts_rect.left() + 13.0 + 96.0, ui.facts_rect.top() + 13.0 + 25.0 + 7.0);
+        drive_on(&mut ui, &screen, &[(left + 0.5, row, None), (left + 0.5, row, Some((Left, true))), (left + 11.0, row, None), (left + 21.5, row, None), (left + 21.5, row, Some((Left, false))), (left + 21.5, row, None)]);
+        assert!(ui.mark_selected() && ui.text_selected(), "a mark and text, both selected");
+        assert_eq!(copied(&mut ui), (Copied::Marks(1), None), "the marks first");
+        assert!(ui.text_selected() && ui.take_selected_marks().is_some());
+        assert_eq!(copied(&mut ui), (Copied::Text, Some("hap".to_string())), "then the text");
+        ui.toggle_facts();
+        drive_on(&mut ui, &screen, &[(100.0, 200.0, None), (100.0, 200.0, None)]);
+        assert!(!ui.text_selected(), "the panel unpinned lets go of its text");
+        assert_eq!(copied(&mut ui), (Copied::Frame, None), "then the frame");
     }
 
     #[test]

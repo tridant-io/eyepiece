@@ -123,6 +123,8 @@ click or drag to go to a frame: while playing, play goes on from where you let g
 
 rest the pointer on the metadata button to read it. click it or press **I** to pin it. it covers the file, codec, size, frames, rate, bit depth, chroma, color, alpha, audio, timecode and key frames. a value the file does not state is dim, with the assumption in use. faults, such as missing frames or a variable rate, are amber.
 
+a value's text can be selected: drag across it, down several values too, double-click a word or triple-click a whole value. **ctrl+C** then copies the text, unless marks are selected in markup mode, and a click anywhere else or **esc** lets go of it. **copy all**, at the panel's top, copies every row.
+
 ---
 
 ### loop analysis
@@ -188,13 +190,16 @@ a folder's clips, played in name order in one tab. press **open folder** in the 
 ![a saved screenshot with its marks and caption](docs/images/saved-frame.png)
 *a saved screenshot with its marks and caption*
 
-- **S**, **full frame**, saves the file's frame at its own size as a png, 16-bit when the file is deeper, whatever the zoom. **shift+S**, **as shown**, saves the window's view: its size, zoom, pan, mirror and channel. **ctrl+C** copies the full frame.
+- **S**, **full frame**, saves the file's frame at its own size as a png, 16-bit when the file is deeper, whatever the zoom. **shift+S**, **as shown**, saves the window's view: its size, zoom, pan, mirror and channel. **ctrl+C** copies the full frame, unless marks are selected in markup mode or text is selected in the metadata panel: then it copies the marks, or else the text.
 - the screenshot menu can add a caption, the guides and the markup.
 - screenshots go to `eyepiece` in your pictures folder, never beside the media or over an earlier one. the note that says where has **reveal in explorer** (finder on macOS), and stays up while the pointer is on it.
 - **markup:** **E** pauses and shows the tools: select, rectangle, circle, pen, text, and ten inks: red, orange, yellow, green, blue, indigo, violet, white, black and gray. hold **shift** while drawing for a square or a round circle, as you see it; press or let go of it mid-drag. pen strokes are smoothed a little as you draw; settings > screenshots sets how much, or turns it off. in a text field, **enter** keeps and **esc** drops.
+- **text styles:** text has five preset styles: **h1**, the largest, at three times the plain size, then **h2** (2), **h3** (1.5), **h4** (1.25) and **p**, the plain size, which text starts as. their buttons hang under the tools while the text tool is chosen, text is being typed or a text is selected. choose one before you type or while you type, and the field shows the size and stays up; or with texts selected, to set them all, as one change. a style is a size: drag a text's corner and it has a size of its own, and no style is lit unless the drag ends on a style's size, until you choose one again. an ink chosen while you type leaves the field up too.
 - **groups:** every mark belongs to a group, and a group shows over a range of frames, while the clip plays too. a mark drawn on a frame no group covers starts a group there that lasts 3 seconds (settings > screenshots, 0.5 to 60) and no further than the clip's end; a still's group is its one frame. a mark drawn on a frame a group covers joins it: the group selected when its range holds the frame, else the newest that does. the group a mark went into is selected.
 - **ranges:** on the timebar each group is a thin bar just over the track, a lane higher where it overlaps another. a click on a bar selects its group, and a chip names its range. drag an end of the bar to move the group's in or out, and the rest of it to move the whole range. in markup mode with a group selected, **shift+[** and **shift+]** set its in and out at the frame on screen; with none selected, and outside markup mode, they set the trim's. the out frame is kept, as a trim's is. a mark's menu has **own range**, which moves the mark into a group of its own with the range it had. the tools' clear takes off the group selected, or with none every group on the frame on screen.
-- **changing marks:** with select, a click selects a mark, a drag moves it and a drag of a corner handle scales it; **shift** keeps its proportion, and text always keeps its own. **delete** or **backspace** takes the selected mark off. a right click on a mark, with any tool, opens its menu: delete, edit text for text, own range, and its color. **ctrl+Z** takes back the last change to the clip's marks and ranges, one at a time, and **ctrl+shift+Z** or **ctrl+Y** brings it back, until a new change; the row of tools has both. **esc** lets go of the selected mark and group.
+- **changing marks:** with select, a click selects a mark, a drag moves it and a drag of a corner handle scales it; **shift** keeps its proportion, and text always keeps its own. **delete** or **backspace** takes the selected marks off. a right click on a mark, with any tool, opens its menu: delete, edit text for text, own range, and its color. **ctrl+Z** takes back the last change to the clip's marks and ranges, one at a time, and **ctrl+shift+Z** or **ctrl+Y** brings it back, until a new change; the row of tools has both. **esc** lets go of the selected marks and group.
+- **selecting several:** with select, a drag that starts on no mark draws a marquee, and every mark it touches or holds is selected. **ctrl+click** puts a mark in the selection or takes it out, and with **ctrl** held a marquee adds to it. drag one of the selected marks and they all move; delete, an ink and the menu's delete are for them all. each is one change, which one **ctrl+Z** takes back. several marks have no handles: scale them one at a time. the other tools still draw on a drag: the marquee is the select tool's.
+- **copy, paste and duplicate:** with marks selected, **ctrl+C** copies them, and a note says how many. **ctrl+V** pastes them on the frame on screen, of this clip or another, in the same place in the picture; where a mark just like one of them already stands, as on the frame they were copied from, the copies go a step right and down so you see them, and on a smaller clip where they would be off the picture they go to its middle. the copies join a group as a mark drawn there would, come in selected, and the select tool is chosen to move them. hold **alt** and drag a selected mark to drag copies, and the marks stay. a paste, and a drag's copies, are each one change. marks are copied inside eyepiece only: the system's clipboard is left as it was.
 
 ---
 
@@ -228,7 +233,7 @@ clips:
           - { text: "this flickers", at: [900, 300], size: 1.0, ink: white }
 ```
 
-- `frames` are a group's in and out, counted as the file counts, from 0. places are the file's pixels: a rectangle and a circle by left, top, width and height, a pen by its points, text by its upper left corner. inks go by name.
+- `frames` are a group's in and out, counted as the file counts, from 0. places are the file's pixels: a rectangle and a circle by left, top, width and height, a pen by its points, text by its upper left corner. inks go by name. a text's `size` is its style: 1.0 is p, 1.25 h4, 1.5 h3, 2.0 h2 and 3.0 h1, and any other size is one it was dragged to. text with no `size` is p.
 - `exports` logs each copy saved from the clip (see [saving a trim](#saving-a-trim)): when, in utc, the new file's name, the clip's frames it holds, and how it was made. a copy runs no ffmpeg command, so its line names none.
 - a numbered run is one clip, named with a `#` for each digit (`name.####.exr`), and its frames are its files' numbers, so frames rendered later leave its notes where they are.
 - `file` is the clip's size and when it was written. a clip that is another file now still shows its notes, with a chip that says they were made on an earlier version of the file, until you change them. a renamed clip leaves its notes under its old name.
@@ -296,12 +301,16 @@ on a Mac, command does what control does.
 | | H · V · Q | mirror · flip · rotate |
 | **screenshot** | S | screenshot, full frame: the file's frame at its own size |
 | | shift+S | screenshot, as shown: the window's view |
-| | ctrl+C | copy frame |
+| | ctrl+C | copy: the marks selected in markup mode, else the text selected in the metadata panel, else the frame |
+| | ctrl+V | in markup mode: paste the copied marks on the frame on screen |
 | | E | markup mode |
 | | shift+[ · shift+] | in markup mode with a group selected: its in / out, at the frame on screen |
 | | ctrl+Z | undo a change to marks |
 | | ctrl+shift+Z · ctrl+Y | redo a change to marks |
-| | delete · backspace | take off the selected mark (backspace is 1× speed when none is selected) |
+| | delete · backspace | take off the selected marks (backspace is 1× speed when none is selected) |
+| | drag on no mark, with select | a marquee: select the marks it touches or holds |
+| | ctrl+click, with select | put a mark in the selection, or take it out |
+| | alt+drag, with select | drag copies of the selected marks |
 | **sound** | M | mute |
 | | ↑ · ↓ | volume up / down |
 | **window** | P | fullscreen |
@@ -311,7 +320,7 @@ on a Mac, command does what control does.
 | | ctrl+, | settings |
 | | esc | leave fullscreen, close |
 
-**esc** leaves fullscreen, then drops markup text being typed, then closes a menu, then lets go of a selected mark and group, then ends markup mode. with help up, any key closes it and then does what it does. **esc** and **?** only close it.
+**esc** leaves fullscreen, then lets go of text selected in the metadata panel, then drops markup text being typed, then closes a menu, then lets go of the selected marks and group, then ends markup mode. with help up, any key closes it and then does what it does. **esc** and **?** only close it.
 
 in the browser, letters select names instead of running commands:
 

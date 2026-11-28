@@ -5,6 +5,7 @@
 use super::{font, text_top, ACCENT, AMBER, DIM, FG, HOVER, LINE, MONO, MONO_MEDIUM, SANS, SOLID, TRACK};
 use crate::media::meta::{Row, Tone};
 use egui::text::{LayoutJob, TextFormat};
+use egui::text_selection::LabelSelectionState;
 use egui::{Align, Align2, Color32, Pos2, Rect, Sense, Vec2};
 
 pub const CHOSEN: Color32 = Color32::from_rgb(0xec, 0xec, 0xec);
@@ -105,36 +106,60 @@ pub fn heading_button(ui: &mut egui::Ui, text: &str, button: &str) -> bool {
     response.clicked()
 }
 
+/// a line of the metadata's rows, wrapped to `width`: words in archivo, or a name or a value in mono. its first
+/// letter stands `lead` in, after a mark drawn apart from it
+fn fact_line(text: &str, color: Color32, width: f32, words: bool, lead: f32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = width;
+    // long paths have no spaces to break at
+    job.wrap.break_anywhere = !text.contains(' ');
+    let font_id = if words { font(SANS, 12.0) } else { font(MONO, 11.5) };
+    job.append(text, lead, TextFormat { font_id, color, line_height: Some(11.5 * 1.35), ..Default::default() });
+    job
+}
+
+/// a fault's mark, which stands before its value
+fn fault_mark() -> LayoutJob {
+    fact_line("! ", AMBER, f32::INFINITY, true, 0.0)
+}
+
 /// the metadata's rows: a dim name and its value, which wraps, with a rule between groups. amber with a mark is a
-/// fault in the file; dim is what the file does not say, with the assumption in use.
+/// fault in the file; dim is what the file does not say, with the assumption in use. a value's text is selected with
+/// the pointer, for control + C (the owner's ask, 2026-11-27); a fault's mark stands apart from its value, where it
+/// stood, and is not copied with it.
 pub fn rows(ui: &mut egui::Ui, groups: &[Vec<Row>]) {
     const NAME: f32 = 86.0;
     ui.spacing_mut().item_spacing.y = 5.0;
-    let line = |text: &str, color: Color32, width: f32, words: bool| {
-        let mut job = LayoutJob::default();
-        job.wrap.max_width = width;
-        // long paths have no spaces to break at
-        job.wrap.break_anywhere = !text.contains(' ');
-        let font_id = if words { font(SANS, 12.0) } else { font(MONO, 11.5) };
-        job.append(text, 0.0, TextFormat { font_id, color, line_height: Some(11.5 * 1.35), ..Default::default() });
-        job
-    };
     for (i, group) in groups.iter().enumerate() {
         if i > 0 {
             let rule = row(ui, 5.0);
             ui.painter().rect_filled(Rect::from_min_size(Pos2::new(rule.left(), rule.top() + 2.0), Vec2::new(rule.width(), 1.0)), 0.0, LINE);
         }
         for fact in group {
-            let (value, color) = match fact.tone {
-                Tone::Plain => (fact.value.clone(), FG),
-                Tone::Fault => (format!("! {}", fact.value), AMBER),
-                Tone::Assumed => (fact.value.clone(), DIM),
+            let color = match fact.tone {
+                Tone::Plain => FG,
+                Tone::Fault => AMBER,
+                Tone::Assumed => DIM,
             };
-            let name = ui.painter().layout_job(line(fact.label, DIM, NAME, false));
-            let value = ui.painter().layout_job(line(&value, color, ui.available_width() - NAME - 10.0, fact.tone != Tone::Plain));
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), name.size().y.max(value.size().y)), Sense::hover());
+            let name = ui.painter().layout_job(fact_line(fact.label, DIM, NAME, false, 0.0));
+            let mark = (fact.tone == Tone::Fault).then(|| ui.painter().layout_job(fault_mark()));
+            let lead = mark.as_ref().map_or(0.0, |mark| mark.size().x);
+            let value = ui.painter().layout_job(fact_line(&fact.value, color, ui.available_width() - NAME - 10.0, fact.tone != Tone::Plain, lead));
+            let (rect, line) = ui.allocate_exact_size(Vec2::new(ui.available_width(), name.size().y.max(value.size().y)), Sense::hover());
             ui.painter().galley(rect.min, name, DIM);
-            ui.painter().galley(Pos2::new(rect.left() + NAME + 10.0, rect.top()), value, color);
+            let at = Pos2::new(rect.left() + NAME + 10.0, rect.top());
+            if let Some(mark) = mark {
+                ui.painter().galley(at, mark, AMBER);
+            }
+            // the value's whole column takes the pointer, so a drag past its last letter selects to there; and never
+            // the keyboard: the keys stay the player's
+            let taken = ui.interact(Rect::from_min_max(at, rect.max), line.id.with("value"), Sense::click_and_drag() - Sense::FOCUSABLE);
+            LabelSelectionState::label_text_selection(ui, &taken, at, value, color, egui::Stroke::NONE);
+            // a click alone selects nothing. egui keeps an empty selection where it fell, and a copy of an empty
+            // selection is the whole value: control + C would copy text that nothing shows as selected
+            if taken.clicked() && !taken.double_clicked() && !taken.triple_clicked() {
+                ui.ctx().plugin::<LabelSelectionState>().lock().clear_selection();
+            }
         }
     }
 }
@@ -328,4 +353,35 @@ pub fn note(ui: &mut egui::Ui, text: &str) {
     let galley = ui.painter().layout_job(job);
     let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
     ui.painter().galley(rect.min, galley, DIM);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// a fault's value, laid out after its mark, stands where it stood when the mark and it were one text: as many
+    /// lines, each with the words it had, as high, and its first letter where it was. the panel's rows keep their
+    /// look, and the value is copied without the mark.
+    #[test]
+    fn a_faults_value_stands_after_its_mark_where_it_stood_as_one_text_with_it() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(super::super::fonts());
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            // the value's column in the panel: 372 less its line and padding, the name and the gap
+            let width = 372.0 - 26.0 - 96.0;
+            for value in ["2 frames are missing", "0.5 s, 12.5 frames longer than the picture: a player that trusts the sound's length runs past the last frame", "variable: frames last 1/24 s to 1/12 s"] {
+                let lead = ui.painter().layout_job(fault_mark()).size().x;
+                let (as_one, apart) = (ui.painter().layout_job(fact_line(&format!("! {value}"), AMBER, width, true, 0.0)), ui.painter().layout_job(fact_line(value, AMBER, width, true, lead)));
+                assert_eq!(apart.text(), value);
+                assert_eq!((apart.rows.len(), apart.size().y), (as_one.rows.len(), as_one.size().y), "{value}");
+                for (n, (one, own)) in as_one.rows.iter().zip(&apart.rows).enumerate() {
+                    // the first line had the mark and its space before the value
+                    let was = &one.row.glyphs[if n == 0 { 2 } else { 0 }..];
+                    assert_eq!(was.iter().map(|g| g.chr).collect::<String>(), own.row.glyphs.iter().map(|g| g.chr).collect::<String>(), "line {n} of {value}");
+                    assert!((was[0].pos.x - own.row.glyphs[0].pos.x).abs() < 0.5 && one.pos.y == own.pos.y, "line {n} of {value} starts at {:?}, and started at {:?}", own.row.glyphs[0].pos, was[0].pos);
+                }
+            }
+        });
+        out.textures_delta.clear();
+    }
 }

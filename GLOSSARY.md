@@ -76,6 +76,14 @@ _Avoid_: annotation, review comments
 a range of frames of a clip, in to out with the out frame kept as a trim's is, and the marks that show on every frame of it, while playing too. every mark belongs to one. a thin bar on the timebar, which a drag resizes and moves.
 _Avoid_: annotation group, layer, selection, range alone (a group has a range; it is not one)
 
+**marquee**:
+the box a drag of markup's select tool draws when it starts on no mark: every mark it touches or holds is selected. the owner's name for it.
+_Avoid_: rubber band, lasso, selection box
+
+**style**:
+one of text's five preset sizes, in the row that hangs under markup's tools while text has a use for it: h1, the largest, then h2, h3 and h4, and p, the size text starts at. it is kept as the text's size, so text dragged to a size of its own has none. the owner's word.
+_Avoid_: font, heading level, size alone (any size a drag leaves is a size; a style is one of five)
+
 **notes**:
 a clip's groups of marks as they are kept between runs, in its folder's `eyepiece.yaml`.
 _Avoid_: annotations, comments, markup (that is the drawing and its mode), note for a toast

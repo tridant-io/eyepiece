@@ -23,7 +23,7 @@ use crate::preview::spare::{Answer, Ask, Seam};
 use crate::save::{self, Saving};
 use crate::settings::{self, Settings};
 use crate::shot;
-use crate::ui::{self, Action, Extras, Facts, FolderList, ListItem, Model, Offer, Screen, Shot, Ui};
+use crate::ui::{self, Action, Copied, Extras, Facts, FolderList, ListItem, Model, Offer, Screen, Shot, Ui};
 use crate::view::{Channel, Framing, Guides, Look};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -600,7 +600,7 @@ impl View {
             Action::Pan(by) => self.framing.pan(*by, window),
             Action::Look(look) => self.set_look(*look),
             Action::Key(..) | Action::GoClip(_) | Action::NewTab | Action::SelectTab(_) | Action::CloseTab(_) | Action::Reload(_) | Action::Open(_) | Action::OpenIn(..) | Action::Reveal(_) | Action::PlayFolder(_) | Action::PlayTree(..) | Action::PlayFiles(_) | Action::BrowsePlayed | Action::Loop(_) | Action::Browse(_) | Action::Shot(_) | Action::Copy(_) | Action::Volume(_) | Action::Mute | Action::Guides(_) | Action::Fullscreen | Action::MoveWindow | Action::Minimize | Action::ToggleMaximize | Action::Close | Action::Settings(_) | Action::OpenUrl(_) => {}
-            Action::Extras(_) | Action::Mark(..) | Action::ClearMarks | Action::Change(..) | Action::Range(..) | Action::OwnRange(..) | Action::CheckUpdates | Action::StartUpdate | Action::StopUpdate | Action::Save { .. } | Action::StopSaving | Action::CopyNotes(_) => {}
+            Action::Extras(_) | Action::Mark(..) | Action::Marks(..) | Action::ClearMarks | Action::Change(..) | Action::Range(..) | Action::OwnRange(..) | Action::CheckUpdates | Action::StartUpdate | Action::StopUpdate | Action::Save { .. } | Action::StopSaving | Action::CopyNotes(_) => {}
         }
     }
 
@@ -2113,12 +2113,20 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 Event::Key { key: Key::Slash, mods } if !mods.ctrl && !mods.alt => ui.show_help(),
                 Event::Key { key: Key::W, mods } if mods.ctrl => tabs.close(tabs.up),
                 Event::Key { key: Key::T, mods } if mods.ctrl && mods.shift => tabs.reopen(&gpu, &wake),
-                // control + C copies the frame
-                Event::Key { key: Key::C, mods } if mods.ctrl && !browsing => {
-                    if let Some((v, marks)) = tabs.marked() {
-                        shoot(v, marks, &gpu, Shot::Copy, settings, scale, &wake);
+                // control + C copies the marks selected in markup mode, for control + V; or else the text selected in
+                // the metadata panel, which the controls hand over as a field's (`Output::copied`); or else the frame
+                Event::Key { key: Key::C, mods } if mods.ctrl && !browsing => match ui.copy() {
+                    Copied::Frame => {
+                        if let Some((v, marks)) = tabs.marked() {
+                            shoot(v, marks, &gpu, Shot::Copy, settings, scale, &wake);
+                        }
                     }
-                }
+                    Copied::Text => {}
+                    Copied::Marks(1) => toast = say("1 mark copied"),
+                    Copied::Marks(n) => toast = say(format!("{n} marks copied")),
+                },
+                // and control + V puts the marks copied on the frame on screen
+                Event::Key { key: Key::V, mods } if mods.ctrl && !browsing && ui.markup() => ui.paste_marks(),
                 // in markup mode control + shift + Z, or control + Y, brings back the last change control + Z took back
                 Event::Key { key, mods } if mods.ctrl && !browsing && ui.markup() && (key == Key::Z && mods.shift || key == Key::Y) => {
                     if let Some((marks, _)) = tabs.marking() {
@@ -2131,11 +2139,11 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                         marks.undo();
                     }
                 }
-                // and delete or backspace takes off the mark selected (backspace is 1× speed while none is; with
-                // shift it clears the trim, whether one is or not)
+                // and delete or backspace takes off the marks selected, as one change (backspace is 1× speed while
+                // none is; with shift it clears the trim, whether one is or not)
                 Event::Key { key: key @ (Key::Delete | Key::Backspace), mods } if !mods.ctrl && !mods.alt && !(key == Key::Backspace && mods.shift) && !browsing && ui.mark_selected() => {
-                    if let (Some((frame, index)), Some((marks, _))) = (ui.take_selected_mark(), tabs.marking()) {
-                        marks.change(frame, index, None);
+                    if let (Some((frame, places)), Some((marks, _))) = (ui.take_selected_marks(), tabs.marking()) {
+                        marks.change(frame, &places.into_iter().map(|index| (index, None)).collect::<Vec<_>>());
                     }
                 }
                 // and with a group selected, shift with [ and ] set its in and out at the frame on screen, as they
@@ -2509,14 +2517,20 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                         marks.add(*frame, ui.group_selected(), mark.clone(), markup::lasting(settings.note_seconds, timeline.fps()), timeline.frames());
                     }
                 }
+                Action::Marks(frame, added) => {
+                    if let Some((marks, view)) = tabs.marking() {
+                        let timeline = &view.clip.timeline;
+                        marks.add_all(*frame, ui.group_selected(), added.clone(), markup::lasting(settings.note_seconds, timeline.fps()), timeline.frames());
+                    }
+                }
                 Action::ClearMarks => {
                     if let Some((marks, view)) = tabs.marking() {
                         marks.clear(view.transport.frame(), ui.group_selected());
                     }
                 }
-                Action::Change(frame, index, to) => {
+                Action::Change(frame, to) => {
                     if let Some((marks, _)) = tabs.marking() {
-                        marks.change(*frame, *index, to.clone());
+                        marks.change(*frame, to);
                     }
                 }
                 Action::Range(group, frames) => {

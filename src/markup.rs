@@ -33,6 +33,50 @@ pub enum Tool {
     Text,
 }
 
+/// text's preset styles (the owner's ask, 2026-11-27): four headings, the largest first, and the paragraph, which is
+/// the design's own size and the one text starts as. a style is a size and nothing more, so it is kept with the mark
+/// as its size is: text whose size is a style's has that style, and text scaled to any other size has none
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Style {
+    H1,
+    H2,
+    H3,
+    H4,
+    #[default]
+    P,
+}
+
+impl Style {
+    pub const ALL: [Style; 5] = [Style::H1, Style::H2, Style::H3, Style::H4, Style::P];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Style::H1 => "h1",
+            Style::H2 => "h2",
+            Style::H3 => "h3",
+            Style::H4 => "h4",
+            Style::P => "p",
+        }
+    }
+
+    /// the size it gives text, 1 for the design's: each a fifth larger than the one under it at least, so no two
+    /// are taken for each other on a picture, up to three times the design's
+    pub fn size(self) -> f32 {
+        match self {
+            Style::H1 => 3.0,
+            Style::H2 => 2.0,
+            Style::H3 => 1.5,
+            Style::H4 => 1.25,
+            Style::P => 1.0,
+        }
+    }
+
+    /// the style text of this size has, when it has one: as near as a size is kept, to a hundredth
+    pub fn of(size: f32) -> Option<Style> {
+        Style::ALL.into_iter().find(|style| (style.size() - size).abs() < 0.005)
+    }
+}
+
 /// a place in the file's picture, in its pixels: (0, 0) is its top left corner, (width, height) its bottom right
 pub type Point = (f32, f32);
 
@@ -288,22 +332,40 @@ impl Marks {
     /// a mark drawn on `frame`: it joins the group `home` names, or starts one there that lasts `lasting` frames, and
     /// no further than the last of the clip's `frames`
     pub fn add(&mut self, frame: usize, selected: Option<usize>, mark: Mark, lasting: usize, frames: usize) {
+        self.add_all(frame, selected, vec![mark], lasting, frames);
+    }
+
+    /// `add` for marks put on `frame` together, as one change: pasted, or the copies a drag made
+    pub fn add_all(&mut self, frame: usize, selected: Option<usize>, marks: Vec<Mark>, lasting: usize, frames: usize) {
         let mut groups = self.groups.clone();
         match self.home(frame, selected) {
-            Some(group) => groups[group].marks.push(mark),
-            None => groups.push(Group { frames: (frame, (frame + lasting.max(1) - 1).min(frames.saturating_sub(1)).max(frame)), marks: vec![mark] }),
+            Some(group) => groups[group].marks.extend(marks),
+            None => groups.push(Group { frames: (frame, (frame + lasting.max(1) - 1).min(frames.saturating_sub(1)).max(frame)), marks }),
         }
         self.change_to(groups);
     }
 
-    /// the mark at `index` among those on a frame made `to` (moved, scaled, another ink, its text typed again), or
-    /// taken off
-    pub fn change(&mut self, frame: usize, index: usize, to: Option<Mark>) {
-        let Some((group, at)) = self.place(frame, index) else { return };
+    /// where among the marks on `frame` the first of those added there next will stand: after the marks of the group
+    /// they join, or after them all in a group of their own
+    pub fn next_place(&self, frame: usize, selected: Option<usize>) -> usize {
+        let home = self.home(frame, selected);
+        let before = self.groups.iter().enumerate().filter(|(g, group)| group.covers(frame) && home.is_none_or(|home| *g <= home));
+        before.map(|(_, group)| group.marks.len()).sum()
+    }
+
+    /// marks among those on a frame, each by its place there, made what `to` has for it (moved, scaled, another ink,
+    /// its text typed again) or, with none, taken off: one change, however many they are
+    pub fn change(&mut self, frame: usize, to: &[(usize, Option<Mark>)]) {
+        let mut places: Vec<_> = to.iter().filter_map(|(index, to)| Some((self.place(frame, *index)?, to))).collect();
+        // the last first, so a mark taken off moves none that is still to be
+        places.sort_by(|a, b| b.0.cmp(&a.0));
+        places.dedup_by_key(|(place, _)| *place);
         let mut groups = self.groups.clone();
-        match to {
-            Some(mark) => groups[group].marks[at] = mark,
-            None => _ = groups[group].marks.remove(at),
+        for ((group, at), to) in places {
+            match to {
+                Some(mark) => groups[group].marks[at] = mark.clone(),
+                None => _ = groups[group].marks.remove(at),
+            }
         }
         self.change_to(groups);
     }
@@ -506,7 +568,7 @@ mod tests {
         assert_eq!(marks.groups().len(), 2, "alone in its group: nothing to do");
         marks.set_range(1, (40, 50), 100);
         assert_eq!((on(&marks, 12), on(&marks, 45)), (vec![mark(1.0)], vec![mark(2.0)]));
-        marks.change(45, 0, None);
+        marks.change(45, &[(0, None)]);
         assert_eq!(marks.groups().len(), 1, "its last mark taken off, the group goes");
     }
 
@@ -517,6 +579,45 @@ mod tests {
         let groups = [group((0, 10)), group((5, 20)), group((11, 30)), group((8, 9)), group((40, 50))];
         assert_eq!(lanes(&groups, 3), [0, 1, 0, 2, 0]);
         assert_eq!(lanes(&groups, 2), [0, 1, 0, 1, 0]);
+    }
+
+    /// the marks selected are changed or taken off together, as one change: one undo brings them all back, each in its
+    /// place, whichever groups they are in. a place named twice counts once, and one that names no mark not at all.
+    #[test]
+    fn several_marks_are_changed_or_taken_off_as_one_change() {
+        let group = |frames, marks: &[f32]| Group { frames, marks: marks.iter().map(|x| mark(*x)).collect() };
+        let mut marks = Marks::of(vec![group((0, 9), &[1.0, 2.0]), group((20, 29), &[5.0]), group((0, 4), &[3.0, 4.0])], false);
+        marks.change(0, &[(0, Some(mark(9.0))), (3, Some(mark(8.0)))]);
+        assert_eq!(on(&marks, 0), [mark(9.0), mark(2.0), mark(3.0), mark(8.0)], "moved together");
+        marks.change(0, &[(3, None), (0, None), (0, None), (7, None), (2, None)]);
+        assert_eq!((on(&marks, 0), marks.groups().len()), (vec![mark(2.0)], 2), "taken off together, and a group left empty goes");
+        assert_eq!(marks.changes(), 2, "each is one change");
+        assert!(marks.undo());
+        assert_eq!(marks.groups(), [group((0, 9), &[9.0, 2.0]), group((20, 29), &[5.0]), group((0, 4), &[3.0, 8.0])], "one undo brings them all back");
+        assert!(marks.undo() && on(&marks, 0) == [mark(1.0), mark(2.0), mark(3.0), mark(4.0)]);
+        marks.change(0, &[(9, None)]);
+        assert_eq!(marks.changes(), 4, "no mark named: no change");
+    }
+
+    /// marks put on a frame together (pasted, or the copies a drag made) are one change, which one undo takes back.
+    /// they join the group a mark drawn there would: the one selected when its range holds the frame, else the newest
+    /// that does, else one of their own. `next_place` says where among the frame's marks the first of them stands.
+    #[test]
+    fn marks_added_together_are_one_change_and_join_the_group_a_mark_drawn_there_would() {
+        let group = |frames, marks: &[f32]| Group { frames, marks: marks.iter().map(|x| mark(*x)).collect() };
+        let was = [group((0, 9), &[1.0]), group((0, 9), &[2.0])];
+        let mut marks = Marks::of(was.to_vec(), false);
+        assert_eq!((marks.next_place(0, Some(0)), marks.next_place(0, None), marks.next_place(40, Some(0))), (1, 2, 0));
+        marks.add_all(0, Some(0), vec![mark(7.0), mark(8.0)], 20, 100);
+        assert_eq!(on(&marks, 0), [mark(1.0), mark(7.0), mark(8.0), mark(2.0)], "the group selected, after its own marks");
+        marks.add_all(0, None, vec![mark(9.0)], 20, 100);
+        assert_eq!(marks.groups()[1], group((0, 9), &[2.0, 9.0]), "the newest that covers the frame");
+        marks.add_all(40, Some(0), vec![mark(5.0), mark(6.0)], 20, 100);
+        assert_eq!(marks.groups()[2], group((40, 59), &[5.0, 6.0]), "no group covers the frame: one of their own");
+        marks.add_all(0, None, Vec::new(), 20, 100);
+        assert_eq!(marks.changes(), 3, "each is one change, and none added is none");
+        assert!(marks.undo() && marks.groups().len() == 2 && marks.undo() && marks.undo());
+        assert_eq!(marks.groups(), was);
     }
 
     /// every change to a clip's notes is a step undo takes back, the last first, and redo brings back: a mark drawn,
@@ -530,10 +631,10 @@ mod tests {
         marks.add(0, None, a.clone(), 1, 100);
         marks.add(0, None, b.clone(), 1, 100);
         marks.add(4, None, a.clone(), 1, 100);
-        marks.change(0, 1, Some(white.clone()));
-        marks.change(0, 1, Some(white.clone()));
-        marks.change(0, 0, None);
-        marks.change(0, 7, None);
+        marks.change(0, &[(1, Some(white.clone()))]);
+        marks.change(0, &[(1, Some(white.clone()))]);
+        marks.change(0, &[(0, None)]);
+        marks.change(0, &[(7, None)]);
         marks.clear(0, None);
         assert!(on(&marks, 0).is_empty() && !marks.redo(), "nothing taken back yet");
         assert_eq!(marks.changes(), 6);
@@ -565,6 +666,21 @@ mod tests {
         assert!(!marks.earlier);
         marks.clear(7, None);
         assert!(marks.groups().is_empty());
+    }
+
+    /// text has preset styles (the owner's ask, 2026-11-27): h1, the largest, down through h2, h3 and h4 to p, which is
+    /// the design's own size and the one text starts as. a style is a size: text whose size is a style's, as near
+    /// as the file keeps a size, has that style, and any other size has none.
+    #[test]
+    fn texts_styles_are_sizes_the_largest_first_down_to_the_designs_own() {
+        assert_eq!(Style::ALL.map(Style::name), ["h1", "h2", "h3", "h4", "p"]);
+        assert_eq!(Style::ALL.map(Style::size), [3.0, 2.0, 1.5, 1.25, 1.0]);
+        assert!(Style::ALL.windows(2).all(|pair| pair[0].size() >= pair[1].size() * 1.2), "each a fifth larger than the next, or more");
+        assert_eq!((Style::default(), Style::P.size()), (Style::P, 1.0), "p is what text is, and was before there were styles");
+        for style in Style::ALL {
+            assert_eq!((Style::of(style.size()), Style::of(style.size() + 0.004)), (Some(style), Some(style)));
+        }
+        assert_eq!((Style::of(1.1), Style::of(2.5), Style::of(8.0)), (None, None, None), "a size dragged to is no style");
     }
 
     /// the inks are the rainbow, then white, black and gray (the owner's ask, 2026-11-25): ten, the design's red,

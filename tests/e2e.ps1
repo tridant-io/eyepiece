@@ -135,12 +135,12 @@ function Get-Place([double]$x, [double]$y) {
 }
 function Move-Pointer([double]$x, [double]$y) { [void][EyepieceE2e]::PostMessage($script:h, 0x200, [IntPtr]0x8000, (Get-Place $x $y)); Start-Sleep -Milliseconds 350 }
 # a click: the pointer goes there, the controls come up, the button goes down and up. -Again clicks where the pointer
-# already is, with no wait
-function Click-At([double]$x, [double]$y, [switch]$Again) {
-    $at = Get-Place $x $y
+# already is, with no wait. -Ctrl holds control with it, which the button's messages carry as the system's do (8)
+function Click-At([double]$x, [double]$y, [switch]$Again, [switch]$Ctrl) {
+    $at = Get-Place $x $y; $held = if ($Ctrl) { 8 } else { 0 }
     if (-not $Again) { [void][EyepieceE2e]::PostMessage($script:h, 0x200, [IntPtr]0x8000, $at); Start-Sleep -Milliseconds 350 }
-    [void][EyepieceE2e]::PostMessage($script:h, 0x201, [IntPtr]0x8001, $at); Start-Sleep -Milliseconds 60
-    [void][EyepieceE2e]::PostMessage($script:h, 0x202, [IntPtr]0x8000, $at)
+    [void][EyepieceE2e]::PostMessage($script:h, 0x201, [IntPtr](0x8001 -bor $held), $at); Start-Sleep -Milliseconds 60
+    [void][EyepieceE2e]::PostMessage($script:h, 0x202, [IntPtr](0x8000 -bor $held), $at)
     if (-not $Again) { Start-Sleep -Milliseconds 200 }
 }
 # two quick clicks in one place
@@ -804,6 +804,65 @@ Send-Key 0x59 1 4; Assert-Title 'control + Y brings the box back' ' fps . 1 mark
 Send-Key 0x5A 3 5; Assert-Title 'and control + shift + Z the move, the scale and the delete' ' fps . markup$'
 Send-Key 0x5A 1 4; Assert-Title 'which control + Z takes back again' ' fps . 1 mark . markup$'
 Send-Key 0x5A 3 4; Assert-Title 'back to no mark' ' fps . markup$'
+# alt is held for a drag that moves copies of marks. let go, it must not hand the keys to the window's own menu, which
+# took the next key pressed: here alt goes down and comes up round a click, as system keys with no scan code (0x104
+# down, 0x105 up; 0x12 is alt), and the key after it is still the player's
+[void][EyepieceE2e]::PostMessage($script:h, 0x104, [IntPtr]0x12, [IntPtr]0x20000000); Start-Sleep -Milliseconds 150
+Click-At 320 260
+[void][EyepieceE2e]::PostMessage($script:h, 0x105, [IntPtr]0x12, [IntPtr]([int64]0xC0000000)); Start-Sleep -Milliseconds 300
+Send-Key 0x47; Assert-Title 'alt let go after a click leaves the next key the player''s: G steps' '^h264_320\.mp4 . 1 / 24 .* fps . markup$'
+Send-Key 0x46; Assert-Title 'and F steps back' '^h264_320\.mp4 . 0 / 24 .* fps . markup$'
+# several marks at once (the owner's ask, 2026-11-27). two boxes are drawn; then, with the select tool, a drag that
+# starts on neither draws a marquee round both, and delete takes both off as one change, which one control + Z
+# brings back
+Click-At ($rectangle - 15) 60
+Drag-On 200 110 260 160; Drag-On 300 190 370 240; Assert-Title 'two boxes to select together' ' fps . 2 marks . markup$'
+Click-At ($rectangle - 47) 60
+Drag-On 180 95 400 270
+Send-Key 0x2E; Assert-Title 'a marquee round both boxes selects them, and delete takes both off' ' fps . markup$'
+Send-Key 0x5A 1 4; Assert-Title 'as one change: one control + Z brings both back' ' fps . 2 marks . markup$'
+# control with a click puts a mark in the selection: a click on the first box's top side, then one on the second's
+# with control held, and delete takes off both
+Click-At 230 110; Click-At 335 190 -Ctrl
+Send-Key 0x2E; Assert-Title 'a click on one box, then control with a click on the other, selects both' ' fps . markup$'
+Send-Key 0x5A 1 4; Assert-Title 'and control + Z brings them back' ' fps . 2 marks . markup$'
+# copy and paste: with both boxes selected control + C copies them, inside the player: the clipboard, which is this
+# pc's own, is left as it was. control + V puts a copy of each on the frame as one change, and the copies come in
+# selected. with no mark selected control + C copies the frame, as ever. the check is left out when the clipboard
+# holds more than plain text, which a test could not put back, and what it held is put back after
+Add-Type -AssemblyName System.Windows.Forms
+$held = [System.Windows.Forms.Clipboard]::GetDataObject()
+$more = if ($held) { @($held.GetFormats() | Where-Object { $_ -notin 'System.String', 'UnicodeText', 'Text', 'OEMText', 'Locale' }) } else { @() }
+if ($more.Count -eq 0) {
+    $was = Get-Clipboard -Raw
+    Set-Clipboard -Value 'eyepiece e2e'
+    Drag-On 180 95 400 270
+    Send-Key 0x43 1 4; Start-Sleep -Milliseconds 400
+    $after = Get-Clipboard -Raw
+    Confirm-That 'control + C with marks selected copies them, and leaves the clipboard as it was' ($after -eq 'eyepiece e2e') "the clipboard holds '$after'"
+    Send-Key 0x56 1 4; Assert-Title 'control + V puts a copy of each on the frame' ' fps . 4 marks . markup$'
+    Send-Key 0x2E; Assert-Title 'the copies come in selected: delete takes them off, and the boxes stay' ' fps . 2 marks . markup$'
+    Send-Key 0x5A 1 4; Assert-Title 'control + Z brings the copies back' ' fps . 4 marks . markup$'
+    Send-Key 0x5A 1 4; Assert-Title 'and takes the paste back, as one change' ' fps . 2 marks . markup$'
+    Send-Key 0x43 1 4; Start-Sleep -Milliseconds 600
+    Confirm-That 'with no mark selected control + C copies the frame' ([System.Windows.Forms.Clipboard]::ContainsImage()) 'the clipboard holds no picture'
+    if ($was) { Set-Clipboard -Value $was } else { [System.Windows.Forms.Clipboard]::Clear() }
+} else { Write-Host 'skip  copy and paste of marks: the clipboard holds more than plain text, which this test would not put back' }
+Send-Key 0x5A 2 4; Assert-Title 'the two boxes are taken back' ' fps . markup$'
+# text's styles (the owner's ask, 2026-11-27): with the text tool chosen their row hangs under the tools, a cell under
+# each of the five: h1 under select, then h2, h3, h4 and p, 95 down. a click with the text tool opens a field; h1
+# chosen while text is typed makes it three times the design's size, and the field stays up for more. enter keeps it,
+# and its style is kept with it in eyepiece.yaml, as its size
+Click-At ($rectangle + 81) 60
+Click-At 200 150; Send-Char 'big'
+Click-At ($rectangle - 47) 95
+Send-Char '!'; Send-Key 0x0D
+Assert-Title 'text typed, h1 chosen as it is typed, then more: enter keeps it as one mark' ' fps . 1 mark . markup$'
+$yaml = Join-Path $notes 'eyepiece.yaml'
+$written = ''
+foreach ($i in 1..50) { $written = Get-Content -LiteralPath $yaml -Raw -ErrorAction SilentlyContinue; if ($written -match 'size: 3\.0') { break }; Start-Sleep -Milliseconds 100 }
+Confirm-That 'all that was typed is kept, at h1''s size' ($written -match '\{ text: "?big!"?, at: \[[^\]]*\], size: 3\.0, ink: red \}') "the file says: $written"
+Send-Key 0x5A 1 4; Assert-Title 'and control + Z takes the text back' ' fps . markup$'
 Click-At ($rectangle - 15) 60
 Confirm-That 'the rectangle tool is chosen again' ([math]::Abs((Get-ChosenTool) - $rectangle) -lt 3) "the lit tool's right end is at $(Get-ChosenTool)"
 Drag-On 200 120 300 200; Assert-Title 'a mark again' ' fps . 1 mark . markup$'
@@ -866,6 +925,31 @@ Stop-Player
 foreach ($made in $marked, $plain, $captioned, $alpha, $shots, $clear) {
     if (Test-Path -LiteralPath $made) { Write-Host "removing $made"; Remove-Item -LiteralPath $made }
 }
+
+# ---- the metadata panel's values are selected with the pointer, for control + C (the owner's ask, 2026-11-27). I pins
+# the panel at the upper right: 372 wide, 10 in from the window's edge, and 76 down while the strip is up, as it is once
+# the pointer has moved. its first row is the file's name and size: the value starts 96 in from the panel's padding
+# (13), and its middle is 45 down from the panel's top, the padding counted (13 more put it in the gap under the row,
+# where a drag selects nothing). a drag along it and on past its end selects it, and control + C then copies that
+# text; escape lets go of it, and control + C is the frame's again. the clipboard is this pc's own: the check is left
+# out when it holds more than plain text, and what it held is put back after
+$held = [System.Windows.Forms.Clipboard]::GetDataObject()
+$more = if ($held) { @($held.GetFormats() | Where-Object { $_ -notin 'System.String', 'UnicodeText', 'Text', 'OEMText', 'Locale' }) } else { @() }
+if ($more.Count -eq 0) {
+    $was = Get-Clipboard -Raw
+    Start-Player (Join-Path $media 'hapq_64.mov')
+    Assert-Frame 'a clip to read the metadata of' 0 3
+    Send-Key 0x49; Start-Sleep -Milliseconds 800
+    $value = ((Get-Width) - 10 - 372 + 13 + 96), (32 + 10 + 34 + 45)
+    Drag-On ($value[0] + 1) $value[1] ($value[0] + 240) $value[1]
+    Send-Key 0x43 1 4; Start-Sleep -Milliseconds 400
+    $copied = Get-Clipboard -Raw
+    Confirm-That 'a drag along a value of the metadata panel selects it, and control + C copies the text' ($copied -match '^hapq_64\.mov . [\d.]+ \w+ . [\d,]+ bytes$') "the clipboard holds '$copied'"
+    Send-Key 0x1B; Send-Key 0x43 1 4; Start-Sleep -Milliseconds 600
+    Confirm-That 'escape lets go of the text, and control + C copies the frame again' ([System.Windows.Forms.Clipboard]::ContainsImage()) 'the clipboard holds no picture'
+    Stop-Player
+    if ($was) { Set-Clipboard -Value $was } else { [System.Windows.Forms.Clipboard]::Clear() }
+} else { Write-Host 'skip  copying a value of the metadata panel: the clipboard holds more than plain text, which this test would not put back' }
 
 # ---- the browser, in a tree of the test's own: a folder of two clips, three clips, a clip marked as not on the disk
 # (as a cloud folder marks what it has not downloaded) and a file that is no video. the two folders above it hold

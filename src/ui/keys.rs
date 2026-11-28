@@ -69,12 +69,14 @@ const fn unkeyed(name: &'static str, does: Unkeyed) -> Command {
 }
 
 /// the name a row of the menu shows: a copy without sound is of the trim when one is set (the owner's word,
-/// 2026-11-26), and says so; and the clip's notes go with a copy (`notes`) until the row says to leave them out
-fn shown_name(c: &Command, trimmed: bool, notes: bool) -> Option<&'static str> {
+/// 2026-11-26), and says so; the clip's notes go with a copy (`notes`) until the row says to leave them out; and
+/// control + C copies the marks selected in markup mode (`marks`) and not the frame (the owner's ask, 2026-11-27)
+fn shown_name(c: &Command, trimmed: bool, notes: bool, marks: bool) -> Option<&'static str> {
     match c.does {
         Some(Unkeyed::SaveWithoutSound) if trimmed => Some("save the trim without sound"),
         Some(Unkeyed::CopyNotes) if notes => Some("exclude notes from a copy"),
         Some(Unkeyed::CopyNotes) => Some("include notes in a copy"),
+        _ if marks && c.send == Some((Key::C, CTRL)) => Some("copy marks"),
         _ => c.name,
     }
 }
@@ -173,8 +175,11 @@ const SECTIONS: &[(&str, &[Command])] = &[
             // which is which, in their names (the owner's word, 2026-11-27): the file's frame whole, or the window's view
             both("screenshot: full frame · as shown", "screenshot, full frame", "S", Key::S, NONE),
             both("screenshot: full frame · as shown", "screenshot, as shown", "shift S", Key::S, SHIFT),
-            menu_only("copy frame", "ctrl C", Key::C, CTRL),
-            both("markup", "markup mode", "E", Key::E, NONE),
+            // copy and paste share markup's line: help's page has no line to spare. control + C is the marks selected
+            // in markup mode or the text selected in the metadata panel, and with neither the frame
+            both("markup · copy · paste", "markup mode", "E", Key::E, NONE),
+            both("markup · copy · paste", "copy frame", "ctrl C", Key::C, CTRL),
+            both("markup · copy · paste", "paste marks", "ctrl V", Key::V, CTRL),
             menu_only("undo a change to marks", "ctrl Z", Key::Z, CTRL),
             menu_only("redo a change to marks", "ctrl shift Z", Key::Z, CTRL_SHIFT),
         ],
@@ -265,10 +270,10 @@ pub fn line(key: Key, mods: Mods) -> Option<(String, String)> {
 /// when the room is too short. `opened` starts it at its top with the field empty and taking the keys, so typing at
 /// once finds; `find` is what has been typed. enter runs the first command found. over a `still` it leaves out
 /// what has to do with time, as the bar does, but for play and the loop over one a played folder has `held` for a
-/// time; `trimmed` says a trim is set, and `notes` that a copy takes the clip's notes. returns where it was drawn, and
-/// the row chosen.
+/// time; `trimmed` says a trim is set, `notes` that a copy takes the clip's notes, and `marks` that marks are selected
+/// in markup mode. returns where it was drawn, and the row chosen.
 #[allow(clippy::too_many_arguments)]
-pub fn menu(ui: &egui::Ui, corner: Pos2, room: Rect, last: Rect, opened: bool, find: &mut String, still: bool, held: bool, (trimmed, notes): (bool, bool)) -> (Rect, Option<Chosen>) {
+pub fn menu(ui: &egui::Ui, corner: Pos2, room: Rect, last: Rect, opened: bool, find: &mut String, still: bool, held: bool, (trimmed, notes, marks): (bool, bool, bool)) -> (Rect, Option<Chosen>) {
     let at = Pos2::new(corner.x.min(room.right() - last.width()).max(room.left()), corner.y.min(room.bottom() - last.height()).max(room.top()));
     let mut chosen = None;
     let drawn = widgets::menu(ui, "commands", at, Align2::LEFT_TOP, MENU_WIDTH, 1.0, |ui| {
@@ -293,7 +298,7 @@ pub fn menu(ui: &egui::Ui, corner: Pos2, room: Rect, last: Rect, opened: bool, f
         // what is typed finds a command by what it does or by its key
         let wanted = find.trim().to_lowercase();
         let act = |c: &Command| c.send.map(|(key, mods)| Chosen::Key(key, mods)).or(c.does.map(Chosen::Unkeyed));
-        let found = |c: &Command| act(c).is_some() && shown_name(c, trimmed, notes).is_some_and(|n| wanted.is_empty() || c.key.to_lowercase().contains(&wanted) || n.contains(&wanted));
+        let found = |c: &Command| act(c).is_some() && shown_name(c, trimmed, notes, marks).is_some_and(|n| wanted.is_empty() || c.key.to_lowercase().contains(&wanted) || n.contains(&wanted));
         let kept = |c: &Command| held && (c.send == Some((Key::Space, NONE)) || c.send == Some((Key::R, NONE)));
         let timeless = |section: &str, c: &Command| still && (matches!(section, "play" | "loop and speed" | "trim" | "sound") || c.send == Some((Key::T, NONE))) && !kept(c);
         let shown: Vec<(&str, Vec<&Command>)> = SECTIONS.iter().map(|(section, commands)| (*section, commands.iter().filter(|c| found(c) && !timeless(section, c)).collect::<Vec<_>>())).filter(|(_, commands)| !commands.is_empty()).collect();
@@ -330,7 +335,7 @@ pub fn menu(ui: &egui::Ui, corner: Pos2, room: Rect, last: Rect, opened: bool, f
                             widgets::heading(ui, section, &[]);
                             ui.add_space(4.0);
                             for c in commands {
-                                let (Some(name), Some(does)) = (shown_name(c, trimmed, notes), act(c)) else { continue };
+                                let (Some(name), Some(does)) = (shown_name(c, trimmed, notes, marks), act(c)) else { continue };
                                 let row = widgets::row(ui, MENU_ROW);
                                 let response = ui.interact(row, ui.scope_id().with(name), Sense::click());
                                 if response.hovered() {
@@ -408,8 +413,12 @@ mod tests {
     #[test]
     fn the_menus_rows_send_the_key_they_show() {
         let rows: Vec<_> = commands().filter_map(|c| Some((c.name?, c.key, c.send?))).collect();
-        assert_eq!(rows.len(), 55);
+        assert_eq!(rows.len(), 56);
         assert_eq!(named(Key::BracketLeft, SHIFT), Some(("set in".to_string(), "shift [".to_string())));
+        // control + C is the frame's, or with marks selected in markup mode theirs; control + V pastes them
+        let copy = commands().find(|c| c.send == Some((Key::C, CTRL))).expect("a row for control + C");
+        assert_eq!([false, true].map(|marks| shown_name(copy, false, true, marks)), [Some("copy frame"), Some("copy marks")]);
+        assert_eq!(named(Key::V, CTRL), Some(("paste marks".to_string(), "ctrl V".to_string())));
         assert_eq!(named(Key::Backspace, SHIFT), Some(("clear in and out".to_string(), "shift backspace".to_string())));
         assert_eq!(named(Key::Z, CTRL_SHIFT), Some(("redo a change to marks".to_string(), "ctrl shift Z".to_string())));
         for (name, key, send) in rows {
@@ -419,7 +428,7 @@ mod tests {
         assert!(commands().filter(|c| c.name.is_some()).all(|c| c.send.is_some() != c.does.is_some()), "a row that sends nothing, or two things");
         // two rows have no key: no key free says them. one says whether it saves the trim or the whole clip, the other
         // what a copy is to do with the clip's notes, the other way from now
-        let unkeyed: Vec<_> = commands().filter(|c| c.does.is_some()).map(|c| ([(false, true), (true, true), (false, false)].map(|(trimmed, notes)| shown_name(c, trimmed, notes)), c.key)).collect();
+        let unkeyed: Vec<_> = commands().filter(|c| c.does.is_some()).map(|c| ([(false, true), (true, true), (false, false)].map(|(trimmed, notes)| shown_name(c, trimmed, notes, false)), c.key)).collect();
         assert_eq!(
             unkeyed,
             [
@@ -435,7 +444,7 @@ mod tests {
     fn the_table_of_keys_is_the_designs_as_built() {
         let keys: Vec<String> = sections().into_iter().flat_map(|(_, lines)| lines.into_iter().map(|(keys, _)| keys)).collect();
         let wanted = [
-            "space", "F G left right", "shift F G home end", "J K L", "wheel", "shift wheel", "0 1 2", "- =", "double-click", "alt arrows", "O", "N", "[ ]", "ctrl left right", "R", "A", "shift - =", "shift [ ]", "shift backspace", "T", "I", "D C", "H V Q", "S shift S", "E", "M ↑ ↓", "P shift P", "right-click", "?", "ctrl ,", "esc",
+            "space", "F G left right", "shift F G home end", "J K L", "wheel", "shift wheel", "0 1 2", "- =", "double-click", "alt arrows", "O", "N", "[ ]", "ctrl left right", "R", "A", "shift - =", "shift [ ]", "shift backspace", "T", "I", "D C", "H V Q", "S shift S", "E ctrl C V", "M ↑ ↓", "P shift P", "right-click", "?", "ctrl ,", "esc",
         ];
         assert_eq!(keys, wanted);
         assert_eq!(named(Key::Comma, CTRL), Some(("settings".to_string(), "ctrl ,".to_string())));
@@ -456,7 +465,7 @@ mod tests {
                 for (text, font_id) in [(c.key, font(MONO_MEDIUM, 10.0)), (c.key, font(MONO_MEDIUM, 11.0)), (c.name.unwrap_or(""), font(SANS, 12.0)), (c.name.unwrap_or(""), font(MONO_MEDIUM, 11.0)), (c.line.unwrap_or(""), font(SANS, 12.0))] {
                     assert!(ui.ctx().fonts_mut(|f| f.has_glyphs(&font_id, text)), "{font_id:?} cannot draw {text}");
                 }
-                for name in [(false, false), (true, true)].map(|(trimmed, notes)| shown_name(c, trimmed, notes)).into_iter().flatten() {
+                for name in [(false, false, false), (true, true, true)].map(|(trimmed, notes, marks)| shown_name(c, trimmed, notes, marks)).into_iter().flatten() {
                     let name_wide = ui.painter().layout_no_wrap(name.to_string(), font(SANS, 12.0), FG).size().x;
                     let cap_wide = ui.painter().layout_no_wrap(c.key.to_string(), font(MONO_MEDIUM, 10.0), DIM).size().x + 10.0;
                     // a row is one of the menu's two columns: the menu's border and padding are 26 and the columns are
