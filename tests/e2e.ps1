@@ -103,8 +103,8 @@ $previews = Join-Path $env:EYEPIECE_CACHE 'eyepiece\cache\previews'
 # one player per user: a launch hands its file to a player already running. players started with the same
 # EYEPIECE_INSTANCE find each other and no other, so these never hand a file to one of the owner's
 $env:EYEPIECE_INSTANCE = "e2e-$PID"
-# an export's nvidia encoder has the driver keep a compute cache under APPDATA, which is the tests' folder: it is kept
-# empty, so the folders it makes are all that is left of it
+# an export's nvidia encoder has the driver make a compute cache under APPDATA, which is the tests' folder: without
+# this it left an empty NVIDIA\ComputeCache there, with it none (2026-11-27)
 $env:CUDA_CACHE_DISABLE = '1'
 $script:failed = 0
 # the display's pixels for one of the design's: 1 at 100%, 1.5 at 150%
@@ -1594,8 +1594,8 @@ if (Test-Path -LiteralPath $previews) {
 foreach ($made in $previews, (Join-Path (Split-Path $previews) 'encoders.txt'), (Split-Path $previews), (Split-Path (Split-Path $previews)), $env:EYEPIECE_CACHE) {
     if (Test-Path -LiteralPath $made) { Write-Host "removing $made"; Remove-Item -LiteralPath $made }
 }
-# the tests' own settings: the file, then the two folders made for it; and the folders nvidia's driver made under
-# them for its compute cache, which it keeps empty here. each named before it goes. nothing recursive
+# the tests' own settings: the file, then the two folders made for it; and the empty folders nvidia's driver may make
+# under them for its compute cache. each named before it goes. nothing recursive
 foreach ($made in (Join-Path $env:APPDATA 'eyepiece\settings.txt'), (Join-Path $env:APPDATA 'eyepiece'), (Join-Path $env:APPDATA 'NVIDIA\ComputeCache'), (Join-Path $env:APPDATA 'NVIDIA'), $env:APPDATA) {
     if (Test-Path -LiteralPath $made) { Write-Host "removing $made"; Remove-Item -LiteralPath $made }
 }

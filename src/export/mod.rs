@@ -211,7 +211,7 @@ pub struct Source {
     /// the file's own rate, when it has one
     pub rate: Option<(i64, i64)>,
     pub frames: u64,
-    /// as the metadata panel names it: "h.264", "prores 422 hq"
+    /// as the export's reader names it, which the metadata panel takes further: "h.264", "prores"
     pub codec: String,
     pub bit_depth: u32,
     pub sound: bool,
