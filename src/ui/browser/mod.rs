@@ -162,12 +162,9 @@ impl Browser {
         files.iter().map(size).sum::<Option<u64>>().filter(|_| !files.is_empty())
     }
 
-    /// whether each of these files may be read now for the export panel's plan: as its metadata may, on a local volume
-    /// with its data on the disk, or where it was asked for (adr 0004)
+    /// whether each of these files may be read now for the export panel's plan (`State::may_read`)
     pub fn may_read(&self, files: &[PathBuf]) -> bool {
-        let Some(state) = self.state.as_ref() else { return false };
-        let listed = |file: &PathBuf| state.nav.entries(file.parent()?).iter().find(|e| &e.path == file).map(|entry| nav::reads_metadata(state.nav.volume, entry, state.asked.contains(file)));
-        files.iter().all(|file| listed(file) == Some(true))
+        self.state.as_ref().is_some_and(|state| state.may_read(files))
     }
 
     /// the folder the main area shows: kept between runs.
@@ -729,6 +726,13 @@ impl State {
         let mut picked: Vec<&Entry> = self.nav.cards().filter(|e| self.picked.contains(&e.path)).collect();
         picked.sort_by(|a, b| browse::natural_cmp(&a.name, &b.name));
         picked.into_iter().map(|e| e.path.clone()).collect()
+    }
+
+    /// whether each of these files may be read now for the export panel's plan: as its metadata may, on a local volume
+    /// with its data on the disk, or where it was asked for (adr 0004). one not listed is not read
+    fn may_read(&self, files: &[PathBuf]) -> bool {
+        let reads = |file: &PathBuf| self.nav.entries(file.parent()?).iter().find(|e| &e.path == file).map(|entry| nav::reads_metadata(self.nav.volume, entry, self.asked.contains(file)));
+        files.iter().all(|file| reads(file) == Some(true))
     }
 
     /// what control + E, and the export button under the metadata, export: the videos picked together, else the one
@@ -2891,6 +2895,25 @@ mod tests {
 
     fn listed_entry(folder: &Path, name: &str, kind: Kind) -> Entry {
         Entry { name: name.into(), path: folder.join(name), kind, size: Some(10), modified: None, created: None, added: None, away: false, link: false }
+    }
+
+    /// the export panel reads the videos picked for its plan only as their metadata is read: on a local volume with
+    /// their data on the disk, or where it was asked for. on a network volume, or away, they are only named (adr 0004)
+    #[test]
+    fn the_export_panel_reads_only_what_may_be_read() {
+        let folder = std::env::temp_dir().join("eyepiece-no-such-reads");
+        let mut state = State::new(Some(folder.clone()), Vec::new(), None);
+        let away = Entry { away: true, ..listed_entry(&folder, "b.mov", Kind::Clip) };
+        state.nav.listings.insert(folder.clone(), Ok(vec![listed_entry(&folder, "a.mov", Kind::Clip), away]));
+        assert!(state.may_read(&[folder.join("a.mov")]), "local");
+        assert!(!state.may_read(&[folder.join("a.mov"), folder.join("b.mov")]), "one of them away");
+        assert!(!state.may_read(&[folder.join("c.mov")]), "not listed");
+        let share = PathBuf::from(r"\\server\share\shots");
+        let mut state = State::new(Some(share.clone()), Vec::new(), None);
+        state.nav.listings.insert(share.clone(), Ok(vec![listed_entry(&share, "a.mov", Kind::Clip)]));
+        assert!(!state.may_read(&[share.join("a.mov")]), "look-only");
+        state.asked.insert(share.join("a.mov"));
+        assert!(state.may_read(&[share.join("a.mov")]), "asked for");
     }
 
     /// the right-click menu offers what the browser does with what it is on, and only what applies there: a video, a
