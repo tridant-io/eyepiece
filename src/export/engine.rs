@@ -47,6 +47,8 @@ pub struct Exports {
     news: Receiver<News>,
     wake: Sender<Event>,
     known: Known,
+    /// what the exports that ended said, until `tick` hands it out
+    said: Vec<(String, Option<PathBuf>)>,
 }
 
 /// the encoders, as far as this run knows them
@@ -99,7 +101,7 @@ impl Exports {
     /// `wake` wakes the window when an export ends
     pub fn new(wake: Sender<Event>) -> Exports {
         let (tell, news) = mpsc::channel();
-        Exports { jobs: Vec::new(), next: 1, tell, news, wake, known: Known::Not }
+        Exports { jobs: Vec::new(), next: 1, tell, news, wake, known: Known::Not, said: Vec::new() }
     }
 
     /// puts an export of the clip at `path` at the end of the list and holds its name. `shown` is what the window shows
@@ -135,10 +137,10 @@ impl Exports {
     /// takes in what the jobs said, finds the encoders when an encode first waits for them, and starts what can start
     /// now. returns what ended since the last look, said, with the file an export made: one that failed names none
     pub fn tick(&mut self) -> Vec<(String, Option<PathBuf>)> {
-        let mut said = Vec::new();
         while let Ok(news) = self.news.try_recv() {
-            self.take(news, &mut said);
+            self.take(news);
         }
+        let mut said = std::mem::take(&mut self.said);
         let encoding = |job: &Job| job.row.state == State::Waiting && job.row.engine != Engine::Copy;
         if matches!(self.known, Known::Not) && self.jobs.iter().any(encoding) {
             self.known = Known::Finding;
@@ -165,7 +167,7 @@ impl Exports {
         said
     }
 
-    fn take(&mut self, news: News, said: &mut Vec<(String, Option<PathBuf>)>) {
+    fn take(&mut self, news: News) {
         match news {
             News::Found(Ok(found)) => {
                 // what runs each encode waiting, now that the encoders are known
@@ -180,8 +182,9 @@ impl Exports {
                     if let Some(worker) = job.worker.take() {
                         let _ = worker.join();
                     }
-                    if !matches!(state, State::Canceled { .. }) {
-                        said.push((words, file));
+                    // a cancel says something only where it took frames away, or left something
+                    if !words.is_empty() {
+                        self.said.push((words, file));
                     }
                     job.row.state = state;
                 }
@@ -251,10 +254,9 @@ impl Exports {
                 if let Some(worker) = job.worker.take() {
                     let _ = worker.join();
                 }
-                // its word is waiting now
-                let mut said = Vec::new();
+                // its word is waiting now, for the next tick to say
                 while let Ok(news) = self.news.try_recv() {
-                    self.take(news, &mut said);
+                    self.take(news);
                 }
             }
             _ => {}
@@ -342,25 +344,40 @@ fn guess(path: &Path) -> Source {
 }
 
 /// takes away what an export that did not finish wrote. its file goes; the system may hold it a moment after ffmpeg
-/// has ended. an image sequence's folder goes only when it is empty: frames are never removed in a batch. what is left
-/// is said
-fn discard(passing: &Path, folder: bool) -> String {
-    if folder {
-        return match std::fs::remove_dir(passing) {
-            Ok(()) => String::new(),
-            Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
-            Err(_) => format!(" · the frames written so far are in {}", shown(passing)),
-        };
-    }
-    for _ in 0..50 {
-        match std::fs::remove_file(passing) {
-            Ok(()) => return String::new(),
-            Err(e) if e.kind() == ErrorKind::NotFound => return String::new(),
-            Err(e) if e.kind() == ErrorKind::PermissionDenied => std::thread::sleep(Duration::from_millis(20)),
-            Err(e) => return format!(" · {} was left: {e}", shown(passing)),
+/// has ended. an image sequence's folder (`frames`: the files the export could have written in it) loses those
+/// frames, one at a time by their own names, never by a look at what else it holds, and goes itself, not recursively,
+/// only when that leaves it empty. how many frames went, and what is left, is said
+fn discard(passing: &Path, frames: Option<&[PathBuf]>) -> String {
+    let Some(frames) = frames else { return remove(passing).map_or_else(|left| format!(" · {left}"), |_| String::new()) };
+    let mut said = String::new();
+    let mut gone = 0;
+    for frame in frames {
+        match remove(frame) {
+            Ok(true) => gone += 1,
+            Ok(false) => {}
+            Err(left) => said += &format!(" · {left}"),
         }
     }
-    format!(" · {} was left: it is still held", shown(passing))
+    if gone > 0 {
+        said = format!(" · {gone} frames it wrote taken away{said}");
+    }
+    match std::fs::remove_dir(passing) {
+        Err(e) if e.kind() != ErrorKind::NotFound => said + &format!(" · {} is kept: something else is in it", shown(passing)),
+        _ => said,
+    }
+}
+
+/// removes one file an export wrote: true when it was there. the system may hold it a moment after ffmpeg has ended
+fn remove(file: &Path) -> Result<bool, String> {
+    for _ in 0..50 {
+        match std::fs::remove_file(file) {
+            Ok(()) => return Ok(true),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+            Err(e) if e.kind() == ErrorKind::PermissionDenied => std::thread::sleep(Duration::from_millis(20)),
+            Err(e) => return Err(format!("{} was left: {e}", shown(file))),
+        }
+    }
+    Err(format!("{} was left: it is still held", shown(file)))
 }
 
 /// gives what was written under its passing name the export's own, or, if a file took that meanwhile, the next number
@@ -447,7 +464,12 @@ impl Work {
                 let bytes = size(&file);
                 (State::Done { bytes, took: started.elapsed() }, said, Some(file))
             }
-            Err(_) if control.stop.load(Ordering::Relaxed) => (State::Canceled { at: (control.done.load(Ordering::Relaxed) as u128 * of as u128 / 1_000_000) as u64, of }, String::new(), None),
+            // a cancel says only what it took away of what it wrote, or left, where it did: an image sequence's frames
+            Err(why) if control.stop.load(Ordering::Relaxed) => {
+                let left = why.said().strip_prefix("stopped").map(str::to_string).unwrap_or_default();
+                let said = if left.is_empty() { String::new() } else { format!("stopped · {}{left}", shown(&self.to)) };
+                (State::Canceled { at: (control.done.load(Ordering::Relaxed) as u128 * of as u128 / 1_000_000) as u64, of }, said, None)
+            }
             Err(Unmade::Damaged(why)) => (State::Damaged { why: why.clone() }, format!("not exported · {} · {why}", shown(&self.to)), None),
             Err(Unmade::Failed(why)) => (State::Failed { why: why.clone() }, format!("not exported · {} · {why}", shown(&self.to)), None),
         }
@@ -485,12 +507,15 @@ impl Work {
         let folder = r.out == Out::Png;
         let passing = partial(&self.to, folder);
         let run = read.run.as_ref().map(|(_, first, _)| *first);
+        let (first, last) = (command::first_number(&r, run), command::first_number(&r, run) + r.count.saturating_sub(1));
         let out = if folder {
             std::fs::create_dir(&passing).map_err(|e| format!("{}: {e}", passing.display()))?;
-            passing.join(command::numbered(&stem(&source), command::first_number(&r, run) + r.count.saturating_sub(1)))
+            passing.join(command::numbered(&stem(&source), last))
         } else {
             passing.clone()
         };
+        // the frames it can write, by their own names: what a cancel or a failure takes away of its folder
+        let frames: Option<Vec<PathBuf>> = folder.then(|| (first..=last).map(|n| passing.join(command::frame_name(&stem(&source), last, n))).collect());
         // a part of a clip that carries its own timecode starts at its first frame's; the whole of it keeps its own
         let timecode = read.clock.filter(|_| r.frames.0 > 0).map(|clock| clock.at(r.frames.0 as usize));
         let path = read.run.as_ref().map_or_else(|| self.path.to_string_lossy().into_owned(), |(pattern, _, _)| pattern.clone());
@@ -521,7 +546,7 @@ impl Work {
         let status = control.child.lock().unwrap_or_else(|e| e.into_inner()).take().map(|mut child| child.wait());
         let words = words.join().unwrap_or_default();
         if control.stop.load(Ordering::Relaxed) || !matches!(status, Some(Ok(s)) if s.success()) {
-            let left = discard(&passing, folder);
+            let left = discard(&passing, frames.as_deref());
             return Err((if control.stop.load(Ordering::Relaxed) { "stopped".to_string() } else { plainly(&words) } + &left).into());
         }
         let to = take_name(&passing, &self.to, self.nth(&source))?;
@@ -558,7 +583,7 @@ impl Work {
         let made = copy::copy(&path, asked, sound, file, &self.to.to_string_lossy(), &control.done, &control.stop).and_then(|cut| copy::check(&passing.to_string_lossy(), &path, &cut, sound, &control.stop).map(|differs| (cut, differs)));
         let (cut, differs) = match made {
             Ok(made) => made,
-            Err(why) => return Err((why + &discard(&passing, false)).into()),
+            Err(why) => return Err((why + &discard(&passing, None)).into()),
         };
         let to = take_name(&passing, &self.to, self.nth(&source))?;
         let mut said = format!("exported · {} · {} frames", shown(&to), cut.frames());
@@ -595,7 +620,7 @@ impl Work {
         let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&passing).map_err(|e| format!("{}: {e}", passing.display()))?;
         let seconds = match wav::write(&self.path.to_string_lossy(), span, file, &control.done, &control.stop) {
             Ok(seconds) => seconds,
-            Err(why) => return Err((why + &discard(&passing, false)).into()),
+            Err(why) => return Err((why + &discard(&passing, None)).into()),
         };
         let to = take_name(&passing, &self.to, self.nth(&source))?;
         let noted = self.noted(&read, &to, r.frames, None, None);
@@ -848,6 +873,43 @@ mod tests {
         drop(closing);
         let left: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         assert_eq!(left, ["long.mp4"]);
+        tidy(&dir);
+    }
+
+    /// a canceled image sequence takes away the frames it wrote, each by its own name, and then its folder, and says
+    /// how many; a file in that folder it did not write stays, and so does the folder
+    #[test]
+    fn a_canceled_sequence_takes_away_the_frames_it_wrote() {
+        let dir = scratch("export-cancel-frames", &[]);
+        let clip = made(&dir, "long.mp4", &["-filter_complex", "testsrc2=s=1920x1080:r=30[v]", "-map", "[v]", "-frames:v", "900", "-c:v", "mpeg4", "-q:v", "20"]);
+        let passing = dir.join("long_png.partial");
+        for theirs in [false, true] {
+            let mut exports = list();
+            let id = exports.add(&spec(Preset::ImageSequence), clip.clone(), Shown::default(), beside());
+            let until = Instant::now() + Duration::from_secs(60);
+            while !matches!(exports.rows()[0].state, State::Running { frame, .. } if frame > 2) {
+                assert!(Instant::now() < until, "{:?}", exports.rows());
+                exports.tick();
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if theirs {
+                std::fs::write(passing.join("someone's.txt"), b"theirs").unwrap();
+            }
+            exports.cancel(id);
+            let said = exports.tick();
+            assert!(matches!(&said[..], [(words, None)] if words.starts_with("stopped · long_png · ") && words.contains(" frames it wrote taken away")), "{said:?}");
+            let left: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            if theirs {
+                assert_eq!(left, ["long.mp4", "long_png.partial"]);
+                let inside: Vec<String> = std::fs::read_dir(&passing).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+                assert_eq!(inside, ["someone's.txt"], "only its own frames go");
+                assert!(said[0].0.ends_with("long_png.partial is kept: something else is in it"), "{said:?}");
+            } else {
+                assert_eq!(left, ["long.mp4"], "no folder of frames is left");
+            }
+        }
+        std::fs::remove_file(passing.join("someone's.txt")).unwrap();
+        std::fs::remove_dir(&passing).unwrap();
         tidy(&dir);
     }
 

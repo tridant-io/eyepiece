@@ -32,8 +32,16 @@ pub(crate) fn first_number(r: &Recipe, run: Option<u64>) -> u64 {
 /// the files of an image sequence, as ffmpeg's writer of numbered files names them: `wall.%04d.png`, with as many
 /// digits as the last number needs, four at least
 pub(crate) fn numbered(stem: &str, last: u64) -> String {
-    let digits = last.to_string().len().max(4);
-    format!("{}.%0{digits}d.png", stem.replace('%', "%%"))
+    format!("{}.%0{}d.png", stem.replace('%', "%%"), digits(last))
+}
+
+/// the file of frame `n` of an image sequence whose last is `last`, as `numbered` has ffmpeg name it: `wall.0012.png`
+pub(crate) fn frame_name(stem: &str, last: u64, n: u64) -> String {
+    format!("{stem}.{n:0width$}.png", width = digits(last))
+}
+
+fn digits(last: u64) -> usize {
+    last.to_string().len().max(4)
 }
 
 /// ffmpeg's arguments for `r`, read from `input`, written to `to`
@@ -212,6 +220,7 @@ mod tests {
         assert!(png.ends_with("-ss 0.399000 -i D:/shots/wall.mov -map 0:v:0 -frames:v 10 -c:v png -pix_fmt rgb48be -an -start_number 10 -f image2 D:/shots/wall_png.partial/wall.%04d.png"), "{png}");
         assert_eq!(numbered("wall", 9), "wall.%04d.png");
         assert_eq!(numbered("100%", 123_456), "100%%.%06d.png");
+        assert_eq!((frame_name("wall", 9, 7), frame_name("100%", 123_456, 1001)), ("wall.0007.png".to_string(), "100%.001001.png".to_string()));
     }
 
     /// a sequence is read by its pattern at its rate, from its first number and the trim's
