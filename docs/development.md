@@ -77,7 +77,7 @@ sh scripts/mac-test.sh <user>@<host>
 
 the build copies ffmpeg's dlls and its program (`ffmpeg.exe`, `ffmpeg` on a mac) beside the built program and its tests, so the export tests run the program as the player does. they encode the test clips with prores_ks, png, hap and the copies on any machine, and with the graphics card's or apple's h.264 and hevc where the probe finds them; `cargo test the_probe_finds -- --nocapture` prints what the probe found here.
 
-`scripts/mac-test.sh` keeps the mac's copy in `~/src/eyepiece-player` and needs rust, apple's command line tools and the ffmpeg that `spike/mac/setup.sh` built (in `~/src/eyepiece/spike/third_party/ffmpeg`), with its program, avfilter, swscale and audiotoolbox since 2026-11-27. it builds niced, on half the cores, refuses to build with under 4 GB free, and works with the screen locked: the unit tests draw into pictures with no window.
+`scripts/mac-test.sh` keeps the mac's copy in `~/src/eyepiece-player` and needs rust, apple's command line tools and the ffmpeg that `spike/mac/setup.sh` built (in `~/src/eyepiece/spike/third_party/ffmpeg`), with its program, avfilter, swscale and audiotoolbox since 2026-11-27, and google's snappy 1.2.2 built into libavcodec for hap since 2026-11-28 (setup.sh builds it from source with cmake; on that mac a rebuild took about 2 minutes on an existing tree). it builds niced, on half the cores, refuses to build with under 4 GB free, and works with the screen locked: the unit tests draw into pictures with no window.
 
 ### how the tests drive the player
 
@@ -197,7 +197,7 @@ known gaps:
 - a re-encode takes the first sound track only; an image sequence leaves alpha out (8 or 16-bit rgb). an export at a new rate counts its notes' frames at that rate.
 - ffmpeg's program is ended with eyepiece when its list is dropped (the window closing, a cancel). if eyepiece itself is ended from outside, the program runs on to the end of its encode and leaves its `.partial` file.
 - a log-off on windows does not ask first, as a close does: windows ends the player and its exports.
-- hap is not made on a mac: its ffmpeg has no snappy.
+- the probe's cache is keyed by ffmpeg's version line and its configuration line (since 2026-11-28): the mac's build of the same commit with snappy added kept the answer without hap until the key named the configuration.
 - the encoders' cache is read once a run, the first time the panel asks for them, without checking its key; the first export checks it.
 
 ### color and pixel values

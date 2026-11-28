@@ -20,6 +20,9 @@ mac() { ssh -o BatchMode=yes "$host" zsh -lc "'$1'"; }
 echo "[package-mac] the mac's ffmpeg, for the notices"
 mac 'cat ~/src/eyepiece/spike/third_party/ffmpeg/lib/libavutil.61.dylib' > dist/mac/ffmpeg/libavutil.61.dylib
 mac 'cat ~/src/eyepiece/spike/third_party/ffmpeg/source.txt' > dist/mac/ffmpeg/source.txt
+# snappy, built into its libavcodec for hap
+mac 'cat ~/src/eyepiece/spike/third_party/ffmpeg/snappy-LICENSE.txt' > dist/mac/ffmpeg/snappy-LICENSE.txt
+mac 'cat ~/src/eyepiece/spike/third_party/ffmpeg/snappy-source.txt' > dist/mac/ffmpeg/snappy-source.txt
 cargo fetch --quiet --target aarch64-apple-darwin
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/notices.ps1 -Target aarch64-apple-darwin -Ffmpeg dist/mac/ffmpeg -Out dist/mac/THIRD-PARTY-NOTICES.txt
 

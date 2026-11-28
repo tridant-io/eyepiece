@@ -82,12 +82,13 @@ pub(crate) fn find() -> Result<Encoders, String> {
     Ok(found)
 }
 
-/// what the cache is kept under: ffmpeg's version, as its program says it, and this machine's graphics cards with
-/// their drivers
+/// what the cache is kept under: ffmpeg's version and how it was configured, as its program says them, so a build of
+/// the same version made another way is probed again, and this machine's graphics cards with their drivers
 fn key(program: &Path) -> Result<String, String> {
     let out = spawnable(program).args(["-hide_banner", "-version"]).stdin(Stdio::null()).stderr(Stdio::null()).output().map_err(|e| format!("ffmpeg's program did not start: {e}"))?;
-    let version = String::from_utf8_lossy(&out.stdout).lines().next().unwrap_or_default().trim().to_string();
-    Ok(format!("{version} · {}", crate::sys::cards()))
+    let text = String::from_utf8_lossy(&out.stdout);
+    let build: Vec<&str> = text.lines().map(str::trim).filter(|line| line.starts_with("ffmpeg version") || line.starts_with("configuration:")).collect();
+    Ok(format!("{} · {}", build.join(" · "), crate::sys::cards()))
 }
 
 /// every encoder tried at once, each in a process of its own: those that wrote their frame
@@ -163,18 +164,26 @@ pub(crate) mod tests {
         FOUND.get_or_init(|| probe(&program().expect("ffmpeg's program beside the tests: build with FFMPEG_DIR set")))
     }
 
-    /// the probe finds the encoders every ffmpeg of ours has, and says what this machine has besides. what it found
-    /// is printed, for adr 0011: `cargo test the_probe_finds -- --nocapture`
+    /// the probe finds the encoders every ffmpeg of ours has, hap among them (the mac's is built with snappy), and says
+    /// what this machine has besides. what it found is printed, for adr 0011: `cargo test the_probe_finds -- --nocapture`
     #[test]
     fn the_probe_finds_what_opens_here() {
         let started = Instant::now();
         let found = here();
         println!("probe: {} in {} ms · {}", found.working.join(" "), started.elapsed().as_millis(), key(&program().unwrap()).unwrap());
-        for always in ["prores_ks", "png", "pcm_s24le"] {
+        for always in ["prores_ks", "png", "pcm_s24le", "hap"] {
             assert!(found.working.iter().any(|w| w == always), "{always}: {found:?}");
         }
         // an encoder this ffmpeg does not have is not found
         assert!(!works(&program().unwrap(), "no_such_encoder"));
+    }
+
+    /// the cache's key names ffmpeg's version and how it was configured, so a build of the same version made another
+    /// way (the mac's, once snappy was added for hap) is probed again
+    #[test]
+    fn the_key_names_how_ffmpeg_was_built() {
+        let key = key(&program().unwrap()).unwrap();
+        assert!(key.starts_with("ffmpeg version ") && key.contains(" · configuration: ") && key.contains("--enable-shared"), "{key}");
     }
 
     /// the cache keeps the key and the answer, and a file it did not write reads as none

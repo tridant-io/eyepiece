@@ -30,11 +30,11 @@ fn main() {
     // the dlls on windows, and on every system ffmpeg's program, which export runs (adr 0011)
     let program = if windows { "ffmpeg.exe" } else { "ffmpeg" };
     for file in files.flatten().map(|e| e.path()).filter(|p| (windows && p.extension().is_some_and(|e| e == "dll")) || p.file_name().is_some_and(|n| n == program)) {
+        // copied again when ffmpeg is built again in place (spike/mac/setup.sh): a copy kept from before ran the old
+        // program. one in use by a player running from here is left as it is
+        println!("cargo:rerun-if-changed={}", file.display());
         for dir in [profile.to_path_buf(), profile.join("deps")] {
-            let to = dir.join(file.file_name().unwrap());
-            if !to.exists() {
-                let _ = std::fs::copy(&file, &to);
-            }
+            let _ = std::fs::copy(&file, dir.join(file.file_name().unwrap()));
         }
     }
 }

@@ -205,6 +205,15 @@ $at = $raw.IndexOf('--enable-shared')
 if ($at -lt 0) { throw 'this ffmpeg was not built as shared libraries, and must not ship (adr 0005)' }
 $from = $raw.LastIndexOf([char]0, $at) + 1
 $config = $raw.Substring($from, $raw.IndexOf([char]0, $at) - $from)
+# the mac's libavcodec has google's snappy built in, for hap (spike/mac/setup.sh): its license text, and what it was
+# built from ("snappy source <commit> <day> <release>")
+$snappy = $null
+if ($mac -and $config -match '--enable-libsnappy') {
+    $snappyText = Join-Path $Ffmpeg 'snappy-LICENSE.txt'
+    if (-not (Test-Path -LiteralPath $snappyText)) { throw "this ffmpeg has snappy built in: want its snappy-LICENSE.txt and snappy-source.txt in $Ffmpeg" }
+    $snappy = (Get-Content -LiteralPath (Join-Path $Ffmpeg 'snappy-source.txt') -TotalCount 1) -split ' '
+    Add-Text "snappy $($snappy[4])" 'BSD-3-Clause' $snappyText
+}
 if (-not $mac) {
 $download = [regex]::Match([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'setup.ps1')), 'https://github\.com/BtbN/FFmpeg-Builds/[^''"\s]+').Value
 if (-not $download) { throw 'scripts\setup.ps1 no longer says where ffmpeg comes from' }
@@ -236,6 +245,10 @@ if ($mac) {
         'libraries keep the same major versions (the number in each file name), as shared libraries with its program, and put',
         'your files in place of these. eyepiece needs nothing else to use them. a changed app no longer',
         "carries tridant's signature: sign it again with your own, or ad hoc (codesign --force --deep --sign - eyepiece.app).", ''
+    if ($snappy) {
+        Add-Line "libavcodec has google's snappy $($snappy[4]) built in, which hap's encoder needs: https://github.com/google/snappy",
+            "at commit $($snappy[2]), under the BSD-3-Clause license, whose text is in section 4.", ''
+    }
 } else {
     Add-Line "version: $ffVersion, the windows build made by https://github.com/BtbN/FFmpeg-Builds,",
         "downloaded from $download",
