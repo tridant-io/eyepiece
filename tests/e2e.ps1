@@ -103,6 +103,9 @@ $previews = Join-Path $env:EYEPIECE_CACHE 'eyepiece\cache\previews'
 # one player per user: a launch hands its file to a player already running. players started with the same
 # EYEPIECE_INSTANCE find each other and no other, so these never hand a file to one of the owner's
 $env:EYEPIECE_INSTANCE = "e2e-$PID"
+# an export's nvidia encoder has the driver keep a compute cache under APPDATA, which is the tests' folder: it is kept
+# empty, so the folders it makes are all that is left of it
+$env:CUDA_CACHE_DISABLE = '1'
 $script:failed = 0
 # the display's pixels for one of the design's: 1 at 100%, 1.5 at 150%
 function Get-Scale { [EyepieceE2e]::GetDpiForWindow($script:h) / 96.0 }
@@ -772,12 +775,61 @@ Confirm-That 'control + E with the panel up exports and closes it' ((Get-Bright 
 $said = 0
 foreach ($i in 1..30) { $said = Get-Bright 860 6 1060 26; if ($said -gt 0) { break }; Start-Sleep -Milliseconds 100 }
 Confirm-That 'the strip says the export is under way, or done, left of help' ($strip -eq 0 -and $said -gt 0) "bright pixels: $strip before, $said after"
-# a two-frame export is done by now, so the close asks nothing
-Start-Sleep -Milliseconds 2000
+# where the strip's words start, in the design's pixels, between two corners: the first column with bright text, or -1
+function Get-WordsLeft([double]$x0, [double]$y0, [double]$x1, [double]$y1) {
+    $a = (Get-Place $x0 $y0).ToInt64(); $b = (Get-Place $x1 $y1).ToInt64()
+    $w = [int]($b -band 0xffff) - [int]($a -band 0xffff)
+    $pixels = [EyepiecePicture]::Pixels($script:h, [int]($a -band 0xffff), [int]($a -shr 16), [int]($b -band 0xffff), [int]($b -shr 16))
+    $left = -1
+    for ($i = 0; $i -lt $pixels.Count; $i++) { $p = $pixels[$i]; if ([math]::Min((($p -shr 16) -band 255), [math]::Min((($p -shr 8) -band 255), ($p -band 255))) -gt 200) { $x = $i % $w; if ($left -lt 0 -or $x -lt $left) { $left = $x } } }
+    if ($left -lt 0) { -1 } else { $x0 + $left / (Get-Scale) }
+}
+# the export is done once its file has its own name, and the strip says so with no meter: "1 exported" starts right of
+# 950, "exporting 1 of 1" and its meter well left of it. the close then asks nothing. the strip stays up while the
+# pointer moves on the picture
+function Wait-Exported([string]$file) {
+    foreach ($i in 1..80) { Move-Pointer (640 + $i % 2) 60; $script:wordsLeft = Get-WordsLeft 860 6 1060 26; if ((Test-Path -LiteralPath $file) -and $script:wordsLeft -gt 950) { return $true } }
+    $false
+}
+# the panel came up again on the preset it last showed, youtube, and exported that
+$uploaded = Join-Path $exports 'h264_720_turn90_youtube.mp4'
+Confirm-That 'the export finishes beside the clip, of the preset the panel came up on, and the strip says it is done' (Wait-Exported $uploaded) "the file is there: $(Test-Path -LiteralPath $uploaded), the strip's words start at $($script:wordsLeft)"
 Stop-Player
-# the copy, the files exported from it (named after it) and the folder's notes, each named before it goes, then the
-# folder, which anything else left in it keeps. nothing recursive
-foreach ($made in @(Get-ChildItem -LiteralPath $exports -File | Where-Object { $_.Name -like 'h264_720_turn90*' -or $_.Name -like 'eyepiece.yaml*' }) + (Get-Item -LiteralPath $exports)) { Write-Host "removing $($made.FullName)"; Remove-Item -LiteralPath $made.FullName }
+# the copy, the file exported from it and the folder's notes, each by its name, then the folder, which anything else
+# left in it keeps. nothing recursive
+foreach ($made in $upright, $uploaded, (Join-Path $exports 'eyepiece.yaml'), (Join-Path $exports 'eyepiece.yaml.previous'), $exports) {
+    if (Test-Path -LiteralPath $made) { Write-Host "removing $made"; Remove-Item -LiteralPath $made }
+}
+
+# ---- an export made for real (the engine's): h.264 for review of a trim of a long-gop clip, by nvidia's encoder
+# here. h264_320.mp4 has key frames at 0, 8 and 16: a copy of the trim 11 to 13 starts at the key frame at 8 and keeps
+# 6 frames (saving a trim, above), and a re-encode is exactly the trim, 3 frames. control + E opens the panel on the clip
+# with only the trim on, at h.264 for review, and control + E again exports it; the strip then says "1 exported". the
+# file is written beside the clip, logged on the clip in the folder's eyepiece.yaml with its frames and the command
+# that made it, and reads back as the trim's 3 frames. the clip is the tests' own copy in a folder of their own
+$forReal = Join-Path $env:APPDATA 'for-real'
+New-Item -ItemType Directory -Force $forReal | Out-Null
+$long = Join-Path $forReal 'h264_320.mp4'
+Copy-Item -LiteralPath (Join-Path $media 'h264_320.mp4') -Destination $long
+Start-Player $long
+Assert-Frame 'a long-gop clip to export' 0 24
+Set-Size 1280 720; Start-Sleep -Milliseconds 400
+Send-Key 0x47 11; Send-Key 0xDB 1 1; Send-Key 0x47 2; Send-Key 0xDD 1 1
+Assert-Title 'its trim from 11 to 13 is set' ' . trim 11 to 13$'
+Send-Key 0x45 1 4; Start-Sleep -Milliseconds 600
+Send-Key 0x45 1 4; Start-Sleep -Milliseconds 300
+$review = Join-Path $forReal 'h264_320_review.mp4'
+Confirm-That 'control + E twice exports the trim beside the clip, and the strip says 1 exported' (Wait-Exported $review) "the file is there: $(Test-Path -LiteralPath $review), the strip's words start at $($script:wordsLeft)"
+$forRealNotes = Join-Path $forReal 'eyepiece.yaml'
+$written = Get-Content -LiteralPath $forRealNotes -Raw -ErrorAction SilentlyContinue
+Confirm-That 'it is logged on the clip: the trim''s frames, the preset, and nvidia''s h.264 in its command' ($written -match 'file: h264_320_review\.mp4, frames: \[11, 13\], how: "?h\.264 for review"?, command: "ffmpeg [^"]*-c:v h264_nvenc ') "the file says: $written"
+Stop-Player
+Start-Player $review
+Assert-Frame 'and it reads back as the trim''s 3 frames, exactly' 0 3
+Stop-Player
+foreach ($made in $review, $long, $forRealNotes, "$forRealNotes.previous", $forReal) {
+    if (Test-Path -LiteralPath $made) { Write-Host "removing $made"; Remove-Item -LiteralPath $made }
+}
 
 # ---- markup (fig. 19), and what a saved screenshot carries (figs 18, 20). E turns the pointer into a pen: a drag on
 # the picture draws a rectangle on the frame on screen, and control + Z takes it back. the screenshot menu's three
@@ -1538,11 +1590,13 @@ foreach ($made in (Join-Path $held 'a_still.png'), (Join-Path $held 'b_clip.mov'
 if (Test-Path -LiteralPath $previews) {
     foreach ($made in @(Get-ChildItem -LiteralPath $previews -File)) { Write-Host "removing $($made.FullName)"; Remove-Item -LiteralPath $made.FullName }
 }
-foreach ($made in $previews, (Split-Path $previews), (Split-Path (Split-Path $previews)), $env:EYEPIECE_CACHE) {
+# and the encoders the first export found, kept beside them
+foreach ($made in $previews, (Join-Path (Split-Path $previews) 'encoders.txt'), (Split-Path $previews), (Split-Path (Split-Path $previews)), $env:EYEPIECE_CACHE) {
     if (Test-Path -LiteralPath $made) { Write-Host "removing $made"; Remove-Item -LiteralPath $made }
 }
-# the tests' own settings: the file, then the two folders made for it, each named before it goes. nothing recursive
-foreach ($made in (Join-Path $env:APPDATA 'eyepiece\settings.txt'), (Join-Path $env:APPDATA 'eyepiece'), $env:APPDATA) {
+# the tests' own settings: the file, then the two folders made for it; and the folders nvidia's driver made under
+# them for its compute cache, which it keeps empty here. each named before it goes. nothing recursive
+foreach ($made in (Join-Path $env:APPDATA 'eyepiece\settings.txt'), (Join-Path $env:APPDATA 'eyepiece'), (Join-Path $env:APPDATA 'NVIDIA\ComputeCache'), (Join-Path $env:APPDATA 'NVIDIA'), $env:APPDATA) {
     if (Test-Path -LiteralPath $made) { Write-Host "removing $made"; Remove-Item -LiteralPath $made }
 }
 if ($script:failed) { Write-Host "$($script:failed) check(s) failed"; exit 1 }
