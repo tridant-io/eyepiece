@@ -188,7 +188,7 @@ pub fn trim(ui: &mut egui::Ui, corner: Pos2, alpha: f32, model: &Model, timecode
                 let at = |frame| super::stamp(frame, model.first, model.clock, timecode).1;
                 if let Some(how) = moved_cut(cut, (from, kept), at) {
                     widgets::line(ui, &how, FG);
-                    widgets::note(ui, "an exact cut of a long-gop file needs an encode, which is not built yet.");
+                    widgets::note(ui, "an exact cut of a long-gop file is a re-encode: export… makes one.");
                 }
                 // what of the clip's tracks the copy leaves out, said before it is saved
                 if let Some(left) = &cut.left {
