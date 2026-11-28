@@ -498,8 +498,11 @@ pub struct ForExport {
     pub width: usize,
     pub height: usize,
     pub frames: usize,
-    /// its one rate: a numbered run's own, or the settings' where its files state none
+    /// its one rate: a numbered run's own, or the settings' where its files state none; matroska's as derived from its
+    /// clock of milliseconds, as the player plays it
     pub rate: Option<(i64, i64)>,
+    /// the matrix the player assumes for a picture of y'cbcr that states none, which its conversion to rgb takes too
+    pub assumed: Option<super::color::Matrix>,
     pub codec: String,
     pub bits: u32,
     pub sound: bool,
@@ -519,7 +522,7 @@ pub fn for_export(path: &str, stop: &AtomicBool) -> Result<ForExport, String> {
         let bits = if image.samples == still::Samples::U8 { 8 } else { 16 };
         let rate = (frames > 1).then(|| image.rate.unwrap_or_else(sequence_rate));
         let name = run.as_ref().map_or_else(|| file_name(path), |run| run.name.clone());
-        return Ok(ForExport { name, width: image.width, height: image.height, frames, rate, codec: image.codec.to_string(), bits, sound: false, hdr: false, clock: None, run: run.map(|run| (run.pattern, run.first, run.missing)) });
+        return Ok(ForExport { name, width: image.width, height: image.height, frames, rate, assumed: None, codec: image.codec.to_string(), bits, sound: false, hdr: false, clock: None, run: run.map(|run| (run.pattern, run.first, run.missing)) });
     }
     let mut input = Input::open(path)?;
     let video = input.first_video().ok_or_else(|| format!("{path}: no picture in this file"))?;
@@ -529,15 +532,18 @@ pub fn for_export(path: &str, stop: &AtomicBool) -> Result<ForExport, String> {
     let (width, height) = turn(&input, &video).shown((video.width, video.height));
     let codec = codec_name(&video).map_or_else(|| video.codec_name.clone(), str::to_string);
     let sound = input.first_audio().is_some();
-    // the depth and the transfer the coded stream states, which only a probe reads. hap's blocks are 8-bit
-    let (bits, hdr) = match hap_variant(&ff::fourcc(video.tag)) {
-        Some(_) => (8, false),
+    // the depth, transfer and matrix the coded stream states, which only a probe reads. hap's blocks are 8-bit rgb
+    let (bits, hdr, assumed) = match hap_variant(&ff::fourcc(video.tag)) {
+        Some(_) => (8, false, None),
         None => {
             input.probe()?;
-            (input.depth(video.index).map_or(8, |(bits, _)| bits), matches!(input.color(video.index)[1], 16 | 18))
+            let tags = input.color(video.index);
+            let stated = matches!(tags[2], 1 | 5 | 6 | 9);
+            (input.depth(video.index).map_or(8, |(bits, _)| bits), matches!(tags[1], 16 | 18), (!stated).then(|| super::color::Matrix::assumed(video.height)))
         }
     };
-    Ok(ForExport { name: file_name(path), width, height, frames: timeline.frames(), rate: timeline.rate(), codec, bits, sound, hdr, clock, run: None })
+    let rate = timeline.rate().or_else(|| timeline.derived().and_then(|fps| typed_rate(&meta::decimal(fps, 3)).ok()));
+    Ok(ForExport { name: file_name(path), width, height, frames: timeline.frames(), rate, assumed, codec, bits, sound, hdr, clock, run: None })
 }
 
 #[cfg(test)]

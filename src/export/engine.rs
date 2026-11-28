@@ -9,6 +9,7 @@ use super::command::{self, Input};
 use super::{codec_of, out_of, partial, plan, probe, recipe, startable, stem, wav, Encoders, Engine, Group, Out, Preset, Row, Source, Spec, State};
 use crate::event::Event;
 use crate::markup::Group as Marked;
+use crate::media::color::Matrix;
 use crate::media::{clip, copy};
 use crate::notes;
 use crate::sys::files;
@@ -429,7 +430,12 @@ impl Work {
         // a part of a clip that carries its own timecode starts at its first frame's; the whole of it keeps its own
         let timecode = read.clock.filter(|_| r.frames.0 > 0).map(|clock| clock.at(r.frames.0 as usize));
         let path = read.run.as_ref().map_or_else(|| self.path.to_string_lossy().into_owned(), |(pattern, _, _)| pattern.clone());
-        let args = command::args(&r, &Input { path: &path, run, timecode }, &out);
+        let matrix = read.assumed.map(|matrix| match matrix {
+            Matrix::Bt601 => "bt601",
+            Matrix::Bt709 => "bt709",
+            Matrix::Bt2020 => "bt2020",
+        });
+        let args = command::args(&r, &Input { path: &path, run, timecode, matrix }, &out);
         let mut child = probe::spawnable(&program).args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("ffmpeg's program did not start: {e}"))?;
         let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
         *control.child.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
@@ -801,6 +807,78 @@ mod tests {
         assert!(!exports.busy());
         exports.clear();
         assert!(exports.rows().is_empty());
+        tidy(&dir);
+    }
+
+    fn frame_names(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(folder).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        names
+    }
+
+    /// a re-encode of a trim is the very frames of the trim: each png of it is the whole clip's of the same number, byte
+    /// for byte. from clips whose frames are stored out of order (h.264's b-frames), one cut by an edit list, open
+    /// groups (x265's), 29.97 with sound and a timecode, and matroska, whose rate is derived from its clock
+    #[test]
+    fn a_trim_re_encoded_is_its_very_frames() {
+        let clips = [("h264_320.mp4", (5, 13)), ("h264_cut_320.mp4", (3, 9)), ("hevc_open_320.mp4", (25, 30)), ("av_tc_64.mov", (5, 8)), ("h264_64.mkv", (5, 9))];
+        let dir = scratch("export-trim", &clips.map(|(name, _)| name));
+        let mut exports = list();
+        for (name, trim) in clips {
+            exports.add(&spec(Preset::ImageSequence), dir.join(name), None, beside());
+            exports.add(&Spec { trim: Some(trim), ..spec(Preset::ImageSequence) }, dir.join(name), None, beside());
+        }
+        let said = finish(&mut exports);
+        assert!(exports.rows().iter().all(|row| matches!(row.state, State::Done { .. })), "{said:?}");
+        for (name, (from, to)) in clips {
+            let stem = name.split('.').next().unwrap();
+            let (whole, part) = (dir.join(format!("{stem}_png")), dir.join(format!("{stem}_png 2")));
+            assert_eq!(frame_names(&part), (from..=to).map(|f| format!("{stem}.{f:04}.png")).collect::<Vec<_>>(), "{name}");
+            for file in frame_names(&part) {
+                assert!(std::fs::read(whole.join(&file)).unwrap() == std::fs::read(part.join(&file)).unwrap(), "{name}: {file} is not the whole clip's");
+            }
+            tidy_frames(&whole);
+            tidy_frames(&part);
+        }
+        tidy(&dir);
+    }
+
+    /// an encode turns a clip as it asks to be shown, and a new rate keeps its length: 24 frames at 30 are 12 at 15
+    /// and 48 at 60
+    #[test]
+    fn a_turned_clip_is_upright_and_a_new_rate_keeps_the_length() {
+        let dir = scratch("export-turn-rate", &["h264_320_turn90.mp4", "h264_320.mp4"]);
+        let rate = |rate| Spec { advanced: super::super::Advanced { rate: Some(rate), ..Default::default() }, ..spec(Preset::ProRes) };
+        let mut exports = list();
+        exports.add(&spec(Preset::ProRes), dir.join("h264_320_turn90.mp4"), None, beside());
+        exports.add(&rate((15, 1)), dir.join("h264_320.mp4"), None, beside());
+        exports.add(&rate((60, 1)), dir.join("h264_320.mp4"), None, beside());
+        let said = finish(&mut exports);
+        assert!(exports.rows().iter().all(|row| matches!(row.state, State::Done { .. })), "{said:?}");
+        assert_eq!(facts(&dir.join("h264_320_turn90_prores.mov"), &["size", "rotation"]), ["180 × 320", "no rotation"]);
+        assert_eq!(facts(&dir.join("h264_320_prores.mov"), &["frames", "frame rate"]), ["12 · numbered 0 to 11 · all key frames", "15"]);
+        assert_eq!(facts(&dir.join("h264_320_prores 2.mov"), &["frames", "frame rate"]), ["48 · numbered 0 to 47 · all key frames", "60"]);
+        tidy(&dir);
+    }
+
+    /// a clip that states no matrix goes to rgb (png, hap) as the player shows it: bt.709 at 720 lines and more, bt.601
+    /// below. its frames are the same as a copy of it that states that matrix
+    #[test]
+    fn a_clip_that_states_no_matrix_goes_to_rgb_as_the_player_shows_it() {
+        let dir = scratch("export-matrix", &[]);
+        for (size, matrix) in [("1280x720", "bt709"), ("640x480", "smpte170m")] {
+            let source = |name: &str, tags: &str| made(&dir, name, &["-filter_complex", &format!("testsrc2=s={size}:r=30{tags}[v]"), "-map", "[v]", "-frames:v", "1", "-c:v", "prores_ks"]);
+            let untagged = source(&format!("plain_{size}.mov"), "");
+            let tagged = source(&format!("tagged_{size}.mov"), &format!(",setparams=colorspace={matrix}"));
+            let mut exports = list();
+            exports.add(&spec(Preset::ImageSequence), untagged, None, beside());
+            exports.add(&spec(Preset::ImageSequence), tagged, None, beside());
+            finish(&mut exports);
+            let (plain, stated) = (dir.join(format!("plain_{size}_png")), dir.join(format!("tagged_{size}_png")));
+            assert!(std::fs::read(plain.join(format!("plain_{size}.0000.png"))).unwrap() == std::fs::read(stated.join(format!("tagged_{size}.0000.png"))).unwrap(), "{size}: not as the player shows it");
+            tidy_frames(&plain);
+            tidy_frames(&stated);
+        }
         tidy(&dir);
     }
 
