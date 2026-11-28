@@ -26,6 +26,7 @@ use crate::preview::make::Pictures;
 use crate::preview::spare::Seam;
 use crate::view::{Guides, Look};
 use egui::text::{LayoutJob, TextFormat};
+use egui::text_selection::LabelSelectionState;
 use egui::{Align2, Color32, FontFamily, FontId, Pos2, Rect, Sense, Vec2};
 use icons::Icon;
 use std::path::{Path, PathBuf};
@@ -854,9 +855,19 @@ impl Ui {
         over
     }
 
-    /// escape: drops the markup text being typed, or else closes the open menu, or else lets go of the mark and the
-    /// group selected, or else ends markup mode. false when there was nothing of ours to close.
+    /// text is selected in the metadata panel: control + C copies it, not the frame or the marks selected.
+    pub fn text_selected(&self) -> bool {
+        self.ctx.plugin::<LabelSelectionState>().lock().has_selection()
+    }
+
+    /// escape: lets go of the text selected in the metadata panel, or else drops the markup text being typed, or else
+    /// closes the open menu, or else lets go of the marks and the group selected, or else ends markup mode. false when
+    /// there was nothing of ours to close.
     pub fn escape(&mut self) -> bool {
+        if self.text_selected() {
+            self.ctx.plugin::<LabelSelectionState>().lock().clear_selection();
+            return true;
+        }
         if self.markup.drop_text() || self.markup.close_menu() | self.menu.take().is_some() | self.commands.take().is_some() || self.markup.let_go_all() {
             return true;
         }
@@ -1873,7 +1884,9 @@ impl Ui {
                     }
                     self.hint(&info, keys::named(Key::I, keys::NONE));
                     self.facts_button = rect;
-                    let on = info.hovered() || (self.facts_up && ui.ctx().pointer_latest_pos().is_some_and(|p| self.facts_rect.contains(p)));
+                    // a selection of its text dragged past its edge keeps it up while the button is down
+                    let selecting = ui.input(|i| i.pointer.primary_down()) && self.text_selected();
+                    let on = info.hovered() || (self.facts_up && (selecting || ui.ctx().pointer_latest_pos().is_some_and(|p| self.facts_rect.contains(p))));
                     let (since, wait) = if on {
                         self.facts_left = None;
                         (*self.facts_since.get_or_insert(now), FACTS_IN)
@@ -4119,6 +4132,63 @@ pub(super) mod tests {
         std::thread::sleep(Duration::from_millis(250));
         drive(&mut ui, &[(301.0, 300.0, None), (300.0, 300.0, None)]);
         assert!(ui.card.is_none(), "it goes once the pointer has left both");
+    }
+
+    /// the metadata panel's values are selected with the pointer, for control + C (the owner's ask, 2026-11-27): a
+    /// drag takes the letters it passes, in one value or down several, a double click a word and a triple click a
+    /// value, and the key then copies the text (`Output::copied`) where with none selected it copies the frame: the
+    /// player asks `text_selected`. a fault's mark is not copied with its value. a click alone selects nothing; a
+    /// press anywhere else lets go of the text, and so does escape, before it does anything else. a drag on the panel
+    /// asks for nothing: it neither plays nor moves the window.
+    #[test]
+    fn the_metadata_panels_values_are_selected_with_the_pointer_and_copied() {
+        use crate::event::Button::Left;
+        use crate::media::meta::{Row, Tone};
+        let row = |label, value: &str, tone| Row { label, value: value.to_string(), tone };
+        let meta = Meta { groups: vec![vec![row("codec", "hap q", Tone::Plain), row("size", "1920 × 1080", Tone::Plain)], vec![row("audio", "0.5 s longer than the picture", Tone::Fault), row("timecode", "none in file", Tone::Assumed)]] };
+        let screen = Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), clip: Some(Model { facts: Facts::Ready(&meta), ..model() }), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS };
+        let mut ui = Ui::new((640, 360), 1.0, false, None, None);
+        ui.toggle_facts();
+        // a pass for the panel to be laid out, and one for it to stand where it does
+        drive_on(&mut ui, &screen, &[(100.0, 200.0, None), (100.0, 200.0, None)]);
+        // inside the panel's line and padding (13): its heading 16 high and 9 clear, then the rows, a line of 15.5
+        // each and 5 apart, a rule's 15 more between the groups; a value starts 96 in, and a letter of the mono is 6.9
+        // wide
+        let (left, top) = (ui.facts_rect.left() + 13.0 + 96.0, ui.facts_rect.top() + 13.0 + 25.0 + 7.0);
+        let rows = [top, top + 20.5, top + 52.0];
+        let drag = |from: (f32, f32), to: (f32, f32)| [(from.0, from.1, None), (from.0, from.1, Some((Left, true))), ((from.0 + to.0) / 2.0, (from.1 + to.1) / 2.0, None), (to.0, to.1, None), (to.0, to.1, Some((Left, false))), (to.0, to.1, None)];
+        let copied = |ui: &mut Ui| {
+            ui.key(Key::C, Mods { ctrl: true, ..Mods::default() });
+            let mut out = ui.run(&screen);
+            out.textures.clear();
+            out.copied
+        };
+        assert!(!ui.text_selected());
+        assert_eq!(drive_on(&mut ui, &screen, &click(left + 10.0, rows[0])), vec![]);
+        assert!(!ui.text_selected(), "a click selects nothing: control + C is still the frame's");
+        assert_eq!(copied(&mut ui), None);
+        assert_eq!(drive_on(&mut ui, &screen, &drag((left + 0.5, rows[0]), (left + 21.5, rows[0]))), vec![], "a drag on the panel is the text's");
+        assert!(ui.text_selected());
+        assert_eq!(copied(&mut ui).as_deref(), Some("hap"), "the letters the drag passed");
+        assert!(ui.text_selected(), "copied, it is still selected");
+        // clicks are counted together by how soon they follow each other: these wait until the ones before are
+        // forgotten
+        let wait = || std::thread::sleep(Duration::from_millis(650));
+        wait();
+        drive_on(&mut ui, &screen, &[click(left + 10.0, rows[1]), click(left + 10.0, rows[1])].concat());
+        assert_eq!(copied(&mut ui).as_deref(), Some("1920"), "a double click takes a word");
+        // from the first value's start to past the end of the second's
+        drive_on(&mut ui, &screen, &drag((left + 0.5, rows[0]), (left + 200.0, rows[1])));
+        assert_eq!(copied(&mut ui).as_deref(), Some("hap q\n1920 × 1080"), "down two values, a line each");
+        wait();
+        drive_on(&mut ui, &screen, &[click(left + 60.0, rows[2]), click(left + 60.0, rows[2]), click(left + 60.0, rows[2])].concat());
+        assert_eq!(copied(&mut ui).as_deref(), Some("0.5 s longer than the picture"), "a triple click takes a value, and a fault's without its mark");
+        // a press on the picture lets go of it; so does escape, and does nothing else then
+        drive_on(&mut ui, &screen, &click(100.0, 200.0));
+        assert!(!ui.text_selected(), "a press elsewhere lets go of the text");
+        drive_on(&mut ui, &screen, &drag((left + 0.5, rows[0]), (left + 21.5, rows[0])));
+        ui.toggle_markup();
+        assert!(ui.text_selected() && ui.escape() && !ui.text_selected() && ui.markup(), "escape lets go of the text first");
     }
 
     #[test]

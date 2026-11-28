@@ -2108,7 +2108,10 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 Event::Key { key: Key::Slash, mods } if !mods.ctrl && !mods.alt => ui.show_help(),
                 Event::Key { key: Key::W, mods } if mods.ctrl => tabs.close(tabs.up),
                 Event::Key { key: Key::T, mods } if mods.ctrl && mods.shift => tabs.reopen(&gpu, &wake),
-                // control + C copies the marks selected in markup mode, for control + V; with none, the frame
+                // control + C copies the text selected in the metadata panel, which the controls hand over as a
+                // field's (`Output::copied`); or else the marks selected in markup mode, for control + V; or else
+                // the frame
+                Event::Key { key: Key::C, mods } if mods.ctrl && !browsing && ui.text_selected() => ui.key(Key::C, mods),
                 Event::Key { key: Key::C, mods } if mods.ctrl && !browsing => match ui.copy_marks() {
                     0 => {
                         if let Some((v, marks)) = tabs.marked() {
