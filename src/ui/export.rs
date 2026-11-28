@@ -396,6 +396,11 @@ fn dotted(facts: impl IntoIterator<Item = (String, Ink)>) -> Vec<(String, Ink)> 
     parts
 }
 
+/// the close prompt's action, as many as it stops
+fn stop_words(running: usize) -> &'static str {
+    if running == 1 { "stop it and close" } else { "stop them and close" }
+}
+
 impl Ui {
     /// the export panel comes up (control + E, the right-click menu's export, the trim menu's export…): on the videos
     /// picked in the browser while it is up, else on the clip up, with only the trim on where it has one; on the preset
@@ -701,7 +706,7 @@ impl Ui {
             let (at, _) = inside.allocate_exact_size(title.size(), Sense::hover());
             painter.galley(at.min, title, FG);
             inside.add_space(12.0);
-            answer = widgets::confirm(&mut inside, "close-prompt", "keep exporting", "stop them and close");
+            answer = widgets::confirm(&mut inside, "close-prompt", "keep exporting", stop_words(running));
         });
         ui.ctx().move_to_top(shown.response.layer_id);
         match answer {
@@ -1563,5 +1568,11 @@ mod tests {
         let ended: &'static [Row] = Box::leak(rows.iter().map(|row| Row { state: State::Canceled { at: 0, of: 0 }, ..row.clone() }).collect::<Vec<_>>().into_boxed_slice());
         assert_eq!(drive_on(&mut ui, &at(ended, false), &pass), vec![Action::Close], "the last ended: the close goes on");
         assert!(ui.closing.is_none());
+    }
+
+    /// the prompt's words count what it asks of: one export is "it", several are "them"
+    #[test]
+    fn the_close_prompt_says_it_for_one_export() {
+        assert_eq!([stop_words(1), stop_words(3)], ["stop it and close", "stop them and close"]);
     }
 }
