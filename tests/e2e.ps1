@@ -775,8 +775,9 @@ Confirm-That 'the strip says the export is under way, or done, left of help' ($s
 # a two-frame export is done by now, so the close asks nothing
 Start-Sleep -Milliseconds 2000
 Stop-Player
-# the copy, what was exported beside it, each named before it goes, then the folder. nothing recursive
-foreach ($made in @(Get-ChildItem -LiteralPath $exports -File) + (Get-Item -LiteralPath $exports)) { Write-Host "removing $($made.FullName)"; Remove-Item -LiteralPath $made.FullName }
+# the copy, the files exported from it (named after it) and the folder's notes, each named before it goes, then the
+# folder, which anything else left in it keeps. nothing recursive
+foreach ($made in @(Get-ChildItem -LiteralPath $exports -File | Where-Object { $_.Name -like 'h264_720_turn90*' -or $_.Name -like 'eyepiece.yaml*' }) + (Get-Item -LiteralPath $exports)) { Write-Host "removing $($made.FullName)"; Remove-Item -LiteralPath $made.FullName }
 
 # ---- markup (fig. 19), and what a saved screenshot carries (figs 18, 20). E turns the pointer into a pen: a drag on
 # the picture draws a rectangle on the frame on screen, and control + Z takes it back. the screenshot menu's three
