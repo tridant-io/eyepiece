@@ -304,16 +304,30 @@ fn shown(path: &Path) -> String {
 /// none up front (matroska), so it is called off the drawing thread. `rate` is a sequence's chosen on the bar.
 /// setting `stop` ends a count
 pub fn read(path: &Path, rate: Option<(i64, i64)>, stop: &AtomicBool) -> Result<Source, String> {
-    let mut read = clip::for_export(&path.to_string_lossy(), stop)?;
-    played(&mut read, rate);
-    Ok(source_of(path, &read))
+    read_clip(path, rate, stop).map(|read| source_of(path, &read)).map_err(Unmade::said)
 }
 
-/// a sequence goes at the rate chosen for it on the bar, at which it plays, where one was
-fn played(read: &mut clip::ForExport, rate: Option<(i64, i64)>) {
+/// the clip at `path` as an export reads it, at `rate` where it is a sequence whose rate was chosen on the bar. one
+/// that is not there, or cannot be opened, is not read; one that opens and does not read as a clip is damaged, the
+/// fault in the file, but for one that holds no picture
+fn read_clip(path: &Path, rate: Option<(i64, i64)>, stop: &AtomicBool) -> Result<clip::ForExport, Unmade> {
+    if let Err(e) = std::fs::File::open(path) {
+        return Err(Unmade::Failed(if e.kind() == ErrorKind::NotFound { "the clip is no longer where it was".into() } else { format!("the clip could not be opened: {e}") }));
+    }
+    let named = path.to_string_lossy();
+    let mut read = clip::for_export(&named, stop).map_err(|why| {
+        // ffmpeg's words, less the path the list names already, begun in lowercase
+        let mut why = why.strip_prefix(&format!("{named}: ")).unwrap_or(&why).to_string();
+        if let Some(first) = why.get_mut(0..1) {
+            first.make_ascii_lowercase();
+        }
+        if why == clip::NO_PICTURE { Unmade::Failed(why) } else { Unmade::Damaged(format!("the file cannot be read: {why}")) }
+    })?;
+    // a sequence goes at the rate chosen for it on the bar, at which it plays
     if read.run.is_some() {
         read.rate = rate.or(read.rate);
     }
+    Ok(read)
 }
 
 fn source_of(path: &Path, read: &clip::ForExport) -> Source {
@@ -408,6 +422,15 @@ impl From<String> for Unmade {
     }
 }
 
+impl Unmade {
+    /// why, in words, whichever it was
+    fn said(self) -> String {
+        match self {
+            Unmade::Failed(why) | Unmade::Damaged(why) => why,
+        }
+    }
+}
+
 impl Work {
     /// makes the export, and says what came of it
     fn run(self, control: &Control) -> (State, String, Option<PathBuf>) {
@@ -430,22 +453,9 @@ impl Work {
         }
     }
 
-    /// the clip, read as an export reads it. one that is not there, or cannot be opened, failed; one that opens and
-    /// does not read as a clip is damaged, the fault in the file, but for one that holds no picture
+    /// the clip, read as an export reads it (`read_clip`)
     fn read(&self, control: &Control) -> Result<(Source, clip::ForExport), Unmade> {
-        if let Err(e) = std::fs::File::open(&self.path) {
-            return Err(Unmade::Failed(if e.kind() == ErrorKind::NotFound { "the clip is no longer where it was".into() } else { format!("the clip could not be opened: {e}") }));
-        }
-        let path = self.path.to_string_lossy();
-        let mut read = clip::for_export(&path, &control.stop).map_err(|why| {
-            // ffmpeg's words, less the path the list names already, begun in lowercase
-            let mut why = why.strip_prefix(&format!("{path}: ")).unwrap_or(&why).to_string();
-            if let Some(first) = why.get_mut(0..1) {
-                first.make_ascii_lowercase();
-            }
-            if why == clip::NO_PICTURE { Unmade::Failed(why) } else { Unmade::Damaged(format!("the file cannot be read: {why}")) }
-        })?;
-        played(&mut read, self.rate);
+        let read = read_clip(&self.path, self.rate, &control.stop)?;
         Ok((source_of(&self.path, &read), read))
     }
 
@@ -1026,6 +1036,10 @@ mod tests {
         assert!(said.iter().all(|(words, file)| words.starts_with("not exported · ") && file.is_none()), "{said:?}");
         let left: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         assert_eq!(left, ["garbage.mov"]);
+        // the panel's read of them, for its plan, says the same words
+        let stop = AtomicBool::new(false);
+        assert_eq!(read(&dir.join("garbage.mov"), None, &stop), Err("the file cannot be read: invalid data found when processing input".to_string()));
+        assert_eq!(read(&dir.join("gone.mov"), None, &stop), Err("the clip is no longer where it was".to_string()));
         tidy(&dir);
     }
 
