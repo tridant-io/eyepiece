@@ -618,6 +618,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             _ => DefWindowProcW(hwnd, msg, wp, lp),
         },
+        // alt pressed and let go with no key between hands the keys to the window's menu, and the next key pressed
+        // went there, not to the player (seen in the end-to-end test, round a posted click, as an alt drag of marks
+        // has one). nothing here has a menu the keys walk. alt + space still opens the system's menu: that one comes
+        // with its key
+        WM_SYSCOMMAND if wp.0 & 0xfff0 == SC_KEYMENU as usize && lp.0 == 0 => LRESULT(0),
         WM_CHAR => {
             // a posted key marked as held with control or alt types nothing, as the keyboard's own does not: windows
             // makes the letter of it all the same, and that character carries the key's marks

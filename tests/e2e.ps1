@@ -742,6 +742,14 @@ Send-Key 0x59 1 4; Assert-Title 'control + Y brings the box back' ' fps . 1 mark
 Send-Key 0x5A 3 5; Assert-Title 'and control + shift + Z the move, the scale and the delete' ' fps . markup$'
 Send-Key 0x5A 1 4; Assert-Title 'which control + Z takes back again' ' fps . 1 mark . markup$'
 Send-Key 0x5A 3 4; Assert-Title 'back to no mark' ' fps . markup$'
+# alt is held for a drag that moves copies of marks. let go, it must not hand the keys to the window's own menu, which
+# took the next key pressed: here alt goes down and comes up round a click, as system keys with no scan code (0x104
+# down, 0x105 up; 0x12 is alt), and the key after it is still the player's
+[void][EyepieceE2e]::PostMessage($script:h, 0x104, [IntPtr]0x12, [IntPtr]0x20000000); Start-Sleep -Milliseconds 150
+Click-At 320 260
+[void][EyepieceE2e]::PostMessage($script:h, 0x105, [IntPtr]0x12, [IntPtr]([int64]0xC0000000)); Start-Sleep -Milliseconds 300
+Send-Key 0x47; Assert-Title 'alt let go after a click leaves the next key the player''s: G steps' '^h264_320\.mp4 . 1 / 24 .* fps . markup$'
+Send-Key 0x46; Assert-Title 'and F steps back' '^h264_320\.mp4 . 0 / 24 .* fps . markup$'
 Click-At ($rectangle - 15) 60
 Confirm-That 'the rectangle tool is chosen again' ([math]::Abs((Get-ChosenTool) - $rectangle) -lt 3) "the lit tool's right end is at $(Get-ChosenTool)"
 Drag-On 200 120 300 200; Assert-Title 'a mark again' ' fps . 1 mark . markup$'
