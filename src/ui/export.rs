@@ -254,12 +254,12 @@ fn facts(codec: &str, (width, height): (u32, u32), rate: Option<(i64, i64)>, sou
     facts
 }
 
-/// the "to" line's facts, each bright where it is not the clip's own
+/// the "to" line's facts, each bright where it is not the clip's own: a copy's sound, "as the source", is
 pub(super) fn to_facts(source: &Source, plan: &Plan) -> Vec<(String, bool)> {
     let from = facts(&source.codec, (source.width, source.height), source.rate, if source.sound { "sound" } else { "no audio" }, source.frames);
     let to = facts(&plan.codec, (plan.width, plan.height), plan.rate, &plan.sound, plan.frames);
     let same_rate = source.rate.is_some() == plan.rate.is_some();
-    to.into_iter().enumerate().map(|(i, fact)| (fact.clone(), !same_rate || from.get(i) != Some(&fact))).collect()
+    to.into_iter().enumerate().map(|(i, fact)| (fact.clone(), (!same_rate || from.get(i) != Some(&fact)) && fact != "as the source")).collect()
 }
 
 /// a clip picked in the browser, as its listing has it: where its facts are not read until it is exported (a network
@@ -1467,6 +1467,9 @@ mod tests {
         let spec = fresh(Preset::Review, Some((11, 13)), &DEFAULTS);
         let plan = Plan { to: "wall_v012_review.mp4".into(), width: 1280, height: 720, rate: Some((60, 1)), frames: 3, codec: "h.264".into(), sound: "aac 256 kb/s".into(), engine: Engine::Gpu, encoder: "nvidia h.264".into(), bit_rate: Some(8_000_000), bytes: Some(3_000_000), refused: None };
         assert_eq!(to_facts(&source(), &plan), [("h.264".into(), false), ("1280 × 720".into(), true), ("60 fps".into(), false), ("aac 256 kb/s".into(), true), ("3 frames".into(), true)]);
+        // a copy keeps the sound as it is: nothing changes there
+        let copy = Plan { width: 1920, height: 1080, frames: 24, sound: "as the source".into(), ..plan.clone() };
+        assert!(to_facts(&source(), &copy).iter().all(|(_, bright)| !bright), "{:?}", to_facts(&source(), &copy));
         assert_eq!(quality_words(&spec, Some(&plan)), "balanced · about 8 Mb/s · about 3 MB");
         assert_eq!(quality_words(&spec, Some(&Plan { bit_rate: Some(40_000_000), bytes: Some(1_310_000_000), ..plan.clone() })), "balanced · about 40 Mb/s · about 1.3 GB");
         assert_eq!(quality_words(&spec, Some(&Plan { bit_rate: None, bytes: None, ..plan.clone() })), "balanced");
