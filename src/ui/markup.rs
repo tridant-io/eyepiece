@@ -213,21 +213,6 @@ fn swatch(painter: &egui::Painter, middle: Pos2, rgb: [u8; 3], chosen: bool) {
     }
 }
 
-/// a row of a mark's menu, as the right-click menu draws one: its words, and its key at the right. true when clicked
-fn menu_row(ui: &mut egui::Ui, name: &str, key: Option<&str>) -> bool {
-    let row = widgets::row(ui, MENU_ROW);
-    let response = ui.interact(row, ui.scope_id().with(("mark-menu", name)), Sense::click());
-    if response.hovered() {
-        ui.painter().rect_filled(row, 3.0, HOVER);
-    }
-    let galley = ui.painter().layout_no_wrap(name.to_string(), font(SANS, 12.0), FG);
-    ui.painter().galley(Pos2::new(row.left() + 6.0, text_top(ui.painter(), font(SANS, 12.0), row.center().y)), galley, FG);
-    if let Some(key) = key {
-        widgets::key_cap(ui, Pos2::new(row.right() - 6.0, row.center().y), key, false, DIM);
-    }
-    response.clicked()
-}
-
 /// where the clip on screen is in the window, for putting marks on it
 fn placing(model: &Model) -> Placing {
     Placing { picture: model.picture, look: model.turned, size: model.turned.shown(model.shown_size) }
@@ -511,13 +496,13 @@ impl Markup {
         self.menu_rect = Some(widgets::menu(ui, "mark-menu", corner, Align2::LEFT_TOP, MENU_WIDTH, 1.0, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             // what can be done to the mark, a row each
-            if menu_row(ui, "delete", Some("del")) {
+            if widgets::menu_row(ui, "delete", Some("del")) {
                 chosen = Some(Chosen::Delete);
             }
-            if matches!(mark.shape, Shape::Text(..)) && menu_row(ui, "edit text", None) {
+            if matches!(mark.shape, Shape::Text(..)) && widgets::menu_row(ui, "edit text", None) {
                 chosen = Some(Chosen::EditText);
             }
-            if shares.is_some() && menu_row(ui, "own range", None) {
+            if shares.is_some() && widgets::menu_row(ui, "own range", None) {
                 chosen = Some(Chosen::OwnRange);
             }
             ui.add_space(10.0);
@@ -1223,7 +1208,7 @@ mod tests {
         for (frame, row, arrow) in [(129, lane, true), (129, track, true), (55, lane, false), (55, track, true), (90, lane, false), (90, track, false)] {
             drive_with(&mut ui, trimmed(), &[(along(frame), row, None)]);
             ui.pointer_move(along(frame), row);
-            let mut out = ui.run(&super::super::Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), clip: Some(trimmed()), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &super::super::tests::DEFAULTS });
+            let mut out = ui.run(&super::super::Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(trimmed()), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &super::super::tests::DEFAULTS });
             out.textures.clear();
             assert_eq!(out.resize, arrow, "the pointer on frame {frame}, {row} down");
         }
@@ -1242,7 +1227,7 @@ mod tests {
         // the corners of what is drawn in a color above the track's own rows, each once
         let drawn = |ui: &mut Ui| {
             ui.pointer_move(320.0, 100.0);
-            let mut out = ui.run(&super::super::Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), clip: Some(clip(&marks)), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &super::super::tests::DEFAULTS });
+            let mut out = ui.run(&super::super::Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(clip(&marks)), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &super::super::tests::DEFAULTS });
             out.textures.clear();
             let meshes = out.primitives.iter().filter_map(|p| match &p.primitive {
                 egui::epaint::Primitive::Mesh(mesh) => Some(mesh),
@@ -1403,7 +1388,7 @@ mod tests {
         let stray = |points: &[Point]| points[5..points.len() - 5].iter().map(|p| (p.1 - file((0.0, 180.0)).1).abs()).fold(0.0, f32::max);
         for strength in [0.0, crate::settings::Settings::default().pen_smoothing] {
             let settings = crate::settings::Settings { pen_smoothing: strength, ..Default::default() };
-            let screen = super::super::Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), clip: Some(model()), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &settings };
+            let screen = super::super::Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model()), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &settings };
             let mut ui = Ui::new((640, 360), 1.0, false, None, None);
             ui.toggle_markup();
             ui.markup.tool = Tool::Pen;
@@ -1439,7 +1424,7 @@ mod tests {
         drive(&mut ui, &[(300.0, 200.0, None)]);
         assert!(ui.cross);
         ui.pointer_leave();
-        let mut out = ui.run(&super::super::Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), clip: Some(model()), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &super::super::tests::DEFAULTS });
+        let mut out = ui.run(&super::super::Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model()), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &super::super::tests::DEFAULTS });
         out.textures.clear();
         assert!(!out.cross, "out of the window");
     }

@@ -137,6 +137,7 @@ rest the pointer on the metadata button to read it. click it or press **I** to p
 ### tabs and comparing versions
 
 - **N** or **+** opens a tab, **[** and **]** go round them, **ctrl+W** closes one and **ctrl+shift+T** brings it back.
+- **right-click** a tab for what can be done with it: **reload** reads its file from disk again and keeps the frame, trim, zoom and pan, as a file that changed on disk does; **reveal in explorer** (finder on macOS), not for a file on a network volume, as in the browser; **copy path**; **close**; **close others**.
 - **compare versions:** open `wall_v011.mov` and `wall_v012.mov` in two tabs and flip with **[** and **]**. clips of one size and length switch on the same frame, zoom and pan.
 
 ---
@@ -280,6 +281,7 @@ on a Mac, command does what control does.
 | | ctrl+← · ctrl+→ | previous / next clip of the folder |
 | | ctrl+W | close tab |
 | | ctrl+shift+T | reopen closed tab |
+| | right-click a tab | reload · reveal · copy path · close · close others |
 | **loop, speed** | R | loop off · one · all |
 | | A | loop analysis |
 | | shift+- · shift+= | slower / faster |
