@@ -803,6 +803,54 @@ mod tests {
         tidy(&dir);
     }
 
+    /// a numbered run of stills is re-encoded from its own numbers at its rate, and as frames numbered as its files
+    /// are; a part of it with a frame missing is refused. seq.0001 to seq.0005 lack 0003, frame 2
+    #[test]
+    fn a_sequence_is_re_encoded_by_its_numbers() {
+        let dir = scratch("export-sequence", &["seq.0001.png", "seq.0002.png", "seq.0004.png", "seq.0005.png"]);
+        let first = dir.join("seq.0001.png");
+        let mut exports = list();
+        exports.add(&Spec { trim: Some((0, 1)), ..spec(Preset::ProRes) }, first.clone(), None, beside());
+        exports.add(&Spec { trim: Some((3, 4)), ..spec(Preset::ImageSequence) }, first.clone(), None, beside());
+        exports.add(&spec(Preset::ProRes), first.clone(), None, beside());
+        exports.add(&spec(Preset::SameAsSource), first, None, beside());
+        let said = finish(&mut exports);
+        let states: Vec<State> = exports.rows().into_iter().map(|row| row.state).collect();
+        assert!(matches!(states[..2], [State::Done { .. }, State::Done { .. }]), "{said:?}");
+        assert_eq!(states[2], State::Failed { why: "frame 2 of the sequence has no file".into() });
+        assert_eq!(states[3], State::Failed { why: "an image sequence is not copied: choose a re-encode".into() });
+        let prores = dir.join("seq_prores.mov");
+        assert_eq!(facts(&prores, &["frames", "frame rate", "size"]), ["2 · numbered 0 to 1 · all key frames", "24", "16 × 16"]);
+        let mut names: Vec<String> = std::fs::read_dir(dir.join("seq_png")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        assert_eq!(names, ["seq.0004.png", "seq.0005.png"]);
+        tidy_frames(&dir.join("seq_png"));
+        tidy(&dir);
+    }
+
+    /// with notes on, the clip's groups on the frames exported go with the new file as its own notes, counted from its
+    /// first frame: the window's for the clip up, else those in its folder's file
+    #[test]
+    fn the_notes_on_its_frames_go_with_an_export() {
+        use crate::markup::{Mark, Shape, INKS};
+        let dir = scratch("export-notes", &["prores_64.mov"]);
+        let clip = dir.join("prores_64.mov");
+        let group = |frames: (usize, usize)| Marked { frames, marks: vec![Mark { shape: Shape::Rectangle((1.0, 2.0), (10.0, 20.0)), ink: INKS[0] }] };
+        let groups = vec![group((0, 0)), group((1, 2)), group((3, 3))];
+        notes::save(&notes::Clip::of(&clip.to_string_lossy(), "prores_64.mov"), &[group((2, 3))], true, None).unwrap();
+        let mut exports = list();
+        let noted = Spec { notes: true, trim: Some((1, 3)), ..spec(Preset::ProRes) };
+        exports.add(&noted, clip.clone(), Some(groups), beside());
+        exports.add(&Spec { notes: true, ..spec(Preset::HapQ) }, clip.clone(), None, beside());
+        let said = finish(&mut exports);
+        let notes_of = |name: &str| notes::read(&notes::Clip::of(&dir.join(name).to_string_lossy(), name), None).groups;
+        assert_eq!(notes_of("prores_64_prores.mov"), [group((0, 1)), group((2, 2))], "{said:?}");
+        if probe::tests::here().working.iter().any(|w| w == "hap") {
+            assert_eq!(notes_of("prores_64_hapq.mov"), [group((2, 3))], "{said:?}");
+        }
+        tidy(&dir);
+    }
+
     /// ffmpeg's last words are said plainly, without its codes
     #[test]
     fn a_failure_is_said_plainly() {
