@@ -850,6 +850,31 @@ foreach ($made in $marked, $plain, $captioned, $alpha, $shots, $clear) {
     if (Test-Path -LiteralPath $made) { Write-Host "removing $made"; Remove-Item -LiteralPath $made }
 }
 
+# ---- the metadata panel's values are selected with the pointer, for control + C (the owner's ask, 2026-11-27). I pins
+# the panel at the upper right: 372 wide, 10 in from the window's edge, and 76 down while the strip is up, as it is once
+# the pointer has moved. its first row is the file's name and size: the value starts 96 in from the panel's padding
+# (13), and its middle is 45 down from the panel's top, the padding counted (13 more put it in the gap under the row,
+# where a drag selects nothing). a drag along it and on past its end selects it, and control + C then copies that
+# text; escape lets go of it, and control + C is the frame's again. the clipboard is this pc's own: the check is left
+# out when it holds more than plain text, and what it held is put back after
+$held = [System.Windows.Forms.Clipboard]::GetDataObject()
+$more = if ($held) { @($held.GetFormats() | Where-Object { $_ -notin 'System.String', 'UnicodeText', 'Text', 'OEMText', 'Locale' }) } else { @() }
+if ($more.Count -eq 0) {
+    $was = Get-Clipboard -Raw
+    Start-Player (Join-Path $media 'hapq_64.mov')
+    Assert-Frame 'a clip to read the metadata of' 0 3
+    Send-Key 0x49; Start-Sleep -Milliseconds 800
+    $value = ((Get-Width) - 10 - 372 + 13 + 96), (32 + 10 + 34 + 45)
+    Drag-On ($value[0] + 1) $value[1] ($value[0] + 240) $value[1]
+    Send-Key 0x43 1 4; Start-Sleep -Milliseconds 400
+    $copied = Get-Clipboard -Raw
+    Confirm-That 'a drag along a value of the metadata panel selects it, and control + C copies the text' ($copied -match '^hapq_64\.mov . [\d.]+ \w+ . [\d,]+ bytes$') "the clipboard holds '$copied'"
+    Send-Key 0x1B; Send-Key 0x43 1 4; Start-Sleep -Milliseconds 600
+    Confirm-That 'escape lets go of the text, and control + C copies the frame again' ([System.Windows.Forms.Clipboard]::ContainsImage()) 'the clipboard holds no picture'
+    Stop-Player
+    if ($was) { Set-Clipboard -Value $was } else { [System.Windows.Forms.Clipboard]::Clear() }
+} else { Write-Host 'skip  copying a value of the metadata panel: the clipboard holds more than plain text, which this test would not put back' }
+
 # ---- the browser, in a tree of the test's own: a folder of two clips, three clips, a clip marked as not on the disk
 # (as a cloud folder marks what it has not downloaded) and a file that is no video. the two folders above it hold
 # nothing else, so the columns that fit show only what the test made
