@@ -350,18 +350,20 @@ fn guess(path: &Path) -> Source {
 /// frames, one at a time by their own names, never by a look at what else it holds, and goes itself, not recursively,
 /// only when that leaves it empty. how many frames went, and what is left, is said
 fn discard(passing: &Path, frames: Option<&[PathBuf]>) -> String {
-    let Some(frames) = frames else { return remove(passing).map_or_else(|left| format!(" · {left}"), |_| String::new()) };
-    let mut said = String::new();
-    let mut gone = 0;
+    // a second, all told, for what the system still holds: a cancel waits for this on the drawing thread
+    let until = Instant::now() + Duration::from_secs(1);
+    let Some(frames) = frames else { return remove(passing, until).map_or_else(|left| format!(" · {left}"), |_| String::new()) };
+    let (mut gone, mut kept) = (0, 0);
     for frame in frames {
-        match remove(frame) {
+        match remove(frame, until) {
             Ok(true) => gone += 1,
             Ok(false) => {}
-            Err(left) => said += &format!(" · {left}"),
+            Err(_) => kept += 1,
         }
     }
-    if gone > 0 {
-        said = format!(" · {gone} frames it wrote taken away{said}");
+    let mut said = if gone > 0 { format!(" · {gone} frames it wrote taken away") } else { String::new() };
+    if kept > 0 {
+        said += &format!(" · {kept} frames it wrote could not be taken away");
     }
     match std::fs::remove_dir(passing) {
         Err(e) if e.kind() != ErrorKind::NotFound => said + &format!(" · {} is kept: something else is in it", shown(passing)),
@@ -369,17 +371,18 @@ fn discard(passing: &Path, frames: Option<&[PathBuf]>) -> String {
     }
 }
 
-/// removes one file an export wrote: true when it was there. the system may hold it a moment after ffmpeg has ended
-fn remove(file: &Path) -> Result<bool, String> {
-    for _ in 0..50 {
+/// removes one file an export wrote: true when it was there. the system may hold it a moment after ffmpeg has ended,
+/// which is waited for `until`
+fn remove(file: &Path, until: Instant) -> Result<bool, String> {
+    loop {
         match std::fs::remove_file(file) {
             Ok(()) => return Ok(true),
             Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
-            Err(e) if e.kind() == ErrorKind::PermissionDenied => std::thread::sleep(Duration::from_millis(20)),
+            Err(e) if e.kind() == ErrorKind::PermissionDenied && Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),
+            Err(e) if e.kind() == ErrorKind::PermissionDenied => return Err(format!("{} was left: it is still held", shown(file))),
             Err(e) => return Err(format!("{} was left: {e}", shown(file))),
         }
     }
-    Err(format!("{} was left: it is still held", shown(file)))
 }
 
 /// gives what was written under its passing name the export's own, or, if a file took that meanwhile, the next number
@@ -527,7 +530,7 @@ impl Work {
             Matrix::Bt2020 => "bt2020",
         });
         let args = command::args(&r, &Input { path: &path, run, timecode, matrix }, &out);
-        let mut child = probe::spawn(probe::spawnable(&program).args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())).map_err(|e| format!("ffmpeg's program did not start: {e}"))?;
+        let mut child = probe::spawn(probe::spawnable(&program).args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())).map_err(|e| format!("ffmpeg's program did not start: {e}") + &discard(&passing, frames.as_deref()))?;
         let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
         *control.child.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
         // a cancel that came before the process could be ended
@@ -724,7 +727,7 @@ mod tests {
         std::fs::remove_dir(folder).unwrap();
     }
 
-    /// the work presets with the encoders every machine has (ffmpeg's prores, png; hap where it is built) and the
+    /// the work presets with the encoders every machine has (ffmpeg's prores, png and hap) and the
     /// copies, each read back by eyepiece's own reader: its frames, rate, size, color tags and sound are the source's,
     /// or what the preset asks. every export is logged beside its clip
     #[test]
@@ -744,10 +747,7 @@ mod tests {
         for (spec, clip) in &jobs {
             exports.add(spec, at(clip), Shown::default(), beside());
         }
-        let hap = probe::tests::here().working.iter().any(|w| w == "hap");
-        if hap {
-            exports.add(&spec(Preset::HapQ), at("prores_64.mov"), Shown::default(), beside());
-        }
+        exports.add(&spec(Preset::HapQ), at("prores_64.mov"), Shown::default(), beside());
         let said = finish(&mut exports);
         let rows = exports.rows();
         for row in &rows {
@@ -786,9 +786,7 @@ mod tests {
         let part = at("av_tc_64_prores.mov");
         assert_eq!(facts(&part, &["frames", "timecode"]), ["4 · numbered 0 to 3 · all key frames", "01:00:00;05 · drop-frame"]);
         assert_eq!(crate::media::copy::tests::pictures(&part.to_string_lossy()).len(), 4);
-        if hap {
-            assert_eq!(facts(&at("prores_64_hapq.mov"), &picture), ["4 · numbered 0 to 3 · all key frames", "24", "64 × 64"]);
-        }
+        assert_eq!(facts(&at("prores_64_hapq.mov"), &picture), ["4 · numbered 0 to 3 · all key frames", "24", "64 × 64"]);
         // the log beside the clips: each export, how, and an encode's command
         let log = std::fs::read_to_string(at(notes::FILE)).unwrap();
         assert!(log.contains("file: av_tc_64_trim.mov, frames: [4, 7], how: copy }") && log.contains("file: tone48_stereo_sound.wav, frames: [0, 23], how: \"sound alone, wav\" }"), "{log}");
@@ -1059,9 +1057,7 @@ mod tests {
         let said = finish(&mut exports);
         let notes_of = |name: &str| notes::read(&notes::Clip::of(&dir.join(name).to_string_lossy(), name), None).groups;
         assert_eq!(notes_of("prores_64_prores.mov"), [group((0, 1)), group((2, 2))], "{said:?}");
-        if probe::tests::here().working.iter().any(|w| w == "hap") {
-            assert_eq!(notes_of("prores_64_hapq.mov"), [group((2, 3))], "{said:?}");
-        }
+        assert_eq!(notes_of("prores_64_hapq.mov"), [group((2, 3))], "{said:?}");
         tidy(&dir);
     }
 

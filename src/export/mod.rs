@@ -856,9 +856,9 @@ pub(crate) mod tests {
         here(&["h264_nvenc", "hevc_nvenc", "h264_mf", "aac_mf", "prores_ks", "hap", "png", "pcm_s24le"])
     }
 
-    /// the base m2's, as adr 0011 measured them, and no hap: its ffmpeg has no snappy
+    /// the base m2's, as the probe found them on 2026-11-28, hap among them now its ffmpeg has snappy (adr 0011)
     fn mac() -> Encoders {
-        here(&["h264_videotoolbox", "hevc_videotoolbox", "prores_videotoolbox", "prores_ks", "aac_at", "png", "pcm_s24le"])
+        here(&["h264_videotoolbox", "hevc_videotoolbox", "prores_videotoolbox", "prores_ks", "hap", "aac_at", "png", "pcm_s24le"])
     }
 
     /// what each preset makes of a 4k prores clip with sound on the dev pc: its name, size, rate, words and engine
@@ -892,7 +892,7 @@ pub(crate) mod tests {
         assert_eq!(rows, want);
     }
 
-    /// on the mac: apple's h.264, hevc and prores on its media engine, apple's aac up to 320, and no hap
+    /// on the mac: apple's h.264, hevc and prores on its media engine, apple's aac up to 320, and ffmpeg's hap
     #[test]
     fn a_mac_plans_with_apples_encoders() {
         let words = |preset| {
@@ -902,7 +902,7 @@ pub(crate) mod tests {
         assert_eq!(words(Preset::Review), ("apple h.264".into(), "aac 256 kb/s".into(), Engine::Gpu, None));
         assert_eq!(words(Preset::YouTube), ("apple h.264".into(), "aac 320 kb/s · 384 asked".into(), Engine::Gpu, None));
         assert_eq!(words(Preset::ProRes), ("apple prores".into(), "pcm 24-bit".into(), Engine::Gpu, None));
-        assert_eq!(words(Preset::HapQ).3.unwrap(), format!("{MACHINE} has no encoder for hap"));
+        assert_eq!(words(Preset::HapQ), ("ffmpeg hap".into(), "pcm 24-bit".into(), Engine::Cpu, None));
     }
 
     /// the platforms' bit rates are their own figures at the middle stop: youtube's at 4k 25 fps 40 Mb/s with 256 kb/s
@@ -916,7 +916,7 @@ pub(crate) mod tests {
         assert_eq!(bits(Preset::FrameRate, &hd60), Some(10_256_000));
         assert_eq!(bits(Preset::Vertical, &hd60), Some(10_256_000));
         assert_eq!(bits(Preset::Facebook, &hd60), Some(12_256_000));
-        // x fits under 512 MB: 600 frames at 25 is 24 s, which would allow 173 Mb/s; x takes 25 at most
+        // x fits under 512 MB: 600 frames at 25 is 24 s, which would allow about 165 Mb/s; x takes 25 at most
         assert_eq!(bits(Preset::X, &uhd()), Some(25_000_000 + 256_000));
         let hdr = Source { hdr: true, ..uhd() };
         let p = plan(&spec(Preset::YouTube), &hdr, &pc());
