@@ -1050,7 +1050,7 @@ pub fn caption(name: &str, frame: usize, first: usize, clock: Option<Timecode>, 
 #[cfg(test)]
 mod tests {
     use super::super::tests::{drive, drive_on, drive_with, model};
-    use super::super::{Extras, Ui};
+    use super::super::{Copied, Extras, Ui};
     use super::*;
     use crate::event::Button::{self, Left};
     use crate::event::Mods;
@@ -1356,14 +1356,14 @@ mod tests {
         ui.toggle_markup();
         ui.markup.tool = Tool::Select;
         let rest = [(560.0, 200.0, None)];
-        assert_eq!(ui.copy_marks(), 0, "none selected: control + C is the frame's");
+        assert_eq!(ui.copy(), Copied::Frame, "none selected: control + C is the frame's");
         ui.paste_marks();
         assert_eq!(drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &rest), vec![], "none copied: nothing to paste");
         drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &click((455.0, 110.0)));
         ui.keys_held(Mods { ctrl: true, ..Mods::default() });
         drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &click((300.0, 225.0)));
         ui.keys_held(Mods::default());
-        assert_eq!(ui.copy_marks(), 2, "both, in the order they are drawn in");
+        assert_eq!(ui.copy(), Copied::Marks(2), "both, in the order they are drawn in");
         // a drawing tool chosen meanwhile: pasting chooses select again, to move what was pasted
         ui.markup.tool = Tool::Pen;
         for (steps, places) in [(1.0, [3, 4]), (2.0, [5, 6])] {

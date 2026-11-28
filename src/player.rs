@@ -23,7 +23,7 @@ use crate::preview::spare::{Answer, Ask, Seam};
 use crate::save::{self, Saving};
 use crate::settings::{self, Settings};
 use crate::shot;
-use crate::ui::{self, Action, Extras, Facts, FolderList, ListItem, Model, Offer, Screen, Shot, Ui};
+use crate::ui::{self, Action, Copied, Extras, Facts, FolderList, ListItem, Model, Offer, Screen, Shot, Ui};
 use crate::view::{Channel, Framing, Guides, Look};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -2108,18 +2108,17 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 Event::Key { key: Key::Slash, mods } if !mods.ctrl && !mods.alt => ui.show_help(),
                 Event::Key { key: Key::W, mods } if mods.ctrl => tabs.close(tabs.up),
                 Event::Key { key: Key::T, mods } if mods.ctrl && mods.shift => tabs.reopen(&gpu, &wake),
-                // control + C copies the text selected in the metadata panel, which the controls hand over as a
-                // field's (`Output::copied`); or else the marks selected in markup mode, for control + V; or else
-                // the frame
-                Event::Key { key: Key::C, mods } if mods.ctrl && !browsing && ui.text_selected() => ui.key(Key::C, mods),
-                Event::Key { key: Key::C, mods } if mods.ctrl && !browsing => match ui.copy_marks() {
-                    0 => {
+                // control + C copies the marks selected in markup mode, for control + V; or else the text selected in
+                // the metadata panel, which the controls hand over as a field's (`Output::copied`); or else the frame
+                Event::Key { key: Key::C, mods } if mods.ctrl && !browsing => match ui.copy() {
+                    Copied::Frame => {
                         if let Some((v, marks)) = tabs.marked() {
                             shoot(v, marks, &gpu, Shot::Copy, settings, scale, &wake);
                         }
                     }
-                    1 => toast = say("1 mark copied"),
-                    n => toast = say(format!("{n} marks copied")),
+                    Copied::Text => {}
+                    Copied::Marks(1) => toast = say("1 mark copied"),
+                    Copied::Marks(n) => toast = say(format!("{n} marks copied")),
                 },
                 // and control + V puts the marks copied on the frame on screen
                 Event::Key { key: Key::V, mods } if mods.ctrl && !browsing && ui.markup() => ui.paste_marks(),

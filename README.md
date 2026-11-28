@@ -123,7 +123,7 @@ click or drag to go to a frame: while playing, play goes on from where you let g
 
 rest the pointer on the metadata button to read it. click it or press **I** to pin it. it covers the file, codec, size, frames, rate, bit depth, chroma, color, alpha, audio, timecode and key frames. a value the file does not state is dim, with the assumption in use. faults, such as missing frames or a variable rate, are amber.
 
-a value's text can be selected: drag across it, down several values too, double-click a word or triple-click a whole value. **ctrl+C** then copies the text, and a click anywhere else or **esc** lets go of it. **copy all**, at the panel's top, copies every row.
+a value's text can be selected: drag across it, down several values too, double-click a word or triple-click a whole value. **ctrl+C** then copies the text, unless marks are selected in markup mode, and a click anywhere else or **esc** lets go of it. **copy all**, at the panel's top, copies every row.
 
 ---
 
@@ -189,7 +189,7 @@ a folder's clips, played in name order in one tab. press **open folder** in the 
 ![a saved screenshot with its marks and caption](docs/images/saved-frame.png)
 *a saved screenshot with its marks and caption*
 
-- **S**, **full frame**, saves the file's frame at its own size as a png, 16-bit when the file is deeper, whatever the zoom. **shift+S**, **as shown**, saves the window's view: its size, zoom, pan, mirror and channel. **ctrl+C** copies the full frame, unless text is selected in the metadata panel or marks are selected in markup mode: then it copies the text, or the marks.
+- **S**, **full frame**, saves the file's frame at its own size as a png, 16-bit when the file is deeper, whatever the zoom. **shift+S**, **as shown**, saves the window's view: its size, zoom, pan, mirror and channel. **ctrl+C** copies the full frame, unless marks are selected in markup mode or text is selected in the metadata panel: then it copies the marks, or else the text.
 - the screenshot menu can add a caption, the guides and the markup.
 - screenshots go to `eyepiece` in your pictures folder, never beside the media or over an earlier one. the note that says where has **reveal in explorer** (finder on macOS), and stays up while the pointer is on it.
 - **markup:** **E** pauses and shows the tools: select, rectangle, circle, pen, text, and ten inks: red, orange, yellow, green, blue, indigo, violet, white, black and gray. hold **shift** while drawing for a square or a round circle, as you see it; press or let go of it mid-drag. pen strokes are smoothed a little as you draw; settings > screenshots sets how much, or turns it off. in a text field, **enter** keeps and **esc** drops.
@@ -298,7 +298,7 @@ on a Mac, command does what control does.
 | | H · V · Q | mirror · flip · rotate |
 | **screenshot** | S | screenshot, full frame: the file's frame at its own size |
 | | shift+S | screenshot, as shown: the window's view |
-| | ctrl+C | copy: the text selected in the metadata panel, else the marks selected in markup mode, else the frame |
+| | ctrl+C | copy: the marks selected in markup mode, else the text selected in the metadata panel, else the frame |
 | | ctrl+V | in markup mode: paste the copied marks on the frame on screen |
 | | E | markup mode |
 | | shift+[ · shift+] | in markup mode with a group selected: its in / out, at the frame on screen |
