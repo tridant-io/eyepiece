@@ -1073,6 +1073,21 @@ pub(crate) mod tests {
         assert_eq!(partial(Path::new("D:/a/shot.v2_png"), true), PathBuf::from("D:/a/shot.v2_png.partial"));
     }
 
+    /// the panel calls plan every frame: it opens nothing and starts nothing, and a thousand of every preset take a
+    /// small part of a frame even in a debug build
+    #[test]
+    fn a_plan_is_quick_enough_for_every_frame() {
+        let started = std::time::Instant::now();
+        for _ in 0..1000 {
+            for preset in Preset::ALL {
+                std::hint::black_box(plan(&spec(preset), &uhd(), &pc()));
+            }
+        }
+        let each = started.elapsed() / 14_000;
+        println!("a plan: {} µs", each.as_secs_f64() * 1e6);
+        assert!(each < Duration::from_micros(200), "{each:?}");
+    }
+
     /// one export on the graphics card and one on the cpu at a time, in the list's order, and every copy; encodes wait
     /// for the probe
     #[test]
