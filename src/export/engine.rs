@@ -122,10 +122,12 @@ impl Exports {
     }
 
     /// the first of an export's names that no export waiting or running holds and nothing in its folder has, as the
-    /// folder's listing says: no file is opened to ask (adr 0004)
+    /// folder's listing says: no file is opened to ask (adr 0004). a network folder is not listed: this is the drawing
+    /// thread, which a slow share would hold, and `take_name` numbers the file anyway if its name came meanwhile
     fn hold(&self, spec: &Spec, source: &Source) -> PathBuf {
         let first = super::name(spec, source, 1);
-        let listed: Vec<String> = first.parent().and_then(|folder| std::fs::read_dir(folder).ok()).map_or_else(Vec::new, |entries| entries.flatten().map(|e| e.file_name().to_string_lossy().to_lowercase()).collect());
+        let local = |folder: &&Path| crate::browse::volume_of(folder) != crate::browse::Volume::Network;
+        let listed: Vec<String> = first.parent().filter(local).and_then(|folder| std::fs::read_dir(folder).ok()).map_or_else(Vec::new, |entries| entries.flatten().map(|e| e.file_name().to_string_lossy().to_lowercase()).collect());
         let folder = out_of(spec, source, codec_of(spec, source)) == Out::Png;
         let taken = |to: &Path| {
             let named = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase()).is_some_and(|n| listed.contains(&n));
@@ -694,6 +696,24 @@ mod tests {
         // the window is not here to be woken
         std::mem::forget(events);
         Exports::new(wake)
+    }
+
+    /// an export to a network volume takes its name at once: the folder is not listed on the drawing thread, where a
+    /// share that is slow or gone would hold the window. its own name is still never over a file: `take_name` gives it
+    /// the next number if one came meanwhile
+    /// (a folder of this pc's, reached as a share through \\localhost: its first name is taken there, which a listing
+    /// would have seen)
+    #[cfg(windows)]
+    #[test]
+    fn an_export_to_a_share_takes_its_name_without_asking_the_share() {
+        let dir = scratch("share-name", &[]);
+        std::fs::write(dir.join("a_review.mp4"), b"taken").unwrap();
+        let local = dir.to_string_lossy().into_owned();
+        let share = PathBuf::from(format!(r"\\localhost\{}${}", &local[..1], &local[2..]));
+        let mut exports = list();
+        exports.add(&Spec { folder: Some(share.clone()), ..spec(Preset::Review) }, PathBuf::from(r"C:\clips\a.mov"), Shown::default(), beside());
+        assert_eq!(exports.rows()[0].to, share.join("a_review.mp4"), "the share was listed");
+        tidy(&dir);
     }
 
     fn beside() -> Noting {
