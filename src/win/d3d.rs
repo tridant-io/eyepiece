@@ -58,6 +58,25 @@ static EARLY: Mutex<Option<JoinHandle<Result<Made>>>> = Mutex::new(None);
 struct Made(ID3D11Device, ID3D11DeviceContext);
 unsafe impl Send for Made {}
 
+/// every graphics card here by its name and its driver's version, so a new card or driver is known (the export's
+/// probe, adr 0011): "NVIDIA GeForce RTX 2080 Ti 32.0.15.6094". the system's software adapter is left out
+pub fn cards() -> String {
+    let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else { return String::new() };
+    let mut cards = Vec::new();
+    for i in 0.. {
+        let Ok(adapter) = (unsafe { factory.EnumAdapters1(i) }) else { break };
+        let Ok(desc) = (unsafe { adapter.GetDesc1() }) else { continue };
+        if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
+            continue;
+        }
+        let name = String::from_utf16_lossy(&desc.Description[..desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len())]);
+        // the user-mode driver's version, which only this asks
+        let driver = unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) }.map_or(String::new(), |v| format!("{}.{}.{}.{}", v >> 48 & 0xffff, v >> 32 & 0xffff, v >> 16 & 0xffff, v & 0xffff));
+        cards.push(format!("{} {driver}", name.trim()));
+    }
+    cards.join(", ")
+}
+
 fn device() -> Result<Made> {
     let (mut device, mut ctx) = (None, None);
     let levels: [D3D_FEATURE_LEVEL; 2] = [D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0];

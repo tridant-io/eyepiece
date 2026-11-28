@@ -1,6 +1,6 @@
 //! names the build for about (the short commit and the day, as EYEPIECE_COMMIT and EYEPIECE_BUILT), links the
-//! program's icon into the exe, and copies the ffmpeg dlls beside the built program and its tests, so `cargo run` and
-//! `cargo test` start without a path set.
+//! program's icon into the exe, and copies the ffmpeg dlls and ffmpeg's program beside the built program and its
+//! tests, so `cargo run` and `cargo test` start without a path set and can export.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -14,24 +14,26 @@ fn main() {
     }
     println!("cargo:rustc-env=EYEPIECE_COMMIT={}", git(&["rev-parse", "--short", "HEAD"]).unwrap_or_else(|| "unknown".into()));
     println!("cargo:rustc-env=EYEPIECE_BUILT={}", today());
-    if std::env::var("CARGO_CFG_WINDOWS").is_err() {
-        return;
+    let windows = std::env::var("CARGO_CFG_WINDOWS").is_ok();
+    if windows {
+        // the icon as scripts\icon.ps1 compiled it: the linker takes a resource file as it is. the program only, not
+        // its tests
+        let icon = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("assets").join("icon").join("eyepiece.res");
+        println!("cargo:rerun-if-changed={}", icon.display());
+        println!("cargo:rustc-link-arg-bins={}", icon.display());
     }
-    // the icon as scripts\icon.ps1 compiled it: the linker takes a resource file as it is. the program only, not
-    // its tests
-    let icon = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("assets").join("icon").join("eyepiece.res");
-    println!("cargo:rerun-if-changed={}", icon.display());
-    println!("cargo:rustc-link-arg-bins={}", icon.display());
     let Ok(ffmpeg) = std::env::var("FFMPEG_DIR") else { return };
     // OUT_DIR is target/<profile>/build/<pkg>-<hash>/out: the program lands three levels up, its tests in deps beside it
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
     let Some(profile) = out.ancestors().nth(3) else { return };
-    let Ok(dlls) = std::fs::read_dir(PathBuf::from(ffmpeg).join("bin")) else { return };
-    for dll in dlls.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "dll")) {
+    let Ok(files) = std::fs::read_dir(PathBuf::from(ffmpeg).join("bin")) else { return };
+    // the dlls on windows, and on every system ffmpeg's program, which export runs (adr 0011)
+    let program = if windows { "ffmpeg.exe" } else { "ffmpeg" };
+    for file in files.flatten().map(|e| e.path()).filter(|p| (windows && p.extension().is_some_and(|e| e == "dll")) || p.file_name().is_some_and(|n| n == program)) {
         for dir in [profile.to_path_buf(), profile.join("deps")] {
-            let to = dir.join(dll.file_name().unwrap());
+            let to = dir.join(file.file_name().unwrap());
             if !to.exists() {
-                let _ = std::fs::copy(&dll, &to);
+                let _ = std::fs::copy(&file, &to);
             }
         }
     }

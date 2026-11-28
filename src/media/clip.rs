@@ -150,6 +150,9 @@ pub(super) struct Run {
     /// the frame of the file the run was found from
     pub(super) at: usize,
     pub(super) missing: Vec<usize>,
+    /// its files as ffmpeg's reader of numbered files names them (`shot.%04d.exr`), and the number of its first
+    pattern: String,
+    first: u64,
     path_of: Box<dyn Fn(usize) -> String + Send + Sync>,
 }
 
@@ -175,11 +178,15 @@ pub(super) fn run_of(file: &Path) -> Option<Run> {
             return None;
         }
         let (folder, b, x) = (folder.to_path_buf(), b.to_string(), x.to_string());
+        // a % in the name is the reader's own mark, written twice to be a letter
+        let pattern = folder.join(format!("{}%0{pad}d{}", b.replace('%', "%%"), x.replace('%', "%%"))).to_string_lossy().into_owned();
         Some(Run {
             name: entry.name,
             frames: (last - first + 1) as usize,
             at: (n - first) as usize,
             missing: missing.iter().map(|m| (m - first) as usize).collect(),
+            pattern,
+            first,
             path_of: Box::new(move |i| folder.join(format!("{b}{:0pad$}{x}", first + i as u64)).to_string_lossy().into_owned()),
         })
     })
@@ -374,7 +381,7 @@ impl Clip {
         let image = Arc::new(still::decode(path)?);
         let (width, height, codec, rate) = (image.width, image.height, image.codec, image.rate);
         let alone = path.to_string();
-        let run = run_of(Path::new(path)).unwrap_or_else(|| Run { name: file_name(path), frames: 1, at: 0, missing: Vec::new(), path_of: Box::new(move |_| alone.clone()) });
+        let run = run_of(Path::new(path)).unwrap_or_else(|| Run { name: file_name(path), frames: 1, at: 0, missing: Vec::new(), pattern: String::new(), first: 0, path_of: Box::new(move |_| alone.clone()) });
         let rate_from = if rate.is_none() && run.frames > 1 { RateFrom::Assumed } else { RateFrom::File };
         let (num, den) = rate.unwrap_or(assumed);
         let timeline = Timeline::even((den, num), run.frames, 1);
@@ -480,6 +487,57 @@ pub fn facts(path: &str) -> Result<Facts, String> {
     let fps = timeline.as_ref().filter(|t| t.frames() > 1).map(Timeline::fps);
     let (width, height) = turn(&input, &video).shown((video.width, video.height));
     Ok(Facts { width, height, frames: timeline.as_ref().map(Timeline::frames), rate: timeline.as_ref().map(|t| rate_words(t, RateFrom::File)), fps })
+}
+
+/// a clip as an export reads it (src/export): from its header and its sample table, counted where the file lists no
+/// frames up front (setting `stop` ends that), with no reader started; a still's file is decoded for its size.
+pub struct ForExport {
+    /// as the player names it: the file's name; a numbered run's with its range, name.[0001-0240].exr
+    pub name: String,
+    /// the picture's size upright, as the file asks it shown
+    pub width: usize,
+    pub height: usize,
+    pub frames: usize,
+    /// its one rate: a numbered run's own, or the settings' where its files state none
+    pub rate: Option<(i64, i64)>,
+    pub codec: String,
+    pub bits: u32,
+    pub sound: bool,
+    /// its transfer is pq or hlg
+    pub hdr: bool,
+    /// the file's own timecode, where it carries one that reads
+    pub clock: Option<Timecode>,
+    /// a numbered run: its files as ffmpeg's reader names them, its first number, and its frames that have no file
+    pub run: Option<(String, u64, Vec<usize>)>,
+}
+
+pub fn for_export(path: &str, stop: &AtomicBool) -> Result<ForExport, String> {
+    if still::is_still(path) {
+        let image = still::decode(path)?;
+        let run = run_of(Path::new(path));
+        let frames = run.as_ref().map_or(1, |run| run.frames);
+        let bits = if image.samples == still::Samples::U8 { 8 } else { 16 };
+        let rate = (frames > 1).then(|| image.rate.unwrap_or_else(sequence_rate));
+        let name = run.as_ref().map_or_else(|| file_name(path), |run| run.name.clone());
+        return Ok(ForExport { name, width: image.width, height: image.height, frames, rate, codec: image.codec.to_string(), bits, sound: false, hdr: false, clock: None, run: run.map(|run| (run.pattern, run.first, run.missing)) });
+    }
+    let mut input = Input::open(path)?;
+    let video = input.first_video().ok_or_else(|| format!("{path}: no picture in this file"))?;
+    let (samples, shown) = stored(path, &input, &video, &Count::Read { counted: &AtomicUsize::new(0), stop })?;
+    let (_, timeline, _) = frames(&video, samples, shown);
+    let clock = own_clock(&timeline, meta::timecode_tag(&input, video.index).map(|text| (text, input.timecode_base())));
+    let (width, height) = turn(&input, &video).shown((video.width, video.height));
+    let codec = codec_name(&video).map_or_else(|| video.codec_name.clone(), str::to_string);
+    let sound = input.first_audio().is_some();
+    // the depth and the transfer the coded stream states, which only a probe reads. hap's blocks are 8-bit
+    let (bits, hdr) = match hap_variant(&ff::fourcc(video.tag)) {
+        Some(_) => (8, false),
+        None => {
+            input.probe()?;
+            (input.depth(video.index).map_or(8, |(bits, _)| bits), matches!(input.color(video.index)[1], 16 | 18))
+        }
+    };
+    Ok(ForExport { name: file_name(path), width, height, frames: timeline.frames(), rate: timeline.rate(), codec, bits, sound, hdr, clock, run: None })
 }
 
 #[cfg(test)]
