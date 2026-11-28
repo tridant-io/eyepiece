@@ -388,9 +388,9 @@ pub enum Action {
     /// starts one there. the group selected taken off, or with none every group that shows on the frame on screen
     Mark(usize, Mark),
     ClearMarks,
-    /// the mark at this place among those on this frame, changed (moved, scaled, inked, its text typed again) or,
-    /// with none, taken off
-    Change(usize, usize, Option<Mark>),
+    /// marks among those on this frame, each by its place there: changed (moved, scaled, inked, its text typed again)
+    /// or, with none, taken off. one change, however many they are
+    Change(usize, Vec<(usize, Option<Mark>)>),
     /// the group at this place among the clip's groups shows from this frame to this one, both kept
     Range(usize, (usize, usize)),
     /// the mark at this place among those on this frame moves into a group of its own, with the range it had
@@ -770,9 +770,10 @@ impl Ui {
         self.keys_held(mods);
     }
 
-    /// what is held now, as it changes between presses: shift keeps a box being drawn square.
+    /// what is held now, as it changes between presses: shift keeps a box being drawn square, and control with a
+    /// click puts a mark in the selection or takes it out.
     pub fn keys_held(&mut self, mods: Mods) {
-        self.markup.shift = mods.shift;
+        self.markup.keys = mods;
     }
 
     pub fn pointer_button(&mut self, button: crate::event::Button, down: bool, x: f32, y: f32) {
@@ -873,13 +874,14 @@ impl Ui {
         self.markup.on
     }
 
-    /// a mark is selected in markup mode: delete and backspace take it off.
+    /// marks are selected in markup mode: delete and backspace take them off.
     pub fn mark_selected(&self) -> bool {
         self.markup.on && self.markup.selects()
     }
 
-    /// lets go of the mark selected in markup mode, to take it off: its frame and its place among the frame's marks.
-    pub fn take_selected_mark(&mut self) -> Option<(usize, usize)> {
+    /// lets go of the marks selected in markup mode, to take them off: their frame and their places among the
+    /// frame's marks.
+    pub fn take_selected_marks(&mut self) -> Option<(usize, Vec<usize>)> {
         self.markup.on.then(|| self.markup.let_go()).flatten()
     }
 

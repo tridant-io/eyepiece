@@ -6,7 +6,7 @@
 use super::icons::{self, Icon};
 use super::widgets::{self, CHOSEN, ON_CHOSEN};
 use super::{font, keys, stamp, text_top, Action, Model, Shot, Ui, DIM, FG, FILL, HOVER, LINE, MONO_MEDIUM, SANS, SOLID, TRACK_THICK};
-use crate::event::Key;
+use crate::event::{Key, Mods};
 use crate::markup::{dragged, lanes, scale_by, smooth, square, Mark, Marks, Part, Placing, Point, Shape, Tool, INKS};
 use crate::timecode::Timecode;
 use crate::view::Guides;
@@ -73,14 +73,19 @@ pub(super) struct Markup {
     writing: Option<Writing>,
     /// where the row of tools was drawn last: the controls stay up while the pointer is on it
     pub(super) row: Option<Rect>,
-    /// shift is held: a box or a circle being drawn is kept as wide as it is high on screen
-    pub(super) shift: bool,
-    /// the mark selected: its frame, its place among the frame's marks, and the mark as it was. it is let go when the
-    /// frame's marks change under it (undo, another frame, another tab)
-    selected: Option<(usize, usize, Mark)>,
+    /// what is held on the keyboard. shift keeps a box or a circle being drawn as wide as it is high on screen; with
+    /// control a click puts a mark in the selection or takes it out
+    pub(super) keys: Mods,
+    /// the marks selected: their frame, and each one's place among the frame's marks with the mark as it was. one is
+    /// let go when the frame's marks change under it (undo, another frame, another tab)
+    selected: (usize, Vec<(usize, Mark)>),
     /// what a press of the select tool took hold of, until the button comes up
     held: Option<Held>,
-    /// the selected mark's menu, which a right click on it opened, where it was asked for; and where it was drawn last
+    /// the select tool's marquee, while it is dragged: where its press was, and the marks selected then that stay
+    /// so (control was held)
+    marquee: Option<(Pos2, Vec<(usize, Mark)>)>,
+    /// the selected marks' menu, which a right click on one opened, where it was asked for; and where it was drawn
+    /// last
     pub(super) menu: Option<Pos2>,
     pub(super) menu_rect: Option<Rect>,
     /// the group selected: its place among the clip's groups, and its range as last seen. it is let go when the
@@ -104,13 +109,13 @@ struct Grip {
     now: (usize, usize),
 }
 
-/// a hold on the mark selected: a corner of its bounds to scale it by (or none, to move it), where the press was and
-/// its bounds then, in the design's pixels, and the mark as the drag has it so far
+/// a hold on the marks selected: a corner of the one mark's bounds to scale it by, with its bounds at the press (or
+/// none, to move them all), where the press was, in the design's pixels, and the marks as the drag has them so far, in
+/// the selection's order
 struct Held {
-    corner: Option<usize>,
+    corner: Option<(usize, Rect)>,
     from: Pos2,
-    bounds: Rect,
-    now: Option<Mark>,
+    now: Option<Vec<Mark>>,
 }
 
 /// text being typed: the frame and the place in the file it goes on, where its field stands, and what is typed so far
@@ -173,6 +178,33 @@ impl Seen {
             Seen::Box(rect) => rect.contains(at),
         }
     }
+
+    /// a marquee over `within` takes it: its line passes through the marquee or lies in it, or its box and the
+    /// marquee overlap. a mark's bounds are not its line: a marquee inside a box that reaches none of its sides does
+    /// not take it
+    fn touches(&self, within: Rect) -> bool {
+        match self {
+            Seen::Line(points) => points.windows(2).any(|w| crosses(w[0], w[1], within)),
+            Seen::Box(rect) => rect.intersects(within),
+        }
+    }
+}
+
+/// whether any of the line from `a` to `b` is in `within`: across and down, the part of the line between that pair of
+/// the box's sides, as shares of its length, and some of it is in the box when the two parts overlap
+fn crosses(a: Pos2, b: Pos2, within: Rect) -> bool {
+    let (mut first, mut last) = (0.0f32, 1.0f32);
+    for (at, by, low, high) in [(a.x, b.x - a.x, within.left(), within.right()), (a.y, b.y - a.y, within.top(), within.bottom())] {
+        if by == 0.0 {
+            if at < low || at > high {
+                return false;
+            }
+            continue;
+        }
+        let (near, far) = ((low - at) / by, (high - at) / by);
+        (first, last) = (first.max(near.min(far)), last.min(near.max(far)));
+    }
+    first <= last
 }
 
 /// the mark of `seen` a press at `at` takes: the last drawn whose line it is on or whose text box holds it; else the
@@ -260,7 +292,8 @@ impl Markup {
     /// markup mode on or off. off, a mark half drawn, text half typed and the selection are dropped.
     pub(super) fn toggle(&mut self) {
         (self.on, self.drawing, self.writing) = (!self.on, None, None);
-        (self.selected, self.held, self.menu) = (None, None, None);
+        self.selected.1.clear();
+        (self.held, self.marquee, self.menu) = (None, None, None);
     }
 
     /// escape while text is typed: the text goes, and markup mode stays. false when none was being typed.
@@ -268,18 +301,19 @@ impl Markup {
         self.writing.take().is_some()
     }
 
-    /// closes the selected mark's menu. false when it was not open.
+    /// closes the selected marks' menu. false when it was not open.
     pub(super) fn close_menu(&mut self) -> bool {
         self.menu.take().is_some()
     }
 
-    /// lets go of the mark selected: its frame and its place among the frame's marks, when one was.
-    pub(super) fn let_go(&mut self) -> Option<(usize, usize)> {
+    /// lets go of the marks selected: their frame and their places among the frame's marks, when any were.
+    pub(super) fn let_go(&mut self) -> Option<(usize, Vec<usize>)> {
         (self.held, self.menu) = (None, None);
-        self.selected.take().map(|(frame, index, _)| (frame, index))
+        let places: Vec<usize> = self.selected.1.drain(..).map(|(index, _)| index).collect();
+        (!places.is_empty()).then_some((self.selected.0, places))
     }
 
-    /// escape: lets go of the mark selected and of the group selected. false when neither was.
+    /// escape: lets go of the marks selected and of the group selected. false when none was.
     pub(super) fn let_go_all(&mut self) -> bool {
         self.let_go().is_some() | (self.group.take().is_some() | self.grip.take().is_some())
     }
@@ -315,15 +349,26 @@ impl Markup {
         }
     }
 
-    /// selects the mark at `index` among those on the frame on screen, and with it its group
+    /// selects the mark at `index` among those on the frame on screen, alone, and with it its group
     fn take(&mut self, model: &Model, index: usize, mark: &Mark) {
-        self.selected = Some((model.frame, index, mark.clone()));
-        let group = model.marks.and_then(|marks| Some((marks.group_of(model.frame, index)?, marks)));
-        self.group = group.map(|(group, marks)| (group, marks.groups()[group].frames));
+        self.selected = (model.frame, vec![(index, mark.clone())]);
+        self.regroup(model);
+    }
+
+    /// the group selected is the one the marks selected are all in: marks of several groups, or none, select no group
+    fn regroup(&mut self, model: &Model) {
+        let mut groups = self.selected.1.iter().map(|(index, _)| model.marks.and_then(|marks| marks.group_of(self.selected.0, *index)));
+        let first = groups.next().flatten();
+        self.group = first.filter(|first| groups.all(|group| group == Some(*first))).zip(model.marks).map(|(group, marks)| (group, marks.groups()[group].frames));
+    }
+
+    /// whether the mark at `index` among the frame's is one of those selected
+    fn has(&self, index: usize) -> bool {
+        self.selected.1.iter().any(|(at, _)| *at == index)
     }
 
     pub(super) fn selects(&self) -> bool {
-        self.selected.is_some()
+        !self.selected.1.is_empty()
     }
 
     /// a drag on the picture draws: every tool but select
@@ -337,7 +382,7 @@ impl Markup {
         let mark = Mark { shape: Shape::Text(writing.at, writing.text.trim().to_string(), writing.size), ink: writing.ink };
         let kept = (!mark.tiny(1.0)).then_some(mark);
         match writing.replaces {
-            Some(index) => actions.push(Action::Change(writing.frame, index, kept)),
+            Some(index) => actions.push(Action::Change(writing.frame, vec![(index, kept)])),
             None => {
                 self.adopt = kept.is_some().then_some(writing.frame);
                 actions.extend(kept.map(|mark| Action::Mark(writing.frame, mark)));
@@ -359,8 +404,9 @@ impl Markup {
     }
 
     /// the picture's pointer, in markup mode: a drag on the picture draws with the tool, and with the text tool a click
-    /// opens a field there; the select tool takes hold of a mark. a right click on a mark, with any tool, selects it and
-    /// opens its menu: true then, and the player's menu stays shut. a press on the picture keeps what was being typed.
+    /// opens a field there; the select tool takes hold of marks, or draws a marquee round them. a right click on a
+    /// mark, with any tool, opens its menu, selecting it alone unless it is one of those selected: true then, and the
+    /// player's menu stays shut. a press on the picture keeps what was being typed.
     /// nothing else: the window does not move, the picture does not pan and the controls are not toggled. `smoothing`
     /// is how much a pen's line is smoothed.
     pub(super) fn pointer(&mut self, ui: &egui::Ui, picture: &egui::Response, model: &Model, scale: f32, smoothing: f32, actions: &mut Vec<Action>) -> bool {
@@ -369,25 +415,32 @@ impl Markup {
         let on_picture = |p: &Pos2| (x..x + w).contains(&(p.x * scale)) && (y..y + h).contains(&(p.y * scale));
         let file = |p: Pos2| place.to_file((p.x * scale, p.y * scale));
         let on = model.marks.map_or_else(Vec::new, |marks| marks.on(model.frame));
-        // a selection lasts while its mark is as it was, on the frame on screen
-        self.selected = self.selected.take().filter(|(frame, index, mark)| *frame == model.frame && on.get(*index) == Some(&mark));
-        if self.selected.is_none() {
-            (self.held, self.menu) = (None, None);
+        // a selection lasts while its marks are as they were, on the frame on screen. a hold is on them all
+        let (frame, were) = (self.selected.0, self.selected.1.len());
+        self.selected.1.retain(|(index, mark)| frame == model.frame && on.get(*index) == Some(&mark));
+        if self.selected.1.len() != were {
+            self.held = None;
+        }
+        if self.selected.1.is_empty() {
+            self.menu = None;
         }
         let seen: Vec<Seen> = on.iter().map(|mark| Seen::of(ui.painter(), mark, &place, scale)).collect();
         if ui.input(|i| i.pointer.primary_pressed()) && picture.hovered() {
             if let Some(writing) = self.writing.take() {
                 self.keep(writing, actions);
             }
-            // a drawing tool lets go of a mark a right click selected: delete and backspace are theirs again
+            // a drawing tool lets go of marks a right click selected: delete and backspace are theirs again
             if self.draws() {
-                (self.selected, self.menu) = (None, None);
+                self.selected.1.clear();
+                self.menu = None;
             }
         }
         let mut asked = false;
         if picture.secondary_clicked() {
             if let Some((at, index)) = picture.interact_pointer_pos().and_then(|at| Some((at, pick(&seen, at)?))) {
-                self.take(model, index, on[index]);
+                if !self.has(index) {
+                    self.take(model, index, on[index]);
+                }
                 (self.held, self.menu, asked) = (None, Some(at), true);
             }
         }
@@ -403,7 +456,7 @@ impl Markup {
         if let (Some((_, mark)), Some(at)) = (&mut self.drawing, picture.interact_pointer_pos()) {
             let mut at = (at.x * scale, at.y * scale);
             // squared in the window, from where its first corner is there now, so it is square as it is seen
-            if let (true, Shape::Rectangle(from, _) | Shape::Circle(from, _)) = (self.shift, &mark.shape) {
+            if let (true, Shape::Rectangle(from, _) | Shape::Circle(from, _)) = (self.keys.shift, &mark.shape) {
                 at = square(place.to_window(*from), at);
             }
             mark.reach(place.to_file(at));
@@ -425,71 +478,120 @@ impl Markup {
         asked
     }
 
-    /// the select tool on the marks `on` the frame on screen, `seen` where they are drawn: a press on a corner of the
-    /// selected mark's bounds takes hold of it to scale the mark about the opposite corner, a press on a mark selects
-    /// it and takes hold of it to move it, and a press on no mark lets go. the drag changes the mark as it goes, and
-    /// the release keeps the change, with the mark still selected.
+    /// the select tool on the marks `on` the frame on screen, `seen` where they are drawn. a press on a corner of the
+    /// one selected mark's bounds takes hold of it to scale the mark about the opposite corner. a press on a mark
+    /// selects it alone, unless it is one of those selected, and takes hold of them all to move them; with control it
+    /// puts the mark in the selection or takes it out, and takes hold of nothing. a press on no mark lets go of them,
+    /// unless control is held, and starts a marquee, which selects every mark it touches or holds as it is dragged.
+    /// a drag changes the marks held as it goes, and the release keeps the change as one, with them still selected.
     fn select(&mut self, ui: &egui::Ui, picture: &egui::Response, place: &Placing, scale: f32, (model, on): (&Model, &[&Mark]), seen: &[Seen], actions: &mut Vec<Action>) {
+        let down = ui.input(|i| i.pointer.primary_down());
         if let Some(at) = ui.input(|i| i.pointer.press_origin()).filter(|_| ui.input(|i| i.pointer.primary_pressed()) && picture.hovered()) {
-            let corner = self.selected.as_ref().and_then(|(_, index, _)| corners(grip_box(&seen[*index])).iter().position(|c| c.distance(at) <= REACH));
-            self.held = match (corner, pick(seen, at)) {
-                (Some(_), _) => self.selected.as_ref().map(|(_, index, _)| Held { corner, from: at, bounds: grip_box(&seen[*index]), now: None }),
+            // one mark selected has corners to scale it by; several have none
+            let alone = match &self.selected.1[..] {
+                [(index, _)] => Some(grip_box(&seen[*index])),
+                _ => None,
+            };
+            let corner = alone.and_then(|bounds| Some((corners(bounds).iter().position(|c| c.distance(at) <= REACH)?, bounds)));
+            (self.held, self.marquee) = (None, None);
+            match (corner, pick(seen, at)) {
+                (Some(_), _) => self.held = Some(Held { corner, from: at, now: None }),
+                (None, Some(index)) if self.keys.ctrl => {
+                    match self.selected.1.iter().position(|(place, _)| *place == index) {
+                        Some(nth) => _ = self.selected.1.remove(nth),
+                        None => self.selected.1.push((index, on[index].clone())),
+                    }
+                    self.selected.0 = model.frame;
+                    self.regroup(model);
+                }
                 (None, Some(index)) => {
-                    self.take(model, index, on[index]);
-                    Some(Held { corner: None, from: at, bounds: grip_box(&seen[index]), now: None })
+                    if !self.has(index) {
+                        self.take(model, index, on[index]);
+                    }
+                    self.held = Some(Held { corner: None, from: at, now: None });
                 }
                 (None, None) => {
-                    (self.selected, self.group) = (None, None);
-                    None
+                    if !self.keys.ctrl {
+                        self.selected.1.clear();
+                        self.group = None;
+                    }
+                    self.marquee = Some((at, self.selected.1.clone()));
                 }
-            };
-        }
-        let (Some(held), Some((_, _, was))) = (&mut self.held, &self.selected) else { return };
-        if picture.dragged_by(egui::PointerButton::Primary) {
-            if let Some(now) = picture.interact_pointer_pos() {
-                held.now = Some(edited(place, scale, held, was, now, self.shift));
             }
         }
-        if !ui.input(|i| i.pointer.primary_down()) {
-            if let (Some(Held { now: Some(now), .. }), Some((frame, index, was))) = (self.held.take(), &mut self.selected) {
-                if now != *was {
-                    actions.push(Action::Change(*frame, *index, Some(now.clone())));
-                    *was = now;
+        if let Some((from, kept)) = &self.marquee {
+            match picture.interact_pointer_pos().filter(|_| down) {
+                Some(now) => {
+                    let within = Rect::from_two_pos(*from, now);
+                    let reached = seen.iter().enumerate().filter(|(index, seen)| seen.touches(within) && !kept.iter().any(|(at, _)| at == index));
+                    self.selected = (model.frame, kept.iter().cloned().chain(reached.map(|(index, _)| (index, on[index].clone()))).collect());
+                    self.regroup(model);
+                }
+                None => self.marquee = None,
+            }
+        }
+        let Some(held) = &mut self.held else { return };
+        if picture.dragged_by(egui::PointerButton::Primary) {
+            if let Some(now) = picture.interact_pointer_pos() {
+                held.now = Some(match (held.corner, &self.selected.1[..]) {
+                    (Some(corner), [(_, was)]) => vec![scaled(place, scale, corner, was, now, self.keys.shift)],
+                    _ => self.selected.1.iter().map(|(_, was)| moved(place, was, (now - held.from) * scale)).collect(),
+                });
+            }
+        }
+        if !down {
+            if let Some(Held { now: Some(now), .. }) = self.held.take() {
+                let to: Vec<_> = self.selected.1.iter().zip(&now).filter(|((_, was), now)| was != *now).map(|((index, _), now)| (*index, Some(now.clone()))).collect();
+                if !to.is_empty() {
+                    actions.push(Action::Change(self.selected.0, to));
+                    self.selected.1.iter_mut().zip(now).for_each(|((_, was), now)| *was = now);
                 }
             }
         }
     }
 
     /// the marks that show on the frame on screen (those of every group whose range holds it), and the one being
-    /// drawn on it, over the picture and clipped to it: the one selected as a drag has it so far, with its bounds and
-    /// their handles; and not the text in the field.
+    /// drawn on it, over the picture and clipped to it: those selected as a drag has them so far, each in its bounds,
+    /// one alone with their handles; and not the text in the field. the marquee, while one is dragged.
     pub(super) fn marks(&self, ui: &egui::Ui, model: &Model, scale: f32, smoothing: f32) {
         let on = model.marks.map_or_else(Vec::new, |marks| marks.on(model.frame));
         let (x, y, w, h) = model.picture;
         let painter = ui.painter().with_clip_rect(Rect::from_min_size(Pos2::new(x / scale, y / scale), Vec2::new(w / scale, h / scale)));
         let place = placing(model);
-        let selected = self.selected.as_ref().filter(|(frame, ..)| *frame == model.frame).map(|(_, index, mark)| (*index, self.held.as_ref().and_then(|held| held.now.as_ref()).unwrap_or(mark)));
+        let held = self.held.as_ref().and_then(|held| held.now.as_ref());
+        let selected: Vec<(usize, &Mark)> = self.selected.1.iter().enumerate().filter(|_| self.selected.0 == model.frame).map(|(nth, (index, mark))| (*index, held.map_or(mark, |now| &now[nth]))).collect();
         let editing = self.writing.as_ref().filter(|writing| writing.frame == model.frame).and_then(|writing| writing.replaces);
-        let shown = on.iter().enumerate().filter(|(index, _)| editing != Some(*index)).map(|(index, mark)| selected.filter(|(at, _)| *at == index).map_or(*mark, |(_, now)| now));
+        let shown = on.iter().enumerate().filter(|(index, _)| editing != Some(*index)).map(|(index, mark)| selected.iter().find(|(at, _)| *at == index).map_or(*mark, |(_, now)| now));
         let drawing = self.drawn(model, scale, smoothing).filter(|(frame, _)| *frame == model.frame).map(|(_, mark)| mark);
         draw_marks(&painter, shown.chain(drawing.as_ref()), &place, scale);
-        if let Some((_, mark)) = selected {
+        // the lines of a selection, in the light the chosen tool is lit with
+        let outline = |bounds: Rect| {
+            ui.painter().rect_stroke(bounds, 0.0, (1.0, SOLID), egui::StrokeKind::Outside);
+            ui.painter().rect_stroke(bounds, 0.0, (1.0, CHOSEN), egui::StrokeKind::Middle);
+        };
+        for (_, mark) in &selected {
             let grips = grip_box(&Seen::of(&painter, mark, &place, scale));
-            ui.painter().rect_stroke(grips, 0.0, (1.0, SOLID), egui::StrokeKind::Outside);
-            ui.painter().rect_stroke(grips, 0.0, (1.0, CHOSEN), egui::StrokeKind::Middle);
-            for corner in corners(grips) {
+            outline(grips);
+            // several have no corner to scale them by
+            for corner in corners(grips).into_iter().filter(|_| selected.len() == 1) {
                 let handle = Rect::from_center_size(corner, Vec2::splat(HANDLE));
                 ui.painter().rect_filled(handle, 0.0, CHOSEN);
                 ui.painter().rect_stroke(handle, 0.0, (1.0, SOLID), egui::StrokeKind::Outside);
             }
         }
+        if let (Some((from, _)), Some(now)) = (&self.marquee, ui.ctx().pointer_latest_pos()) {
+            let within = Rect::from_two_pos(*from, now);
+            ui.painter().rect_filled(within, 0.0, HOVER);
+            outline(within);
+        }
     }
 
-    /// the selected mark's menu, at the right click that opened it and kept inside `full`: delete, edit text for a
-    /// text, own range for a mark that shares its group, then the inks. a press anywhere else closes it, as a choice
-    /// does. what it does is a change to the clip's notes, which undo takes back.
+    /// the selected marks' menu, at the right click that opened it and kept inside `full`: delete, and the inks, for
+    /// them all; and for one mark alone, edit text for a text and own range for a mark that shares its group. a press
+    /// anywhere else closes it, as a choice does. what it does is one change to the clip's notes, which undo takes
+    /// back.
     pub(super) fn mark_menu(&mut self, ui: &egui::Ui, full: Rect, model: &Model, scale: f32, actions: &mut Vec<Action>) {
-        let (Some(at), Some((frame, index, mark))) = (self.menu, self.selected.clone()) else {
+        let (Some(at), (frame, [first, rest @ ..])) = (self.menu, (self.selected.0, &self.selected.1[..])) else {
             self.menu = None;
             return;
         };
@@ -503,18 +605,20 @@ impl Markup {
             OwnRange,
             Ink([u8; 3]),
         }
+        let alone = rest.is_empty().then(|| first.clone());
+        let ink = rest.iter().all(|(_, mark)| mark.ink == first.1.ink).then_some(first.1.ink);
         // a mark that shares its group can have a range of its own: the row is there for it
-        let shares = model.marks.and_then(|marks| Some(&marks.groups()[marks.group_of(frame, index)?])).filter(|group| group.marks.len() > 1).map(|group| group.frames);
+        let shares = alone.as_ref().and_then(|(index, _)| Some(&model.marks?.groups()[model.marks?.group_of(frame, *index)?])).filter(|group| group.marks.len() > 1).map(|group| group.frames);
         let mut chosen = None;
         let last = self.menu_rect.unwrap_or(Rect::NOTHING);
         let corner = Pos2::new(at.x.min(full.right() - 8.0 - last.width()).max(full.left() + 8.0), at.y.min(full.bottom() - 8.0 - last.height()).max(full.top() + 8.0));
         self.menu_rect = Some(widgets::menu(ui, "mark-menu", corner, Align2::LEFT_TOP, MENU_WIDTH, 1.0, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            // what can be done to the mark, a row each
+            // what can be done to the marks, a row each
             if menu_row(ui, "delete", Some("del")) {
                 chosen = Some(Chosen::Delete);
             }
-            if matches!(mark.shape, Shape::Text(..)) && menu_row(ui, "edit text", None) {
+            if matches!(alone, Some((_, Mark { shape: Shape::Text(..), .. }))) && menu_row(ui, "edit text", None) {
                 chosen = Some(Chosen::EditText);
             }
             if shares.is_some() && menu_row(ui, "own range", None) {
@@ -526,41 +630,41 @@ impl Markup {
             let line = widgets::row(ui, MENU_ROW);
             for (n, rgb) in INKS.iter().enumerate() {
                 let cell = Rect::from_min_size(Pos2::new(line.left() + n as f32 * (SWATCH + TOOLS_GAP), line.top()), Vec2::new(SWATCH, MENU_ROW));
-                swatch(ui.painter(), cell.center(), *rgb, *rgb == mark.ink);
+                swatch(ui.painter(), cell.center(), *rgb, ink == Some(*rgb));
                 if ui.interact(cell, ui.scope_id().with(("mark-ink", n)), Sense::click()).clicked() {
                     chosen = Some(Chosen::Ink(*rgb));
                 }
             }
         }));
-        match chosen {
-            Some(Chosen::Delete) => {
-                actions.push(Action::Change(frame, index, None));
-                self.selected = None;
+        match (chosen, alone) {
+            (Some(Chosen::Delete), _) => {
+                let places = self.selected.1.drain(..).map(|(index, _)| (index, None));
+                actions.push(Action::Change(frame, places.collect()));
             }
-            Some(Chosen::Ink(rgb)) => {
-                let inked = Mark { ink: rgb, ..mark };
-                actions.push(Action::Change(frame, index, Some(inked.clone())));
-                self.selected = Some((frame, index, inked));
-            }
+            (Some(Chosen::Ink(rgb)), _) => self.ink_selected(rgb, actions),
             // it is the last of the frame's marks then, in a group after every other, and both stay selected
-            Some(Chosen::OwnRange) => {
+            (Some(Chosen::OwnRange), Some((index, mark))) => {
                 if let (Some(frames), Some(marks)) = (shares, model.marks) {
                     actions.push(Action::OwnRange(frame, index));
-                    self.selected = Some((frame, marks.on(frame).len() - 1, mark));
+                    self.selected = (frame, vec![(marks.on(frame).len() - 1, mark)]);
                     self.group = Some((marks.groups().len(), frames));
                 }
             }
-            Some(Chosen::EditText) => {
-                if let Shape::Text(at, text, size) = mark.shape {
-                    let (x, y) = placing(model).to_window(at);
-                    let field = Pos2::new(x / scale, y / scale);
-                    self.writing = Some(Writing { frame, at, field, text, fresh: true, replaces: Some(index), size, ink: mark.ink });
-                    self.selected = None;
-                }
+            (Some(Chosen::EditText), Some((index, Mark { shape: Shape::Text(at, text, size), ink }))) => {
+                let (x, y) = placing(model).to_window(at);
+                let field = Pos2::new(x / scale, y / scale);
+                self.writing = Some(Writing { frame, at, field, text, fresh: true, replaces: Some(index), size, ink });
+                self.selected.1.clear();
             }
-            None => return,
+            _ => return,
         }
         self.menu = None;
+    }
+
+    /// the marks selected take an ink, as one change, and stay selected
+    fn ink_selected(&mut self, rgb: [u8; 3], actions: &mut Vec<Action>) {
+        self.selected.1.iter_mut().for_each(|(_, mark)| mark.ink = rgb);
+        actions.push(Action::Change(self.selected.0, self.selected.1.iter().map(|(index, mark)| (*index, Some(mark.clone()))).collect()));
     }
 
     /// the field text is typed into, where the click was and kept inside `full`. enter keeps what was typed and escape
@@ -646,8 +750,8 @@ impl Markup {
                 Undo => icons::draw(&painter, rect, Icon::Undo, FG),
                 Redo => icons::draw(&painter, rect, Icon::Redo, FG),
                 Clear => icons::draw(&painter, rect, Icon::Close, FG),
-                // with a mark selected, its ink is the one lit
-                Ink(n) => swatch(&painter, rect.center(), INKS[*n], self.selected.as_ref().map_or(*n == self.ink, |(.., mark)| mark.ink == INKS[*n])),
+                // with marks selected, the ink they all have is the one lit
+                Ink(n) => swatch(&painter, rect.center(), INKS[*n], if self.selects() { self.selected.1.iter().all(|(_, mark)| mark.ink == INKS[*n]) } else { *n == self.ink }),
                 Words(text) => {
                     painter.galley(Pos2::new(rect.left() + 8.0, text_top(&painter, font(SANS, 12.0), rect.center().y)), words(text), FG);
                 }
@@ -658,11 +762,9 @@ impl Markup {
                     Pick(tool, _) => self.tool = *tool,
                     Ink(n) => {
                         self.ink = *n;
-                        // and the mark selected takes it, as its own menu's colors do
-                        if let Some((frame, index, mark)) = self.selected.take() {
-                            let inked = Mark { ink: INKS[*n], ..mark };
-                            actions.push(Action::Change(frame, index, Some(inked.clone())));
-                            self.selected = Some((frame, index, inked));
+                        // and the marks selected take it, as their own menu's colors do
+                        if self.selects() {
+                            self.ink_selected(INKS[*n], actions);
                         }
                         if let Some(writing) = &mut self.writing {
                             writing.ink = INKS[*n];
@@ -681,16 +783,17 @@ impl Markup {
     }
 }
 
-/// the mark `was` as a hold on it has it with the pointer at `now`: moved as far as the pointer went, or scaled about
-/// the corner of its bounds across from the one held, each way on its own or with `keep` (shift) in proportion. text
-/// is always scaled in proportion, its letters with it, and is never turned over.
-fn edited(place: &Placing, scale: f32, held: &Held, was: &Mark, now: Pos2, keep: bool) -> Mark {
+/// the mark `was` moved `by` on screen, in the window's pixels: as far as the pointer went
+fn moved(place: &Placing, was: &Mark, by: Vec2) -> Mark {
+    place.on_screen(was, |p| (p.0 + by.x, p.1 + by.y))
+}
+
+/// the mark `was` as a hold on a corner of its `bounds` has it with the pointer at `now`: scaled about the corner
+/// across from the one held, each way on its own or with `keep` (shift) in proportion. text is always scaled in
+/// proportion, its letters with it, and is never turned over.
+fn scaled(place: &Placing, scale: f32, (corner, bounds): (usize, Rect), was: &Mark, now: Pos2, keep: bool) -> Mark {
     let at = |p: Pos2| (p.x * scale, p.y * scale);
-    let Some(corner) = held.corner else {
-        let by = (now - held.from) * scale;
-        return place.on_screen(was, |p| (p.0 + by.x, p.1 + by.y));
-    };
-    let ends = corners(held.bounds);
+    let ends = corners(bounds);
     let (about, from) = (at(ends[(corner + 2) % 4]), at(ends[corner]));
     let mut by = scale_by(about, from, at(now), keep);
     if let Shape::Text(_, _, size) = was.shape {
@@ -737,8 +840,9 @@ impl Markup {
             if down && response.is_pointer_button_down_on() && self.grip.is_none() {
                 if let Some(at) = ui.input(|i| i.pointer.press_origin()) {
                     (self.group, self.grip) = (Some((i, group.frames)), Some(Grip { group: i, part: end_at(at.x), from: frame_at(at.x), was: group.frames, now: group.frames }));
-                    // a mark of another group is let go
-                    self.selected = self.selected.take().filter(|(frame, index, _)| marks.group_of(*frame, *index) == Some(i));
+                    // the marks of another group are let go
+                    let frame = self.selected.0;
+                    self.selected.1.retain(|(index, _)| marks.group_of(frame, *index) == Some(i));
                     (self.held, self.menu) = (None, None);
                 }
             }
@@ -961,11 +1065,12 @@ mod tests {
         // the second box's left side, dragged 40 across and 20 down, up to the release: the player changes the mark
         // before the next pass
         let moved = drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &drag((300.0, 225.0), (340.0, 245.0))[..5]);
-        let [Action::Change(0, 1, Some(mark))] = &moved[..] else { panic!("{moved:?}") };
+        let [Action::Change(0, to)] = &moved[..] else { panic!("{moved:?}") };
+        let [(1, Some(mark))] = &to[..] else { panic!("{to:?}") };
         assert!(matches!(mark.shape, Shape::Rectangle(a, b) if near(a, file((340.0, 220.0))) && near(b, file((440.0, 270.0)))), "{mark:?}");
-        marks.change(0, 1, Some(mark.clone()));
+        marks.change(0, to);
         drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &[(340.0, 245.0, None)]);
-        assert_eq!(ui.markup.selected.as_ref().map(|(f, i, m)| (*f, *i, m.clone())), Some((0, 1, mark.clone())), "still selected, as changed");
+        assert_eq!(ui.markup.selected, (0, vec![(1, mark.clone())]), "still selected, as changed");
         // its bounds stand 4 out from it: the lower right corner, at 444,274, dragged to 494,284, scales it about the
         // upper left one, at 336,216
         for shift in [false, true] {
@@ -978,9 +1083,187 @@ mod tests {
             let (sx, sy): (f32, f32) = ((494.0 - 336.0) / (444.0 - 336.0), (284.0 - 216.0) / (274.0 - 216.0));
             let (sx, sy) = if shift { (sx.max(sy), sx.max(sy)) } else { (sx, sy) };
             let to = |x: f32, y: f32| file((336.0 + (x - 336.0) * sx, 216.0 + (y - 216.0) * sy));
-            let [Action::Change(0, 1, Some(Mark { shape: Shape::Rectangle(a, b), .. }))] = &scaled[..] else { panic!("shift {shift}: {scaled:?}") };
+            let [Action::Change(0, changed)] = &scaled[..] else { panic!("shift {shift}: {scaled:?}") };
+            let [(1, Some(Mark { shape: Shape::Rectangle(a, b), .. }))] = &changed[..] else { panic!("shift {shift}: {changed:?}") };
             assert!(near(*a, to(340.0, 220.0)) && near(*b, to(440.0, 270.0)), "shift {shift}: {a:?} {b:?}, wanted {:?} {:?}", to(340.0, 220.0), to(440.0, 270.0));
         }
+    }
+
+    /// the places of the marks selected, among the frame's marks
+    fn picked(ui: &Ui) -> Vec<usize> {
+        ui.markup.selected.1.iter().map(|(index, _)| *index).collect()
+    }
+
+    /// three boxes on the test clip's one frame, clear of each other and of the row of tools: the first in a group of
+    /// its own, the other two in another
+    fn three() -> Marks {
+        let group = |marks: &[Mark]| crate::markup::Group { frames: (0, 0), marks: marks.to_vec() };
+        Marks::of(vec![group(&[boxed((200.0, 100.0), (260.0, 160.0))]), group(&[boxed((300.0, 200.0), (400.0, 250.0)), boxed((430.0, 110.0), (480.0, 150.0))])], false)
+    }
+
+    /// which marks a marquee takes: those whose line passes through it or lies in it, and text whose box it overlaps.
+    /// a mark's bounds are not its line: a marquee inside a box that reaches none of its sides, or over a corner of a
+    /// circle's bounds that the circle does not reach, takes neither.
+    #[test]
+    fn a_marquee_takes_the_marks_whose_line_it_touches_or_holds() {
+        let marks = [
+            boxed((200.0, 100.0), (400.0, 300.0)),
+            Mark { shape: Shape::Circle(file((200.0, 100.0)), file((400.0, 300.0))), ink: INKS[0] },
+            Mark { shape: Shape::Text(file((440.0, 40.0)), "note".into(), 1.0), ink: INKS[0] },
+            Mark { shape: Shape::Pen(vec![file((180.0, 320.0)), file((300.0, 340.0)), file((420.0, 320.0))]), ink: INKS[0] },
+        ];
+        with_painter(|painter| {
+            let seen: Vec<Seen> = marks.iter().map(|mark| Seen::of(painter, mark, &placing(&model()), 1.0)).collect();
+            let taken = |a: (f32, f32), b: (f32, f32)| (0..seen.len()).filter(|i| seen[*i].touches(Rect::from_two_pos(Pos2::new(a.0, a.1), Pos2::new(b.0, b.1)))).collect::<Vec<_>>();
+            assert_eq!(taken((250.0, 150.0), (350.0, 250.0)), [] as [usize; 0], "inside the box and the circle, reaching neither's line");
+            assert_eq!(taken((190.0, 90.0), (215.0, 115.0)), [0], "over the box's corner, which the circle does not reach");
+            assert_eq!(taken((290.0, 90.0), (310.0, 110.0)), [0, 1], "over the box's top side, where the circle meets it");
+            assert_eq!(taken((150.0, 30.0), (460.0, 330.0)), [0, 1, 2, 3], "holding the box and the circle, touching the text and the pen's line");
+            assert_eq!(taken((450.0, 45.0), (452.0, 47.0)), [2], "inside the text's box");
+            assert_eq!(taken((290.0, 325.0), (310.0, 335.0)), [] as [usize; 0], "in the bounds of the pen's line, clear of the line");
+            assert_eq!(taken((290.0, 330.0), (310.0, 345.0)), [3], "across the pen's line");
+        });
+    }
+
+    /// with the select tool a drag that starts on no mark draws a marquee (the owner's ask, 2026-11-27): every mark
+    /// it touches or holds is selected, as the drag goes, and the drag asks for nothing. marks of one group select
+    /// their group with them, marks of two none. a press on no mark lets go of them all. a tool that draws still
+    /// draws on such a drag.
+    #[test]
+    fn a_drag_on_no_mark_with_the_select_tool_selects_the_marks_it_touches_or_holds() {
+        let marks = three();
+        let mut ui = Ui::new((640, 360), 1.0, false, None, None);
+        ui.toggle_markup();
+        ui.markup.tool = Tool::Select;
+        let pass = |ui: &mut Ui, steps: &[Step]| drive_with(ui, Model { marks: Some(&marks), ..model() }, steps);
+        assert_eq!(pass(&mut ui, &drag((180.0, 90.0), (280.0, 180.0))), vec![], "a marquee changes no mark");
+        assert_eq!((picked(&ui), ui.group_selected()), (vec![0], Some(0)), "the box it holds");
+        pass(&mut ui, &drag((280.0, 180.0), (320.0, 230.0)));
+        assert_eq!((picked(&ui), ui.group_selected()), (vec![1], Some(1)), "the box whose corner it crosses, and no longer the first");
+        // from the lower left to the upper right: half way it has reached the middle box alone
+        pass(&mut ui, &drag((180.0, 280.0), (490.0, 95.0))[..3]);
+        assert_eq!(picked(&ui), [1], "as the drag goes");
+        pass(&mut ui, &drag((180.0, 280.0), (490.0, 95.0))[3..]);
+        assert_eq!((picked(&ui), ui.group_selected()), (vec![0, 1, 2], None), "all three, of two groups");
+        assert!(ui.mark_selected());
+        pass(&mut ui, &click((560.0, 200.0)));
+        assert!(picked(&ui).is_empty() && !ui.mark_selected(), "a press on no mark lets go");
+        ui.markup.tool = Tool::Rectangle;
+        let drawn = pass(&mut ui, &drag((180.0, 90.0), (280.0, 180.0)));
+        assert!(matches!(&drawn[..], [Action::Mark(0, _)]) && picked(&ui).is_empty(), "the rectangle tool draws: {drawn:?}");
+    }
+
+    /// control with a click on a mark puts it in the selection or takes it out (the owner's ask, 2026-11-27), and
+    /// takes hold of nothing. with control held a press on no mark keeps what is selected, and its marquee adds to
+    /// it.
+    #[test]
+    fn control_with_a_click_puts_a_mark_in_the_selection_or_takes_it_out() {
+        let marks = three();
+        let mut ui = Ui::new((640, 360), 1.0, false, None, None);
+        ui.toggle_markup();
+        ui.markup.tool = Tool::Select;
+        let pass = |ui: &mut Ui, steps: &[Step]| drive_with(ui, Model { marks: Some(&marks), ..model() }, steps);
+        let (first, second) = ((230.0, 100.0), (300.0, 225.0));
+        pass(&mut ui, &click(first));
+        assert_eq!(picked(&ui), [0]);
+        ui.keys_held(Mods { ctrl: true, ..Mods::default() });
+        pass(&mut ui, &click(second));
+        assert_eq!((picked(&ui), ui.group_selected()), (vec![0, 1], None), "added, and of two groups");
+        pass(&mut ui, &click(first));
+        assert_eq!((picked(&ui), ui.group_selected()), (vec![1], Some(1)), "taken out");
+        assert_eq!(pass(&mut ui, &drag(first, (260.0, 140.0))), vec![], "and with control a drag moves nothing");
+        assert_eq!(picked(&ui), [1, 0], "it only put the mark back in");
+        pass(&mut ui, &click((560.0, 200.0)));
+        assert_eq!(picked(&ui), [1, 0], "a press on no mark keeps them");
+        pass(&mut ui, &drag((420.0, 95.0), (490.0, 160.0)));
+        assert_eq!(picked(&ui), [1, 0, 2], "and its marquee adds the mark it holds");
+        ui.keys_held(Mods::default());
+        pass(&mut ui, &click((560.0, 200.0)));
+        assert!(picked(&ui).is_empty(), "without control, a press on no mark lets go");
+    }
+
+    /// the marks selected move together when one of them is dragged, as far as the pointer went, as one change (the
+    /// owner's ask, 2026-11-27), and delete takes them all off as one, which one undo brings back. several selected
+    /// have no corner to scale them by: a drag from where one's corner would be moves them all. a press on a mark
+    /// that is not among them selects it alone.
+    #[test]
+    fn the_marks_selected_move_together_and_are_taken_off_together() {
+        let mut marks = three();
+        let mut ui = Ui::new((640, 360), 1.0, false, None, None);
+        ui.toggle_markup();
+        ui.markup.tool = Tool::Select;
+        drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &drag((180.0, 280.0), (490.0, 95.0)));
+        // the first box's top side, then where its lower right handle would be were it alone, 4 out from it: each
+        // dragged 20 across and 30 down, up to the release: the player changes the marks before the next pass
+        for (n, from) in [(1.0, (230.0, 100.0)), (2.0, (284.0, 194.0))] {
+            let moved = drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &drag(from, (from.0 + 20.0, from.1 + 30.0))[..5]);
+            let [Action::Change(0, to)] = &moved[..] else { panic!("{moved:?}") };
+            let by = |at: (f32, f32)| file((at.0 + 20.0 * n, at.1 + 30.0 * n));
+            for ((index, mark), (a, b)) in to.iter().zip([((200.0, 100.0), (260.0, 160.0)), ((300.0, 200.0), (400.0, 250.0)), ((430.0, 110.0), (480.0, 150.0))]) {
+                assert!(matches!(mark, Some(Mark { shape: Shape::Rectangle(at, far), .. }) if near(*at, by(a)) && near(*far, by(b))), "drag {n}, mark {index}: {mark:?}");
+            }
+            assert_eq!(to.iter().map(|(index, _)| *index).collect::<Vec<_>>(), [0, 1, 2]);
+            marks.change(0, to);
+            drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &[(from.0 + 20.0, from.1 + 30.0, None)]);
+            assert_eq!(picked(&ui), [0, 1, 2], "still selected, as moved");
+        }
+        assert_eq!(ui.take_selected_marks(), Some((0, vec![0, 1, 2])), "delete");
+        assert!(!ui.mark_selected());
+        marks.change(0, &[(0, None), (1, None), (2, None)]);
+        assert!(marks.groups().is_empty());
+        assert!(marks.undo() && marks.on(0).len() == 3, "one undo brings them all back");
+        // the middle box as moved twice stands 40 across and 60 down from where it was drawn: taken out of the
+        // selection with control, a plain press on it then selects it alone
+        drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &drag((180.0, 280.0), (490.0, 95.0)));
+        ui.keys_held(Mods { ctrl: true, ..Mods::default() });
+        drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &click((340.0, 285.0)));
+        assert_eq!(picked(&ui), [0, 2]);
+        ui.keys_held(Mods::default());
+        drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &click((340.0, 285.0)));
+        assert_eq!(picked(&ui), [1], "a press on a mark that is not among them selects it alone");
+    }
+
+    /// a right click on one of several marks selected keeps them all, and its menu is theirs: delete takes them all
+    /// off and an ink colors them all, each as one change, and it has no row for what is one mark's (edit text, own
+    /// range). a right click on a mark that is not among them selects it alone. an ink in the row of tools colors all
+    /// the marks selected too.
+    #[test]
+    fn the_menu_and_the_inks_are_for_all_the_marks_selected() {
+        let marks = three();
+        let mut ui = Ui::new((640, 360), 1.0, false, None, None);
+        ui.toggle_markup();
+        ui.markup.tool = Tool::Select;
+        let pass = |ui: &mut Ui, steps: &[Step]| drive_with(ui, Model { marks: Some(&marks), ..model() }, steps);
+        let inked = |n: usize, of: &[usize]| Action::Change(0, of.iter().map(|i| (*i, Some(Mark { ink: INKS[n], ..marks.on(0)[*i].clone() }))).collect());
+        let (second, third) = ((300.0, 225.0), (455.0, 110.0));
+        pass(&mut ui, &click(second));
+        ui.keys_held(Mods { ctrl: true, ..Mods::default() });
+        pass(&mut ui, &click(third));
+        ui.keys_held(Mods::default());
+        pass(&mut ui, &right_click(second));
+        assert_eq!(picked(&ui), [1, 2], "both stay selected");
+        // delete, then the inks: 10 clear, their heading 16 high, 4 clear; no row between for two marks that share
+        // a group
+        let menu = ui.markup.menu_rect.expect("the menu is drawn");
+        let swatch = (menu.left() + 13.0 + 3.0 * (SWATCH + TOOLS_GAP) + SWATCH / 2.0, menu.top() + 13.0 + 24.0 + 30.0 + 12.0);
+        assert_eq!(pass(&mut ui, &click(swatch)), vec![inked(3, &[1, 2])], "an ink in the menu");
+        pass(&mut ui, &click(second));
+        ui.keys_held(Mods { ctrl: true, ..Mods::default() });
+        pass(&mut ui, &click(third));
+        ui.keys_held(Mods::default());
+        pass(&mut ui, &right_click(third));
+        let menu = ui.markup.menu_rect.expect("the menu is drawn");
+        assert_eq!(pass(&mut ui, &click((menu.left() + 40.0, menu.top() + 13.0 + 12.0))), vec![Action::Change(0, vec![(1, None), (2, None)])], "delete");
+        assert!(picked(&ui).is_empty());
+        pass(&mut ui, &click(second));
+        ui.keys_held(Mods { ctrl: true, ..Mods::default() });
+        pass(&mut ui, &click(third));
+        ui.keys_held(Mods::default());
+        let row = ui.markup.row.expect("the row of tools");
+        let in_row = (row.left() + 4.0 + 5.0 * 32.0 + 11.0 + 5.0 * 20.0 + 9.0, row.top() + 4.0 + 14.0);
+        assert_eq!(pass(&mut ui, &click(in_row)), vec![inked(5, &[1, 2])], "an ink in the row of tools");
+        pass(&mut ui, &right_click((230.0, 100.0)));
+        assert_eq!(picked(&ui), [0], "a right click on another mark selects it alone");
     }
 
     /// with a mark selected, an ink in the row of tools recolors it (the owner's word, 2026-11-26), and is the ink of
@@ -997,7 +1280,7 @@ mod tests {
         let row = ui.markup.row.expect("the row of tools");
         let swatch = |n: usize| (row.left() + 4.0 + 5.0 * 32.0 + 11.0 + n as f32 * 20.0 + 9.0, row.top() + 4.0 + 14.0);
         let inked = drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &click(swatch(8)));
-        assert_eq!(inked, vec![Action::Change(0, 0, Some(Mark { ink: INKS[8], ..text }))]);
+        assert_eq!(inked, vec![Action::Change(0, vec![(0, Some(Mark { ink: INKS[8], ..text }))])]);
         assert_eq!(INKS[ui.markup.ink], INKS[8]);
     }
 
@@ -1026,7 +1309,8 @@ mod tests {
         // twice as wide, no taller: the larger, twice, both ways
         let corner = grips.right_bottom();
         let grown = drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &drag((corner.x, corner.y), (corner.x + grips.width(), corner.y)));
-        let [Action::Change(0, 0, Some(Mark { shape: Shape::Text(at, words, size), .. }))] = &grown[..] else { panic!("{grown:?}") };
+        let [Action::Change(0, to)] = &grown[..] else { panic!("{grown:?}") };
+        let [(0, Some(Mark { shape: Shape::Text(at, words, size), .. }))] = &to[..] else { panic!("{to:?}") };
         let held = grips.left_top();
         assert!(words == "note" && (*size - 2.0).abs() < 1e-4, "{grown:?}");
         assert!(near(*at, file((held.x + (200.0 - held.x) * 2.0, held.y + (100.0 - held.y) * 2.0))), "{at:?}");
@@ -1044,7 +1328,7 @@ mod tests {
         ui.markup.tool = Tool::Select;
         let pass = |ui: &mut Ui, steps: &[Step]| drive_with(ui, Model { marks: Some(&marks), ..model() }, steps);
         assert!(pass(&mut ui, &click((300.0, 225.0))).is_empty() && ui.mark_selected());
-        assert_eq!(ui.take_selected_mark(), Some((0, 1)), "delete");
+        assert_eq!(ui.take_selected_marks(), Some((0, vec![1])), "delete");
         assert!(!ui.mark_selected());
         pass(&mut ui, &click((200.0, 130.0)));
         assert!(ui.mark_selected());
@@ -1053,7 +1337,7 @@ mod tests {
         pass(&mut ui, &click((200.0, 130.0)));
         assert!(ui.escape() && !ui.mark_selected() && ui.markup(), "escape lets go first");
         assert!(ui.escape() && !ui.markup(), "then ends markup mode");
-        assert_eq!(ui.take_selected_mark(), None);
+        assert_eq!(ui.take_selected_marks(), None);
     }
 
     /// a mark a right click selected with a drawing tool is let go once that tool draws, so delete and backspace are
@@ -1102,19 +1386,19 @@ mod tests {
         assert!(ui.markup.menu.is_some() && ui.commands.is_none() && ui.mark_selected(), "the box's menu, not the player's");
         assert_eq!(ui.group_selected(), Some(0), "and its group is selected with it");
         let at = row(&ui, 0.0);
-        assert_eq!(pass(&mut ui, &click(at)), vec![Action::Change(0, 0, None)], "delete");
+        assert_eq!(pass(&mut ui, &click(at)), vec![Action::Change(0, vec![(0, None)])], "delete");
         assert!(ui.markup.menu.is_none());
         // the four share a group, so each has "own range" under what else its menu holds: it asks for a group of the
         // mark's own, and the mark is then the last of the frame's, in the clip's second group, both still selected
         pass(&mut ui, &right_click((200.0, 130.0)));
         let at = row(&ui, 1.0);
         assert_eq!(pass(&mut ui, &click(at)[..3]), vec![Action::OwnRange(0, 0)], "own range");
-        assert_eq!((ui.markup.selected.as_ref().map(|(frame, index, _)| (*frame, *index)), ui.markup.group), (Some((0, 3)), Some((1, (0, 0)))));
+        assert_eq!((ui.markup.selected.0, picked(&ui), ui.markup.group), (0, vec![3], Some((1, (0, 0)))));
         ui.escape();
         pass(&mut ui, &right_click((200.0, 130.0)));
         let at = swatch(&ui, 2.0, 1.0);
         let colored = pass(&mut ui, &click(at));
-        assert_eq!(colored, vec![Action::Change(0, 0, Some(Mark { ink: INKS[1], ..boxed((200.0, 100.0), (260.0, 160.0)) }))], "an ink");
+        assert_eq!(colored, vec![Action::Change(0, vec![(0, Some(Mark { ink: INKS[1], ..boxed((200.0, 100.0), (260.0, 160.0)) }))])], "an ink");
         // text has "edit text" under delete
         pass(&mut ui, &right_click((310.0, 205.0)));
         let at = row(&ui, 1.0);
@@ -1124,7 +1408,7 @@ mod tests {
         ui.char('!');
         ui.key(Key::Enter, Mods::default());
         let kept = pass(&mut ui, &[(310.0, 205.0, None)]);
-        assert_eq!(kept, vec![Action::Change(0, 1, Some(Mark { shape: Shape::Text(file((300.0, 200.0)), "note!".into(), 1.0), ink: INKS[0] }))]);
+        assert_eq!(kept, vec![Action::Change(0, vec![(1, Some(Mark { shape: Shape::Text(file((300.0, 200.0)), "note!".into(), 1.0), ink: INKS[0] }))])]);
         // the menu's height says its rows: the box's, the circle's and the pen's are alike, the text's a row taller
         let height = |ui: &mut Ui, at: (f32, f32)| {
             drive_with(ui, Model { marks: Some(&marks), ..model() }, &right_click(at));
@@ -1139,7 +1423,7 @@ mod tests {
         for (at, index) in [((410.0, 150.0), 2), ((420.0, 259.0), 3)] {
             pass(&mut ui, &right_click(at));
             let at = row(&ui, 0.0);
-            assert_eq!(pass(&mut ui, &click(at)), vec![Action::Change(0, index, None)], "delete, for mark {index}");
+            assert_eq!(pass(&mut ui, &click(at)), vec![Action::Change(0, vec![(index, None)])], "delete, for mark {index}");
         }
         // a mark alone in its group has its own range already: no such row
         let mut alone = Marks::default();

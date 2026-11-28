@@ -193,7 +193,8 @@ a folder's clips, played in name order in one tab. press **open folder** in the 
 - **markup:** **E** pauses and shows the tools: select, rectangle, circle, pen, text, and ten inks: red, orange, yellow, green, blue, indigo, violet, white, black and gray. hold **shift** while drawing for a square or a round circle, as you see it; press or let go of it mid-drag. pen strokes are smoothed a little as you draw; settings > screenshots sets how much, or turns it off. in a text field, **enter** keeps and **esc** drops.
 - **groups:** every mark belongs to a group, and a group shows over a range of frames, while the clip plays too. a mark drawn on a frame no group covers starts a group there that lasts 3 seconds (settings > screenshots, 0.5 to 60) and no further than the clip's end; a still's group is its one frame. a mark drawn on a frame a group covers joins it: the group selected when its range holds the frame, else the newest that does. the group a mark went into is selected.
 - **ranges:** on the timebar each group is a thin bar just over the track, a lane higher where it overlaps another. a click on a bar selects its group, and a chip names its range. drag an end of the bar to move the group's in or out, and the rest of it to move the whole range. in markup mode with a group selected, **shift+[** and **shift+]** set its in and out at the frame on screen; with none selected, and outside markup mode, they set the trim's. the out frame is kept, as a trim's is. a mark's menu has **own range**, which moves the mark into a group of its own with the range it had. the tools' clear takes off the group selected, or with none every group on the frame on screen.
-- **changing marks:** with select, a click selects a mark, a drag moves it and a drag of a corner handle scales it; **shift** keeps its proportion, and text always keeps its own. **delete** or **backspace** takes the selected mark off. a right click on a mark, with any tool, opens its menu: delete, edit text for text, own range, and its color. **ctrl+Z** takes back the last change to the clip's marks and ranges, one at a time, and **ctrl+shift+Z** or **ctrl+Y** brings it back, until a new change; the row of tools has both. **esc** lets go of the selected mark and group.
+- **changing marks:** with select, a click selects a mark, a drag moves it and a drag of a corner handle scales it; **shift** keeps its proportion, and text always keeps its own. **delete** or **backspace** takes the selected marks off. a right click on a mark, with any tool, opens its menu: delete, edit text for text, own range, and its color. **ctrl+Z** takes back the last change to the clip's marks and ranges, one at a time, and **ctrl+shift+Z** or **ctrl+Y** brings it back, until a new change; the row of tools has both. **esc** lets go of the selected marks and group.
+- **selecting several:** with select, a drag that starts on no mark draws a marquee, and every mark it touches or holds is selected. **ctrl+click** puts a mark in the selection or takes it out, and with **ctrl** held a marquee adds to it. drag one of the selected marks and they all move; delete, an ink and the menu's delete are for them all. each is one change, which one **ctrl+Z** takes back. several marks have no handles: scale them one at a time. the other tools still draw on a drag: the marquee is the select tool's.
 
 ---
 
@@ -299,7 +300,9 @@ on a Mac, command does what control does.
 | | shift+[ · shift+] | in markup mode with a group selected: its in / out, at the frame on screen |
 | | ctrl+Z | undo a change to marks |
 | | ctrl+shift+Z · ctrl+Y | redo a change to marks |
-| | delete · backspace | take off the selected mark (backspace is 1× speed when none is selected) |
+| | delete · backspace | take off the selected marks (backspace is 1× speed when none is selected) |
+| | drag on no mark, with select | a marquee: select the marks it touches or holds |
+| | ctrl+click, with select | put a mark in the selection, or take it out |
 | **sound** | M | mute |
 | | ↑ · ↓ | volume up / down |
 | **window** | P | fullscreen |
@@ -309,7 +312,7 @@ on a Mac, command does what control does.
 | | ctrl+, | settings |
 | | esc | leave fullscreen, close |
 
-**esc** leaves fullscreen, then drops markup text being typed, then closes a menu, then lets go of a selected mark and group, then ends markup mode. with help up, any key closes it and then does what it does. **esc** and **?** only close it.
+**esc** leaves fullscreen, then drops markup text being typed, then closes a menu, then lets go of the selected marks and group, then ends markup mode. with help up, any key closes it and then does what it does. **esc** and **?** only close it.
 
 in the browser, letters select names instead of running commands:
 

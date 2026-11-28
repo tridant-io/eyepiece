@@ -2126,11 +2126,11 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                         marks.undo();
                     }
                 }
-                // and delete or backspace takes off the mark selected (backspace is 1× speed while none is; with
-                // shift it clears the trim, whether one is or not)
+                // and delete or backspace takes off the marks selected, as one change (backspace is 1× speed while
+                // none is; with shift it clears the trim, whether one is or not)
                 Event::Key { key: key @ (Key::Delete | Key::Backspace), mods } if !mods.ctrl && !mods.alt && !(key == Key::Backspace && mods.shift) && !browsing && ui.mark_selected() => {
-                    if let (Some((frame, index)), Some((marks, _))) = (ui.take_selected_mark(), tabs.marking()) {
-                        marks.change(frame, index, None);
+                    if let (Some((frame, places)), Some((marks, _))) = (ui.take_selected_marks(), tabs.marking()) {
+                        marks.change(frame, &places.into_iter().map(|index| (index, None)).collect::<Vec<_>>());
                     }
                 }
                 // and with a group selected, shift with [ and ] set its in and out at the frame on screen, as they
@@ -2503,9 +2503,9 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                         marks.clear(view.transport.frame(), ui.group_selected());
                     }
                 }
-                Action::Change(frame, index, to) => {
+                Action::Change(frame, to) => {
                     if let Some((marks, _)) = tabs.marking() {
-                        marks.change(*frame, *index, to.clone());
+                        marks.change(*frame, to);
                     }
                 }
                 Action::Range(group, frames) => {

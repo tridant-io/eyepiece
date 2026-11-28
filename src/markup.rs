@@ -296,14 +296,19 @@ impl Marks {
         self.change_to(groups);
     }
 
-    /// the mark at `index` among those on a frame made `to` (moved, scaled, another ink, its text typed again), or
-    /// taken off
-    pub fn change(&mut self, frame: usize, index: usize, to: Option<Mark>) {
-        let Some((group, at)) = self.place(frame, index) else { return };
+    /// marks among those on a frame, each by its place there, made what `to` has for it (moved, scaled, another ink,
+    /// its text typed again) or, with none, taken off: one change, however many they are
+    pub fn change(&mut self, frame: usize, to: &[(usize, Option<Mark>)]) {
+        let mut places: Vec<_> = to.iter().filter_map(|(index, to)| Some((self.place(frame, *index)?, to))).collect();
+        // the last first, so a mark taken off moves none that is still to be
+        places.sort_by(|a, b| b.0.cmp(&a.0));
+        places.dedup_by_key(|(place, _)| *place);
         let mut groups = self.groups.clone();
-        match to {
-            Some(mark) => groups[group].marks[at] = mark,
-            None => _ = groups[group].marks.remove(at),
+        for ((group, at), to) in places {
+            match to {
+                Some(mark) => groups[group].marks[at] = mark.clone(),
+                None => _ = groups[group].marks.remove(at),
+            }
         }
         self.change_to(groups);
     }
@@ -506,7 +511,7 @@ mod tests {
         assert_eq!(marks.groups().len(), 2, "alone in its group: nothing to do");
         marks.set_range(1, (40, 50), 100);
         assert_eq!((on(&marks, 12), on(&marks, 45)), (vec![mark(1.0)], vec![mark(2.0)]));
-        marks.change(45, 0, None);
+        marks.change(45, &[(0, None)]);
         assert_eq!(marks.groups().len(), 1, "its last mark taken off, the group goes");
     }
 
@@ -517,6 +522,24 @@ mod tests {
         let groups = [group((0, 10)), group((5, 20)), group((11, 30)), group((8, 9)), group((40, 50))];
         assert_eq!(lanes(&groups, 3), [0, 1, 0, 2, 0]);
         assert_eq!(lanes(&groups, 2), [0, 1, 0, 1, 0]);
+    }
+
+    /// the marks selected are changed or taken off together, as one change: one undo brings them all back, each in its
+    /// place, whichever groups they are in. a place named twice counts once, and one that names no mark not at all.
+    #[test]
+    fn several_marks_are_changed_or_taken_off_as_one_change() {
+        let group = |frames, marks: &[f32]| Group { frames, marks: marks.iter().map(|x| mark(*x)).collect() };
+        let mut marks = Marks::of(vec![group((0, 9), &[1.0, 2.0]), group((20, 29), &[5.0]), group((0, 4), &[3.0, 4.0])], false);
+        marks.change(0, &[(0, Some(mark(9.0))), (3, Some(mark(8.0)))]);
+        assert_eq!(on(&marks, 0), [mark(9.0), mark(2.0), mark(3.0), mark(8.0)], "moved together");
+        marks.change(0, &[(3, None), (0, None), (0, None), (7, None), (2, None)]);
+        assert_eq!((on(&marks, 0), marks.groups().len()), (vec![mark(2.0)], 2), "taken off together, and a group left empty goes");
+        assert_eq!(marks.changes(), 2, "each is one change");
+        assert!(marks.undo());
+        assert_eq!(marks.groups(), [group((0, 9), &[9.0, 2.0]), group((20, 29), &[5.0]), group((0, 4), &[3.0, 8.0])], "one undo brings them all back");
+        assert!(marks.undo() && on(&marks, 0) == [mark(1.0), mark(2.0), mark(3.0), mark(4.0)]);
+        marks.change(0, &[(9, None)]);
+        assert_eq!(marks.changes(), 4, "no mark named: no change");
     }
 
     /// every change to a clip's notes is a step undo takes back, the last first, and redo brings back: a mark drawn,
@@ -530,10 +553,10 @@ mod tests {
         marks.add(0, None, a.clone(), 1, 100);
         marks.add(0, None, b.clone(), 1, 100);
         marks.add(4, None, a.clone(), 1, 100);
-        marks.change(0, 1, Some(white.clone()));
-        marks.change(0, 1, Some(white.clone()));
-        marks.change(0, 0, None);
-        marks.change(0, 7, None);
+        marks.change(0, &[(1, Some(white.clone()))]);
+        marks.change(0, &[(1, Some(white.clone()))]);
+        marks.change(0, &[(0, None)]);
+        marks.change(0, &[(7, None)]);
         marks.clear(0, None);
         assert!(on(&marks, 0).is_empty() && !marks.redo(), "nothing taken back yet");
         assert_eq!(marks.changes(), 6);
