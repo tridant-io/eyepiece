@@ -7,6 +7,7 @@
 mod browse;
 mod audio;
 mod event;
+mod export;
 mod folder;
 mod markup;
 mod media;
