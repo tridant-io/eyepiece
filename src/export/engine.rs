@@ -898,7 +898,9 @@ mod tests {
             exports.cancel(id);
             let said = exports.tick();
             assert!(matches!(&said[..], [(words, None)] if words.starts_with("stopped · long_png · ") && words.contains(" frames it wrote taken away")), "{said:?}");
-            let left: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            // (a mac's disk lists them in no set order)
+            left.sort();
             if theirs {
                 assert_eq!(left, ["long.mp4", "long_png.partial"]);
                 let inside: Vec<String> = std::fs::read_dir(&passing).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
