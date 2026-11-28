@@ -6,6 +6,23 @@ ProRes is encoded by apple's videotoolbox where the chip has a prores engine. El
 
 The owner agreed this on 2026-11-27, with the export panel's design: the review page "Eyepiece export panel", decisions 1 to 15. Counsel reviews the whole line before export ships.
 
+## Measured, 2026-11-27
+
+Each encoder was run for real: the pinned ffmpeg n9.0.2 on the dev pc (rtx 2080 ti), and homebrew's ffmpeg 7.1.1 on the test mac (a base m2), each to a null output or a short file.
+
+- **Windows.**
+  - Working: h264_nvenc and hevc_nvenc with `-rc vbr -cq`, h264_mf, aac_mf, prores_ks, hap, png.
+  - Failing: hevc_mf, because microsoft's hevc extension isn't installed. h264_qsv and h264_amf, because there is no intel or amd hardware.
+  - h264_mf in software makes constrained baseline only. Its hardware path failed format negotiation.
+  - aac_mf gives at most 256 kb/s: asking for 384k gives 256k.
+- **Mac.**
+  - Working: h264_videotoolbox and hevc_videotoolbox with `-q:v`, and prores_videotoolbox. Prores ran in hardware on the base m2: 100 frames of 4k in about 1 s.
+  - aac_at gives at most 320 kb/s.
+- **The ffmpeg program.** ffmpeg.exe also loads avdevice, avfilter and swscale. That is 38.0 MB more than the four libraries shipped today (0.5 + 4.7 + 30.6 + 2.2), uncompressed.
+- **The mac's build.** It was configured with `--disable-programs --disable-avdevice --disable-avfilter --disable-swscale` and without audiotoolbox, so export there needs those turned on. Its source is release/9.0, as on windows.
+
+So a platform's aac is the system's best: youtube asks 384 kb/s and gets 256 on windows and 320 on a mac. The preset says which.
+
 ## Consequences
 
 - A machine with no hardware encoder and no media foundation h.264 has no h.264 export, and the preset says why. Hevc on windows needs microsoft's hevc extension.
