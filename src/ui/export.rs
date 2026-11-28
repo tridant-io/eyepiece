@@ -282,6 +282,11 @@ fn together(on: &[PathBuf], plans: &[Plan]) -> Option<Plan> {
     Some(Plan { refused, bit_rate, bytes: plans.iter().map(|plan| plan.bytes).sum(), ..first.clone() })
 }
 
+/// whether the clips it is on have sound to keep or remove: one of them has, once every one is read; None until then
+fn sound_of(read: &[&Result<Source, String>]) -> Option<bool> {
+    (!read.is_empty() && read.iter().all(|read| read.is_ok())).then(|| read.iter().any(|read| matches!(read, Ok(source) if source.sound)))
+}
+
 /// how many exports wait or run: what holds a close
 pub(super) fn live(rows: &[Row]) -> usize {
     rows.iter().filter(|row| matches!(row.state, State::Waiting | State::Running { .. })).count()
@@ -472,6 +477,7 @@ impl Ui {
             _ => None,
         };
         let known = source.is_some();
+        let sound = if reading || !readable { None } else { sound_of(&read) };
 
         let painter = ui.painter().clone();
         painter.add(egui::Shadow { offset: [0, 10], blur: 28, spread: 0, color: Color32::from_black_alpha(128) }.as_shape(rect, 0.0));
@@ -529,7 +535,6 @@ impl Ui {
             return close.clicked();
         }
 
-        let sound = if known { source.as_ref().map(|source| source.sound) } else { None };
         let sized = known && plan.as_ref().is_some_and(|plan| plan.width > 0);
         let id = ("export-page", form.page, form.advanced);
         let mut chose_folder = false;
@@ -1522,6 +1527,12 @@ mod tests {
         let sound = fresh(Preset::SoundAlone, None, &DEFAULTS);
         let refused = together(&on, &[export::plan(&sound, &a, &pc), export::plan(&sound, &silent, &pc)]).unwrap();
         assert_eq!(refused.refused.as_deref(), Some("b.mov: the clip has no sound"));
+        // the sound row is theirs to choose where one of them has sound, once all are read
+        let quiet = Source { sound: false, ..a.clone() };
+        assert_eq!(sound_of(&[&Ok(quiet.clone()), &Ok(silent.clone())]), Some(false));
+        assert_eq!(sound_of(&[&Ok(quiet), &Ok(a)]), Some(true));
+        assert_eq!(sound_of(&[&Ok(silent), &Err("unread".into())]), None);
+        assert_eq!(sound_of(&[]), None);
     }
 
     /// a close the window held (`close_asked`) asks first while exports wait or run: stop them and close cancels them
