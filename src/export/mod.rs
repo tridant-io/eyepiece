@@ -12,7 +12,7 @@ pub mod engine;
 mod probe;
 mod wav;
 
-pub use engine::Exports;
+pub use engine::{read, Exports};
 pub use probe::encoders;
 
 use std::path::{Path, PathBuf};
@@ -544,11 +544,15 @@ fn gcd(a: i64, b: i64) -> i64 {
     if b == 0 { a.abs().max(1) } else { gcd(b, a % b) }
 }
 
+fn lowest((n, d): (i64, i64)) -> (i64, i64) {
+    let common = gcd(n, d);
+    (n / common, d / common)
+}
+
 /// a platform's rate: the source's, divided down to 60 frames a second or fewer (120 is 60, 119.88 is 59.94)
 fn at_most_60((n, d): (i64, i64)) -> (i64, i64) {
     let by = ((n as f64 / d as f64) / 60.0 - 1e-9).ceil().max(1.0) as i64;
-    let common = gcd(n, d * by);
-    (n / common, d * by / common)
+    lowest((n, d * by))
 }
 
 /// youtube's bit rates for uploads, in Mb/s, by the picture's short side, at up to 30 frames a second and at 48 to 60;
@@ -633,7 +637,8 @@ pub(crate) fn recipe(spec: &Spec, source: &Source, encoders: &Encoders) -> (Reci
         None => (0, source.frames.saturating_sub(1)),
     };
     let kept = if source.frames == 0 && spec.trim.is_none() { 0 } else { (frames.1 + 1).saturating_sub(frames.0) };
-    let rate_in = source.rate;
+    // in its lowest terms, as a file's clock gives it in its own (12288/512 is 24)
+    let rate_in = source.rate.map(lowest);
     let rate = match (codec, spec.advanced.rate) {
         (Some(_), Some(asked)) => Some(asked),
         (Some(_), None) if group == Group::Platform => rate_in.map(at_most_60),
@@ -987,6 +992,9 @@ pub(crate) mod tests {
     #[test]
     fn a_platform_takes_60_frames_a_second_at_most() {
         assert_eq!([(120, 1), (120000, 1001), (60, 1), (100, 1), (24000, 1001), (240, 1)].map(at_most_60), [(60, 1), (60000, 1001), (60, 1), (50, 1), (24000, 1001), (60, 1)]);
+        // a rate in a file's own terms is the same rate: 12288/512 is 24, and nothing changes it
+        assert_eq!(plan(&spec(Preset::YouTube), &Source { rate: Some((12288, 512)), ..uhd() }, &pc()).rate, Some((24, 1)));
+        assert_eq!(recipe(&spec(Preset::YouTube), &Source { rate: Some((12288, 512)), ..uhd() }, &pc()).0.rate_in, Some((24, 1)));
         let fast = Source { rate: Some((120, 1)), frames: 75, ..uhd() };
         let p = plan(&spec(Preset::YouTube), &fast, &pc());
         assert_eq!((p.rate, p.frames), (Some((60, 1)), 38));

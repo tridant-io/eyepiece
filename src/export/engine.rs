@@ -291,6 +291,16 @@ fn shown(path: &Path) -> String {
     path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned())
 }
 
+/// the clip at `path` as an export reads it, for a plan: it opens the file, and counts the frames of one that lists
+/// none up front (matroska), so it is called off the drawing thread. setting `stop` ends a count
+pub fn read(path: &Path, stop: &AtomicBool) -> Result<Source, String> {
+    Ok(source_of(path, &clip::for_export(&path.to_string_lossy(), stop)?))
+}
+
+fn source_of(path: &Path, read: &clip::ForExport) -> Source {
+    Source { path: path.to_path_buf(), width: read.width as u32, height: read.height as u32, rate: read.rate.map(super::lowest), frames: read.frames as u64, codec: read.codec.clone(), bit_depth: read.bits, sound: read.sound, sequence: read.run.is_some(), hdr: read.hdr }
+}
+
 /// what a clip is taken to be before it is read, for its name and what runs it: a numbered still is a sequence's frame
 fn guess(path: &Path) -> Source {
     let numbered = path.file_name().and_then(|n| n.to_str()).and_then(crate::browse::frame_number).is_some();
@@ -391,8 +401,7 @@ impl Work {
     /// the clip, read as an export reads it
     fn read(&self, control: &Control) -> Result<(Source, clip::ForExport), String> {
         let read = clip::for_export(&self.path.to_string_lossy(), &control.stop)?;
-        let source = Source { path: self.path.clone(), width: read.width as u32, height: read.height as u32, rate: read.rate, frames: read.frames as u64, codec: read.codec.clone(), bit_depth: read.bits, sound: read.sound, sequence: read.run.is_some(), hdr: read.hdr };
-        Ok((source, read))
+        Ok((source_of(&self.path, &read), read))
     }
 
     /// the next names, for a file that took this export's meanwhile
@@ -928,6 +937,22 @@ mod tests {
             assert_eq!(notes_of("prores_64_hapq.mov"), [group((2, 3))], "{said:?}");
         }
         tidy(&dir);
+    }
+
+    /// a clip read for a plan, as the export itself reads it: its size upright, its frames and one rate (matroska's
+    /// derived), its depth and sound, and a numbered run as a sequence
+    #[test]
+    fn a_clip_is_read_for_its_plan() {
+        let stop = AtomicBool::new(false);
+        let read = |name: &str| read(&crate::media::copy::tests::media(name), &stop).unwrap();
+        let prores = read("prores_64.mov");
+        assert_eq!((prores.width, prores.height, prores.rate, prores.frames, prores.codec.as_str(), prores.bit_depth, prores.sound, prores.sequence, prores.hdr), (64, 64, Some((24, 1)), 4, "prores", 10, false, false, false));
+        let turned = read("h264_320_turn90.mp4");
+        assert_eq!((turned.width, turned.height, turned.frames), (180, 320, 24));
+        assert_eq!(read("h264_64.mkv").rate, Some((30, 1)));
+        assert!(read("tone48_stereo.mov").sound);
+        let run = read("seq.0002.png");
+        assert_eq!((run.sequence, run.frames, run.width, run.bit_depth), (true, 5, 16, 8));
     }
 
     /// ffmpeg's last words are said plainly, without its codes
