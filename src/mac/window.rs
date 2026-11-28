@@ -754,7 +754,13 @@ pub fn toggle_maximize(_window: Handle) {
 }
 
 pub fn close(_window: Handle) {
+    // exports running hold a close: the player asks first, in a window brought back from the dock so the ask is seen
     if HOLD.load(Ordering::Relaxed) {
+        on_main(|window, _, _| {
+            if window.isMiniaturized() {
+                window.deminiaturize(None);
+            }
+        });
         return send(Event::CloseAsked);
     }
     on_main(|window, _, mtm| {

@@ -478,6 +478,9 @@ pub struct Output {
     pub toast_held: bool,
     /// the trim's menu is open: how a copy of the trim is cut is wanted
     pub trim_menu: bool,
+    /// the export panel is up on these files and would plan on them: each is wanted as an export reads it
+    /// (`Ui::set_export_read`)
+    pub export_reads: Vec<PathBuf>,
 }
 
 /// a hold on a marker of the trim: its point; where along the window the pointer would put it on the clip's first
@@ -603,16 +606,16 @@ pub struct Ui {
     taken: [bool; 2],
     /// the settings, help or export panel, while one is up
     panel: Option<panel::Panel>,
-    /// what an export of the clip up is made from, as the player read it, and what this machine encodes with: the
-    /// export panel's "from" and "to" lines; the preset it last showed; the exports that finished and have been seen,
-    /// which the strip's button stops saying
-    export_source: Option<crate::export::Source>,
+    /// the files the export panel is on as the player read them, and those it asks for in this pass; what this machine
+    /// encodes with; the preset it last showed; the exports that finished and have been seen, which the strip's button
+    /// stops saying
+    export_read: Vec<(PathBuf, Result<crate::export::Source, String>)>,
+    export_wants: Vec<PathBuf>,
     encoders: crate::export::Encoders,
     export_preset: crate::export::Preset,
     exports_seen: Vec<u64>,
-    /// the prompt at a close with exports running, with how many run; and "stop them and close" was pressed
+    /// the prompt at a close with exports running, with how many wait or run
     closing: Option<usize>,
-    close_confirmed: bool,
     /// the strip's tridant mark: when the pointer came onto it, and when it left the mark and its card; since when the
     /// card is up, with the seed its star's holds are drawn from; and where the card was drawn
     mark_since: Option<f64>,
@@ -697,12 +700,12 @@ impl Ui {
             tab_menu_rect: Rect::NOTHING,
             taken: [false; 2],
             panel: None,
-            export_source: None,
+            export_read: Vec::new(),
+            export_wants: Vec::new(),
             encoders: crate::export::Encoders::default(),
             export_preset: crate::export::Preset::Review,
             exports_seen: Vec::new(),
             closing: None,
-            close_confirmed: false,
             mark_since: None,
             mark_left: None,
             card: None,
@@ -1135,7 +1138,7 @@ impl Ui {
         // under a panel the strip stays up, though the bar steps aside: the pointer shows, and the mac's buttons stay
         let shown = self.shown || self.panel.is_some();
         let resize = (screen.browsing && self.browser.over_edge()) | self.markup.over_end() | std::mem::take(&mut self.at_marker);
-        Output { actions, primitives: ctx.tessellate(out.shapes, out.pixels_per_point), textures: out.textures_delta, scale: out.pixels_per_point, again, copied, shown, hovered: self.time_hover, exact: self.time_exact, cross: self.cross, resize, toast_held: self.toast_held, trim_menu: self.menu == Some(Menu::Trim) }
+        Output { actions, primitives: ctx.tessellate(out.shapes, out.pixels_per_point), textures: out.textures_delta, scale: out.pixels_per_point, again, copied, shown, hovered: self.time_hover, exact: self.time_exact, cross: self.cross, resize, toast_held: self.toast_held, trim_menu: self.menu == Some(Menu::Trim), export_reads: std::mem::take(&mut self.export_wants) }
     }
 
     fn draw(&mut self, ui: &mut egui::Ui, screen: &Screen, now: f64, actions: &mut Vec<Action>) {
@@ -1183,7 +1186,11 @@ impl Ui {
         // the settings or help panel, over whatever is up
         self.panel_over(ui, full, screen, actions);
         self.update_modal(ui, full, actions);
-        self.close_prompt(ui, full, actions);
+        // the window held a close: it asks first while exports wait or run, and else closes, as none is left by now
+        if screen.close_asked && self.may_close(export::live(screen.exports)) {
+            actions.push(Action::Close);
+        }
+        self.close_prompt(ui, full, screen.exports, actions);
         // a folder's subfolders are walked before it plays, which on a share can take a while
         self.toast_held = false;
         if let Some((said, offer)) = screen.toast.or_else(|| self.browser.walking().then_some(("finding the videos in its subfolders…", None))) {

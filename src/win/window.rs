@@ -888,8 +888,12 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         // the picture is drawn by the render thread; erasing here would flash black between frames
         WM_ERASEBKGND => LRESULT(1),
-        // exports running hold a close: the player asks first. a log-off does not come this way
+        // exports running hold a close: the player asks first, in a window brought back from the taskbar so the ask is
+        // seen. a log-off does not come this way
         WM_CLOSE if HOLD.load(Ordering::Relaxed) => {
+            if IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            }
             send(Event::CloseAsked);
             LRESULT(0)
         }

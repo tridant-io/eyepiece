@@ -92,9 +92,10 @@ impl Preset {
         }
     }
 
-    /// "fit under" as the preset sets it: x's 512 MB (decision 2). the panel's row starts there
+    /// "fit under" as the preset sets it: x's 512 MB (decision 2), in the millions of bytes the panel counts. the
+    /// panel's row starts there
     pub fn fit_under(self) -> Option<u64> {
-        (self == Preset::X).then_some(512 << 20)
+        (self == Preset::X).then_some(512_000_000)
     }
 
     /// what the new file's name adds to the clip's: `wall_review.mp4`. a copy's says what it keeps, as today's copy
@@ -735,13 +736,13 @@ pub(crate) fn recipe(spec: &Spec, source: &Source, encoders: &Encoders) -> (Reci
     (Recipe { out, codec, encoder, size, picture, rate_in, rate, frames, count, quality, deep, all_key, sound, loudness: spec.loudness && sound.is_some(), bit_rate }, refused)
 }
 
-/// a size in bytes as people say it: 512 MB, 5 GB
+/// a size in bytes as people say it, and as the panel's field takes it, in thousands: 512 MB, 5 GB
 fn size_words(bytes: u64) -> String {
     match bytes {
-        b if b >= 1 << 30 && b % (1 << 30) == 0 => format!("{} GB", b >> 30),
-        b if b >= 1 << 30 => format!("{:.1} GB", b as f64 / (1u64 << 30) as f64),
-        b if b >= 1 << 20 => format!("{} MB", (b as f64 / (1u64 << 20) as f64).round()),
-        b => format!("{} KB", b >> 10),
+        b if b >= 1_000_000_000 && b % 1_000_000_000 == 0 => format!("{} GB", b / 1_000_000_000),
+        b if b >= 1_000_000_000 => format!("{:.1} GB", b as f64 / 1e9),
+        b if b >= 1_000_000 => format!("{} MB", (b as f64 / 1e6).round()),
+        b => format!("{} KB", b / 1000),
     }
 }
 
@@ -963,7 +964,7 @@ pub(crate) mod tests {
         // never past the top stop, which a short clip would otherwise take far beyond
         assert_eq!(plan(&Spec { fit_under: Some(5 << 30), ..spec(Preset::Review) }, &uhd(), &pc()).bit_rate, Some(16_256_000));
         // a size too small for the length is refused
-        let tiny = Spec { fit_under: Some(100 << 10), ..spec(Preset::Review) };
+        let tiny = Spec { fit_under: Some(100_000), ..spec(Preset::Review) };
         assert_eq!(plan(&tiny, &uhd(), &pc()).refused.as_deref(), Some("100 KB is too little for this length"));
     }
 

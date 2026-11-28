@@ -30,6 +30,15 @@ pub struct Noting {
     pub own: Option<PathBuf>,
 }
 
+/// what the window shows of the clip up that its file does not say: its notes as they stand, and a sequence's rate
+/// chosen on the bar, at which it plays. a clip that is not up has neither: its notes are read from its folder, and it
+/// goes at its own rate
+#[derive(Clone, Debug, Default)]
+pub struct Shown {
+    pub groups: Option<Vec<Marked>>,
+    pub rate: Option<(i64, i64)>,
+}
+
 /// the list of exports, and what runs them.
 pub struct Exports {
     jobs: Vec<Job>,
@@ -51,8 +60,7 @@ enum Known {
 struct Job {
     row: Row,
     spec: Spec,
-    /// the clip's notes as the window shows them, for the clip that was up; None reads them from its folder
-    groups: Option<Vec<Marked>>,
+    shown: Shown,
     noting: Noting,
     control: Arc<Control>,
     worker: Option<JoinHandle<()>>,
@@ -82,6 +90,7 @@ struct Work {
     path: PathBuf,
     to: PathBuf,
     groups: Option<Vec<Marked>>,
+    rate: Option<(i64, i64)>,
     noting: Noting,
     encoders: Encoders,
 }
@@ -93,9 +102,9 @@ impl Exports {
         Exports { jobs: Vec::new(), next: 1, tell, news, wake, known: Known::Not }
     }
 
-    /// puts an export of the clip at `path` at the end of the list and holds its name. `groups` are the clip's notes as
-    /// the window shows them, when it is the clip up. returns its id.
-    pub fn add(&mut self, spec: &Spec, path: PathBuf, groups: Option<Vec<Marked>>, noting: Noting) -> u64 {
+    /// puts an export of the clip at `path` at the end of the list and holds its name. `shown` is what the window shows
+    /// of it, when it is the clip up. returns its id.
+    pub fn add(&mut self, spec: &Spec, path: PathBuf, shown: Shown, noting: Noting) -> u64 {
         let id = self.next;
         self.next += 1;
         let source = guess(&path);
@@ -106,7 +115,7 @@ impl Exports {
         };
         let engine = plan(spec, &source, &encoders).engine;
         let row = Row { id, source: path, preset: spec.preset, to, engine, state: State::Waiting };
-        self.jobs.push(Job { row, spec: spec.clone(), groups, noting, control: Arc::default(), worker: None, started: None });
+        self.jobs.push(Job { row, spec: spec.clone(), shown, noting, control: Arc::default(), worker: None, started: None });
         id
     }
 
@@ -186,7 +195,7 @@ impl Exports {
             _ => Encoders::default(),
         };
         let job = &mut self.jobs[i];
-        let work = Work { spec: job.spec.clone(), path: job.row.source.clone(), to: job.row.to.clone(), groups: job.groups.take(), noting: job.noting.clone(), encoders };
+        let work = Work { spec: job.spec.clone(), path: job.row.source.clone(), to: job.row.to.clone(), groups: job.shown.groups.take(), rate: job.shown.rate, noting: job.noting.clone(), encoders };
         let (id, control, tell, wake) = (job.row.id, job.control.clone(), self.tell.clone(), self.wake.clone());
         job.row.state = State::Running { frame: 0, of: 0, per_second: 0.0 };
         job.started = Some(Instant::now());
@@ -292,9 +301,19 @@ fn shown(path: &Path) -> String {
 }
 
 /// the clip at `path` as an export reads it, for a plan: it opens the file, and counts the frames of one that lists
-/// none up front (matroska), so it is called off the drawing thread. setting `stop` ends a count
-pub fn read(path: &Path, stop: &AtomicBool) -> Result<Source, String> {
-    Ok(source_of(path, &clip::for_export(&path.to_string_lossy(), stop)?))
+/// none up front (matroska), so it is called off the drawing thread. `rate` is a sequence's chosen on the bar.
+/// setting `stop` ends a count
+pub fn read(path: &Path, rate: Option<(i64, i64)>, stop: &AtomicBool) -> Result<Source, String> {
+    let mut read = clip::for_export(&path.to_string_lossy(), stop)?;
+    played(&mut read, rate);
+    Ok(source_of(path, &read))
+}
+
+/// a sequence goes at the rate chosen for it on the bar, at which it plays, where one was
+fn played(read: &mut clip::ForExport, rate: Option<(i64, i64)>) {
+    if read.run.is_some() {
+        read.rate = rate.or(read.rate);
+    }
 }
 
 fn source_of(path: &Path, read: &clip::ForExport) -> Source {
@@ -377,6 +396,18 @@ fn rescaled(groups: Vec<Marked>, by: f64) -> Vec<Marked> {
     groups.into_iter().map(|g| Marked { frames: ((g.frames.0 as f64 * by) as usize, (((g.frames.1 + 1) as f64 * by).ceil() as usize).saturating_sub(1).max((g.frames.0 as f64 * by) as usize)), marks: g.marks }).collect()
 }
 
+/// why an export was not made: a fault in its source file, or anything else, in plain words
+enum Unmade {
+    Failed(String),
+    Damaged(String),
+}
+
+impl From<String> for Unmade {
+    fn from(why: String) -> Unmade {
+        Unmade::Failed(why)
+    }
+}
+
 impl Work {
     /// makes the export, and says what came of it
     fn run(self, control: &Control) -> (State, String, Option<PathBuf>) {
@@ -394,13 +425,27 @@ impl Work {
                 (State::Done { bytes, took: started.elapsed() }, said, Some(file))
             }
             Err(_) if control.stop.load(Ordering::Relaxed) => (State::Canceled { at: (control.done.load(Ordering::Relaxed) as u128 * of as u128 / 1_000_000) as u64, of }, String::new(), None),
-            Err(why) => (State::Failed { why: why.clone() }, format!("not exported · {} · {why}", shown(&self.to)), None),
+            Err(Unmade::Damaged(why)) => (State::Damaged { why: why.clone() }, format!("not exported · {} · {why}", shown(&self.to)), None),
+            Err(Unmade::Failed(why)) => (State::Failed { why: why.clone() }, format!("not exported · {} · {why}", shown(&self.to)), None),
         }
     }
 
-    /// the clip, read as an export reads it
-    fn read(&self, control: &Control) -> Result<(Source, clip::ForExport), String> {
-        let read = clip::for_export(&self.path.to_string_lossy(), &control.stop)?;
+    /// the clip, read as an export reads it. one that is not there, or cannot be opened, failed; one that opens and
+    /// does not read as a clip is damaged, the fault in the file, but for one that holds no picture
+    fn read(&self, control: &Control) -> Result<(Source, clip::ForExport), Unmade> {
+        if let Err(e) = std::fs::File::open(&self.path) {
+            return Err(Unmade::Failed(if e.kind() == ErrorKind::NotFound { "the clip is no longer where it was".into() } else { format!("the clip could not be opened: {e}") }));
+        }
+        let path = self.path.to_string_lossy();
+        let mut read = clip::for_export(&path, &control.stop).map_err(|why| {
+            // ffmpeg's words, less the path the list names already, begun in lowercase
+            let mut why = why.strip_prefix(&format!("{path}: ")).unwrap_or(&why).to_string();
+            if let Some(first) = why.get_mut(0..1) {
+                first.make_ascii_lowercase();
+            }
+            if why == clip::NO_PICTURE { Unmade::Failed(why) } else { Unmade::Damaged(format!("the file cannot be read: {why}")) }
+        })?;
+        played(&mut read, self.rate);
         Ok((source_of(&self.path, &read), read))
     }
 
@@ -411,22 +456,22 @@ impl Work {
     }
 
     /// an encode, by ffmpeg's program
-    fn encode(&self, control: &Control) -> Result<(PathBuf, String), String> {
+    fn encode(&self, control: &Control) -> Result<(PathBuf, String), Unmade> {
         let (source, read) = self.read(control)?;
         let (r, refused) = recipe(&self.spec, &source, &self.encoders);
         if let Some(why) = refused {
-            return Err(why);
+            return Err(why.into());
         }
         if r.encoder.is_none() {
-            return Err("no encoder was found for it".into());
+            return Err(Unmade::Failed("no encoder was found for it".into()));
         }
         if let Some((_, _, missing)) = &read.run {
             if let Some(gap) = missing.iter().find(|&&m| (r.frames.0..=r.frames.1).contains(&(m as u64))) {
-                return Err(format!("frame {gap} of the sequence has no file"));
+                return Err(Unmade::Damaged(format!("frame {gap} of the sequence has no file")));
             }
         }
         control.of.store(r.count, Ordering::Relaxed);
-        let program = probe::program().ok_or("ffmpeg's program is not beside eyepiece")?;
+        let program = probe::program().ok_or_else(|| "ffmpeg's program is not beside eyepiece".to_string())?;
         let folder = r.out == Out::Png;
         let passing = partial(&self.to, folder);
         let run = read.run.as_ref().map(|(_, first, _)| *first);
@@ -467,7 +512,7 @@ impl Work {
         let words = words.join().unwrap_or_default();
         if control.stop.load(Ordering::Relaxed) || !matches!(status, Some(Ok(s)) if s.success()) {
             let left = discard(&passing, folder);
-            return Err(if control.stop.load(Ordering::Relaxed) { "stopped".to_string() } else { plainly(&words) } + &left);
+            return Err((if control.stop.load(Ordering::Relaxed) { "stopped".to_string() } else { plainly(&words) } + &left).into());
         }
         let to = take_name(&passing, &self.to, self.nth(&source))?;
         // read back: as many frames as asked
@@ -490,11 +535,11 @@ impl Work {
     }
 
     /// a copy of the clip's own packets, in the player (`media::copy`), checked as today's trim copy is
-    fn copy(&self, control: &Control) -> Result<(PathBuf, String), String> {
+    fn copy(&self, control: &Control) -> Result<(PathBuf, String), Unmade> {
         let (source, read) = self.read(control)?;
         let (r, refused) = recipe(&self.spec, &source, &self.encoders);
         if let Some(why) = refused {
-            return Err(why);
+            return Err(why.into());
         }
         control.of.store(r.count, Ordering::Relaxed);
         let (path, sound, asked) = (self.path.to_string_lossy(), r.sound.is_some(), (r.frames.0 as usize, r.frames.1 as usize));
@@ -503,7 +548,7 @@ impl Work {
         let made = copy::copy(&path, asked, sound, file, &self.to.to_string_lossy(), &control.done, &control.stop).and_then(|cut| copy::check(&passing.to_string_lossy(), &path, &cut, sound, &control.stop).map(|differs| (cut, differs)));
         let (cut, differs) = match made {
             Ok(made) => made,
-            Err(why) => return Err(why + &discard(&passing, false)),
+            Err(why) => return Err((why + &discard(&passing, false)).into()),
         };
         let to = take_name(&passing, &self.to, self.nth(&source))?;
         let mut said = format!("exported · {} · {} frames", shown(&to), cut.frames());
@@ -527,11 +572,11 @@ impl Work {
     }
 
     /// sound alone, decoded to wav in the player (`wav.rs`)
-    fn sound(&self, control: &Control) -> Result<(PathBuf, String), String> {
+    fn sound(&self, control: &Control) -> Result<(PathBuf, String), Unmade> {
         let (source, read) = self.read(control)?;
         let (r, refused) = recipe(&self.spec, &source, &self.encoders);
         if let Some(why) = refused {
-            return Err(why);
+            return Err(why.into());
         }
         control.of.store(r.count, Ordering::Relaxed);
         let at = |frame: u64| r.rate_in.map_or(0.0, |(n, d)| frame as f64 * d as f64 / n as f64);
@@ -540,7 +585,7 @@ impl Work {
         let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&passing).map_err(|e| format!("{}: {e}", passing.display()))?;
         let seconds = match wav::write(&self.path.to_string_lossy(), span, file, &control.done, &control.stop) {
             Ok(seconds) => seconds,
-            Err(why) => return Err(why + &discard(&passing, false)),
+            Err(why) => return Err((why + &discard(&passing, false)).into()),
         };
         let to = take_name(&passing, &self.to, self.nth(&source))?;
         let noted = self.noted(&read, &to, r.frames, None, None);
@@ -659,11 +704,11 @@ mod tests {
             (Spec { trim: Some((5, 8)), ..spec(Preset::ProRes) }, "av_tc_64.mov"),
         ];
         for (spec, clip) in &jobs {
-            exports.add(spec, at(clip), None, beside());
+            exports.add(spec, at(clip), Shown::default(), beside());
         }
         let hap = probe::tests::here().working.iter().any(|w| w == "hap");
         if hap {
-            exports.add(&spec(Preset::HapQ), at("prores_64.mov"), None, beside());
+            exports.add(&spec(Preset::HapQ), at("prores_64.mov"), Shown::default(), beside());
         }
         let said = finish(&mut exports);
         let rows = exports.rows();
@@ -741,7 +786,7 @@ mod tests {
         ];
         let mut exports = list();
         for (spec, ..) in &asked {
-            exports.add(spec, clip.clone(), None, beside());
+            exports.add(spec, clip.clone(), Shown::default(), beside());
         }
         let said = finish(&mut exports);
         assert!(exports.rows().iter().all(|row| matches!(row.state, State::Done { .. })), "{said:?}");
@@ -764,8 +809,8 @@ mod tests {
         let dir = scratch("export-cancel", &[]);
         let clip = made(&dir, "long.mp4", &["-filter_complex", "testsrc2=s=1920x1080:r=30[v]", "-map", "[v]", "-frames:v", "900", "-c:v", "mpeg4", "-q:v", "20"]);
         let mut exports = list();
-        let running = exports.add(&Spec { quality: Stop::Highest, ..spec(Preset::ProRes) }, clip.clone(), None, beside());
-        let waiting = exports.add(&Spec { quality: Stop::Highest, ..spec(Preset::ProRes) }, clip.clone(), None, beside());
+        let running = exports.add(&Spec { quality: Stop::Highest, ..spec(Preset::ProRes) }, clip.clone(), Shown::default(), beside());
+        let waiting = exports.add(&Spec { quality: Stop::Highest, ..spec(Preset::ProRes) }, clip.clone(), Shown::default(), beside());
         let until = Instant::now() + Duration::from_secs(60);
         while !matches!(exports.rows()[0].state, State::Running { frame, .. } if frame > 0) {
             assert!(Instant::now() < until, "{:?}", exports.rows());
@@ -786,7 +831,7 @@ mod tests {
         assert_eq!(left, ["long.mp4"], "nothing is left of either, nor logged");
         // a list dropped while an export runs ends it the same way
         let mut closing = list();
-        closing.add(&spec(Preset::ProRes), clip, None, beside());
+        closing.add(&spec(Preset::ProRes), clip, Shown::default(), beside());
         while !closing.running() {
             closing.tick();
         }
@@ -804,13 +849,13 @@ mod tests {
         std::fs::write(dir.join("prores_64_review.mp4"), b"someone's").unwrap();
         let mut exports = list();
         let clip = dir.join("prores_64.mov");
-        let first = exports.add(&spec(Preset::Review), clip.clone(), None, beside());
-        exports.add(&spec(Preset::Review), clip.clone(), None, beside());
-        exports.add(&Spec { folder: Some(dir.clone()), ..spec(Preset::Review) }, clip.clone(), None, beside());
+        let first = exports.add(&spec(Preset::Review), clip.clone(), Shown::default(), beside());
+        exports.add(&spec(Preset::Review), clip.clone(), Shown::default(), beside());
+        exports.add(&Spec { folder: Some(dir.clone()), ..spec(Preset::Review) }, clip.clone(), Shown::default(), beside());
         let names = |exports: &Exports| exports.rows().iter().map(|row| shown(&row.to)).collect::<Vec<_>>();
         assert_eq!(names(&exports), ["prores_64_review 2.mp4", "prores_64_review 3.mp4", "prores_64_review 4.mp4"]);
         exports.remove(first);
-        exports.add(&spec(Preset::Review), clip, None, beside());
+        exports.add(&spec(Preset::Review), clip, Shown::default(), beside());
         assert_eq!(names(&exports), ["prores_64_review 3.mp4", "prores_64_review 4.mp4", "prores_64_review 2.mp4"]);
         exports.cancel_all();
         assert!(!exports.busy());
@@ -834,8 +879,8 @@ mod tests {
         let dir = scratch("export-trim", &clips.map(|(name, _)| name));
         let mut exports = list();
         for (name, trim) in clips {
-            exports.add(&spec(Preset::ImageSequence), dir.join(name), None, beside());
-            exports.add(&Spec { trim: Some(trim), ..spec(Preset::ImageSequence) }, dir.join(name), None, beside());
+            exports.add(&spec(Preset::ImageSequence), dir.join(name), Shown::default(), beside());
+            exports.add(&Spec { trim: Some(trim), ..spec(Preset::ImageSequence) }, dir.join(name), Shown::default(), beside());
         }
         let said = finish(&mut exports);
         assert!(exports.rows().iter().all(|row| matches!(row.state, State::Done { .. })), "{said:?}");
@@ -859,9 +904,9 @@ mod tests {
         let dir = scratch("export-turn-rate", &["h264_320_turn90.mp4", "h264_320.mp4"]);
         let rate = |rate| Spec { advanced: super::super::Advanced { rate: Some(rate), ..Default::default() }, ..spec(Preset::ProRes) };
         let mut exports = list();
-        exports.add(&spec(Preset::ProRes), dir.join("h264_320_turn90.mp4"), None, beside());
-        exports.add(&rate((15, 1)), dir.join("h264_320.mp4"), None, beside());
-        exports.add(&rate((60, 1)), dir.join("h264_320.mp4"), None, beside());
+        exports.add(&spec(Preset::ProRes), dir.join("h264_320_turn90.mp4"), Shown::default(), beside());
+        exports.add(&rate((15, 1)), dir.join("h264_320.mp4"), Shown::default(), beside());
+        exports.add(&rate((60, 1)), dir.join("h264_320.mp4"), Shown::default(), beside());
         let said = finish(&mut exports);
         assert!(exports.rows().iter().all(|row| matches!(row.state, State::Done { .. })), "{said:?}");
         assert_eq!(facts(&dir.join("h264_320_turn90_prores.mov"), &["size", "rotation"]), ["180 × 320", "no rotation"]);
@@ -880,8 +925,8 @@ mod tests {
             let untagged = source(&format!("plain_{size}.mov"), "");
             let tagged = source(&format!("tagged_{size}.mov"), &format!(",setparams=colorspace={matrix}"));
             let mut exports = list();
-            exports.add(&spec(Preset::ImageSequence), untagged, None, beside());
-            exports.add(&spec(Preset::ImageSequence), tagged, None, beside());
+            exports.add(&spec(Preset::ImageSequence), untagged, Shown::default(), beside());
+            exports.add(&spec(Preset::ImageSequence), tagged, Shown::default(), beside());
             finish(&mut exports);
             let (plain, stated) = (dir.join(format!("plain_{size}_png")), dir.join(format!("tagged_{size}_png")));
             assert!(std::fs::read(plain.join(format!("plain_{size}.0000.png"))).unwrap() == std::fs::read(stated.join(format!("tagged_{size}.0000.png"))).unwrap(), "{size}: not as the player shows it");
@@ -891,24 +936,28 @@ mod tests {
         tidy(&dir);
     }
 
-    /// a numbered run of stills is re-encoded from its own numbers at its rate, and as frames numbered as its files
-    /// are; a part of it with a frame missing is refused. seq.0001 to seq.0005 lack 0003, frame 2
+    /// a numbered run of stills is re-encoded from its own numbers at its rate, or at the one chosen for it on the bar,
+    /// and as frames numbered as its files are; a part of it with a frame missing is refused, as a fault in the clip.
+    /// seq.0001 to seq.0005 lack 0003, frame 2
     #[test]
     fn a_sequence_is_re_encoded_by_its_numbers() {
         let dir = scratch("export-sequence", &["seq.0001.png", "seq.0002.png", "seq.0004.png", "seq.0005.png"]);
         let first = dir.join("seq.0001.png");
         let mut exports = list();
-        exports.add(&Spec { trim: Some((0, 1)), ..spec(Preset::ProRes) }, first.clone(), None, beside());
-        exports.add(&Spec { trim: Some((3, 4)), ..spec(Preset::ImageSequence) }, first.clone(), None, beside());
-        exports.add(&spec(Preset::ProRes), first.clone(), None, beside());
-        exports.add(&spec(Preset::SameAsSource), first, None, beside());
+        exports.add(&Spec { trim: Some((0, 1)), ..spec(Preset::ProRes) }, first.clone(), Shown::default(), beside());
+        exports.add(&Spec { trim: Some((3, 4)), ..spec(Preset::ImageSequence) }, first.clone(), Shown::default(), beside());
+        exports.add(&spec(Preset::ProRes), first.clone(), Shown::default(), beside());
+        exports.add(&spec(Preset::SameAsSource), first.clone(), Shown::default(), beside());
+        exports.add(&Spec { trim: Some((0, 1)), ..spec(Preset::ProRes) }, first, Shown { rate: Some((30, 1)), ..Shown::default() }, beside());
         let said = finish(&mut exports);
         let states: Vec<State> = exports.rows().into_iter().map(|row| row.state).collect();
         assert!(matches!(states[..2], [State::Done { .. }, State::Done { .. }]), "{said:?}");
-        assert_eq!(states[2], State::Failed { why: "frame 2 of the sequence has no file".into() });
+        assert_eq!(states[2], State::Damaged { why: "frame 2 of the sequence has no file".into() });
         assert_eq!(states[3], State::Failed { why: "an image sequence is not copied: choose a re-encode".into() });
         let prores = dir.join("seq_prores.mov");
         assert_eq!(facts(&prores, &["frames", "frame rate", "size"]), ["2 · numbered 0 to 1 · all key frames", "24", "16 × 16"]);
+        // (the whole of it held the second name while it waited)
+        assert_eq!(facts(&dir.join("seq_prores 3.mov"), &["frames", "frame rate"]), ["2 · numbered 0 to 1 · all key frames", "30"], "at the bar's rate");
         let mut names: Vec<String> = std::fs::read_dir(dir.join("seq_png")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         names.sort();
         assert_eq!(names, ["seq.0004.png", "seq.0005.png"]);
@@ -928,8 +977,8 @@ mod tests {
         notes::save(&notes::Clip::of(&clip.to_string_lossy(), "prores_64.mov"), &[group((2, 3))], true, None).unwrap();
         let mut exports = list();
         let noted = Spec { notes: true, trim: Some((1, 3)), ..spec(Preset::ProRes) };
-        exports.add(&noted, clip.clone(), Some(groups), beside());
-        exports.add(&Spec { notes: true, ..spec(Preset::HapQ) }, clip.clone(), None, beside());
+        exports.add(&noted, clip.clone(), Shown { groups: Some(groups), ..Shown::default() }, beside());
+        exports.add(&Spec { notes: true, ..spec(Preset::HapQ) }, clip.clone(), Shown::default(), beside());
         let said = finish(&mut exports);
         let notes_of = |name: &str| notes::read(&notes::Clip::of(&dir.join(name).to_string_lossy(), name), None).groups;
         assert_eq!(notes_of("prores_64_prores.mov"), [group((0, 1)), group((2, 2))], "{said:?}");
@@ -940,11 +989,14 @@ mod tests {
     }
 
     /// a clip read for a plan, as the export itself reads it: its size upright, its frames and one rate (matroska's
-    /// derived), its depth and sound, and a numbered run as a sequence
+    /// derived), its depth and sound, and a numbered run as a sequence, at the rate chosen on the bar where there is
+    /// one, which a clip with a rate of its own does not take
     #[test]
     fn a_clip_is_read_for_its_plan() {
+        let at_30 = |name: &str| read(&crate::media::copy::tests::media(name), Some((30, 1)), &AtomicBool::new(false)).unwrap().rate;
+        assert_eq!((at_30("seq.0002.png"), at_30("prores_64.mov")), (Some((30, 1)), Some((24, 1))));
         let stop = AtomicBool::new(false);
-        let read = |name: &str| read(&crate::media::copy::tests::media(name), &stop).unwrap();
+        let read = |name: &str| read(&crate::media::copy::tests::media(name), None, &stop).unwrap();
         let prores = read("prores_64.mov");
         assert_eq!((prores.width, prores.height, prores.rate, prores.frames, prores.codec.as_str(), prores.bit_depth, prores.sound, prores.sequence, prores.hdr), (64, 64, Some((24, 1)), 4, "prores", 10, false, false, false));
         let turned = read("h264_320_turn90.mp4");
@@ -953,6 +1005,28 @@ mod tests {
         assert!(read("tone48_stereo.mov").sound);
         let run = read("seq.0002.png");
         assert_eq!((run.sequence, run.frames, run.width, run.bit_depth), (true, 5, 16, 8));
+    }
+
+    /// a source that opens and does not read as a clip is damaged: the fault in the file, which the list marks in amber,
+    /// said in plain words without its path. one that is not there failed, and says so; neither leaves a file
+    #[test]
+    fn a_damaged_source_is_said_as_its_fault() {
+        let dir = scratch("export-damaged", &[]);
+        std::fs::write(dir.join("garbage.mov"), (0..200_000u32).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect::<Vec<u8>>()).unwrap();
+        let mut exports = list();
+        for preset in [Preset::ProRes, Preset::SameAsSource, Preset::SoundAlone] {
+            exports.add(&spec(preset), dir.join("garbage.mov"), Shown::default(), beside());
+        }
+        exports.add(&spec(Preset::ProRes), dir.join("gone.mov"), Shown::default(), beside());
+        let said = finish(&mut exports);
+        let states: Vec<State> = exports.rows().into_iter().map(|row| row.state).collect();
+        let damaged = State::Damaged { why: "the file cannot be read: invalid data found when processing input".into() };
+        assert_eq!(states[..3], [damaged.clone(), damaged.clone(), damaged], "{said:?}");
+        assert_eq!(states[3], State::Failed { why: "the clip is no longer where it was".into() });
+        assert!(said.iter().all(|(words, file)| words.starts_with("not exported · ") && file.is_none()), "{said:?}");
+        let left: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(left, ["garbage.mov"]);
+        tidy(&dir);
     }
 
     /// ffmpeg's last words are said plainly, without its codes

@@ -78,7 +78,7 @@ impl Form {
 /// a preset as it comes: balanced, with its sound but where it takes it away, only the trim on where there is one, the
 /// middle of a wide picture kept for 9:16, nothing changed in advanced, and notes and the folder as the settings say
 pub(super) fn fresh(preset: Preset, trim: Option<(usize, usize)>, s: &Settings) -> Spec {
-    Spec { preset, trim, quality: Stop::Balanced, sound: preset != Preset::RemoveAudio, notes: s.copy_notes, folder: s.export_folder.clone(), frame: Frame::Crop { at: 0.5 }, loudness: false, fit_under: None, advanced: Advanced::default() }
+    Spec { preset, trim, quality: Stop::Balanced, sound: preset != Preset::RemoveAudio, notes: s.copy_notes, folder: s.export_folder.clone(), frame: Frame::Crop { at: 0.5 }, loudness: false, fit_under: preset.fit_under(), advanced: Advanced::default() }
 }
 
 /// an item of the sidebar's list
@@ -195,9 +195,10 @@ pub(super) fn advanced_lines(spec: &Spec, trim: bool, sound: Option<bool>, sized
     [("format", format), ("size", size), ("time", time), ("sound", sounds), ("file", file)].into_iter().filter(|(_, lines)| !lines.is_empty()).collect()
 }
 
-/// advanced has changed what the preset makes: "changed" in the head, and back to the preset
+/// advanced has changed what the preset makes: "changed" in the head, and back to the preset. x's fit under 512 MB is
+/// the preset's own
 pub(super) fn changed(spec: &Spec) -> bool {
-    spec.advanced != Advanced::default() || spec.loudness || spec.fit_under.is_some()
+    spec.advanced != Advanced::default() || spec.loudness || spec.fit_under != spec.preset.fit_under()
 }
 
 /// what the quality's words say for this plan: the stop, or for prores the profile the plan names, then the bits a
@@ -261,10 +262,29 @@ pub(super) fn to_facts(source: &Source, plan: &Plan) -> Vec<(String, bool)> {
     to.into_iter().enumerate().map(|(i, fact)| (fact.clone(), !same_rate || from.get(i) != Some(&fact))).collect()
 }
 
-/// a clip picked in the browser, as its listing has it: its facts are read as it is exported, not before (a network
-/// folder is look-only, and opening the panel is not asking)
+/// a clip picked in the browser, as its listing has it: where its facts are not read until it is exported (a network
+/// folder is look-only, and opening the panel is not asking), or could not be read
 fn listed(file: &Path) -> Source {
     Source { path: file.to_path_buf(), width: 0, height: 0, rate: None, frames: 0, codec: String::new(), bit_depth: 0, sound: true, sequence: false, hdr: false }
+}
+
+/// what several exports asked at once will make, as the words that sum them say it: the first's plan, with the bytes
+/// of them all where each is worked out and the bit rate where they share one, refused as the first of them that
+/// cannot be made, by its name. one is its own plan
+fn together(on: &[PathBuf], plans: &[Plan]) -> Option<Plan> {
+    let first = plans.first()?;
+    if plans.len() == 1 {
+        return Some(first.clone());
+    }
+    let named = |path: &PathBuf| path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+    let refused = plans.iter().zip(on).find_map(|(plan, path)| plan.refused.as_ref().map(|why| format!("{}: {why}", named(path))));
+    let bit_rate = first.bit_rate.filter(|bits| plans.iter().all(|plan| plan.bit_rate == Some(*bits)));
+    Some(Plan { refused, bit_rate, bytes: plans.iter().map(|plan| plan.bytes).sum(), ..first.clone() })
+}
+
+/// how many exports wait or run: what holds a close
+pub(super) fn live(rows: &[Row]) -> usize {
+    rows.iter().filter(|row| matches!(row.state, State::Waiting | State::Running { .. })).count()
 }
 
 /// what the strip's button says of the exports, and how far they have come while some wait or run (0 to 1). None
@@ -379,10 +399,15 @@ impl Ui {
         self.export_on(Page::Preset(self.export_preset), None);
     }
 
-    /// what an export of the clip up is made from, as the player read it, for the panel's "from" and "to" lines: None
-    /// with no clip up.
-    pub fn set_export_source(&mut self, source: Option<Source>) {
-        self.export_source = source;
+    /// the files the panel is on (`Output::export_reads`) as the player has read them so far, each as an export reads
+    /// it or why it could not be: the panel's "from" and "to" lines, its quality words and its foot are planned on them
+    pub fn set_export_read(&mut self, read: Vec<(PathBuf, Result<Source, String>)>) {
+        self.export_read = read;
+    }
+
+    /// what this machine encodes with, as the last export found it (`export::encoders`): what the foot names
+    pub fn set_encoders(&mut self, encoders: export::Encoders) {
+        self.encoders = encoders;
     }
 
     /// the export panel on `page`, on these videos picked in the browser, or with None on what is on screen
@@ -393,16 +418,12 @@ impl Ui {
         }
     }
 
-    /// a close with exports running asks first (the owner, 2026-11-27): true when the window may close now, as nothing
-    /// runs or "stop them and close" was pressed; else the prompt comes up, saying how many run. for the player's
-    /// close, with the exports that wait or run.
-    pub fn may_close(&mut self, running: usize) -> bool {
-        if running == 0 || std::mem::take(&mut self.close_confirmed) {
-            self.closing = None;
-            return true;
-        }
-        self.closing = Some(running);
-        false
+    /// a close with exports running asks first (the owner, 2026-11-27): true when the window may close now, as none
+    /// waits or runs; else the prompt comes up, saying how many. the window held the close (`Screen::close_asked`).
+    /// "stop them and close" cancels them before it closes, so its close is not held again
+    pub(super) fn may_close(&mut self, running: usize) -> bool {
+        self.closing = (running > 0).then_some(running);
+        running == 0
     }
 
     /// the export panel at `panel.rect`: its sidebar, its page's head, body and foot. true when it is to close: its
@@ -424,9 +445,33 @@ impl Ui {
         }
         (form.spec.notes, form.spec.folder) = (s.copy_notes, s.export_folder.clone());
         let files = form.files.clone().unwrap_or_default();
-        let source = if files.is_empty() { self.export_source.clone() } else { Some(listed(&files[0])) };
-        let known = files.is_empty() && source.is_some();
-        let plan = source.as_ref().map(|source| export::plan(&form.spec, source, &self.encoders));
+        // what it is on, the videos picked or the clip up, each read as its export will read it, off this thread: but a
+        // video picked on a network volume or not on the disk, which is read only as it is exported (adr 0004)
+        let on: Vec<PathBuf> = if files.is_empty() { screen.clip.as_ref().and(screen.files.get(screen.current).copied().flatten()).map(Path::to_path_buf).into_iter().collect() } else { files.clone() };
+        let readable = files.is_empty() || self.browser.may_read(&files);
+        if readable {
+            self.export_wants = on.clone();
+        }
+        let read: Vec<&Result<Source, String>> = on.iter().filter_map(|path| self.export_read.iter().find(|(of, _)| of == path).map(|(_, read)| read)).collect();
+        let reading = readable && read.len() < on.len();
+        let plan = match (on.first(), readable) {
+            (None, _) => None,
+            (Some(first), false) => Some(export::plan(&form.spec, &listed(first), &self.encoders)),
+            (Some(_), true) if reading => None,
+            (Some(_), true) => {
+                let plans: Vec<Plan> = on.iter().zip(&read).map(|(path, read)| match read {
+                    Ok(source) => export::plan(&form.spec, source, &self.encoders),
+                    Err(why) => Plan { refused: Some(why.clone()), ..export::plan(&form.spec, &listed(path), &self.encoders) },
+                }).collect();
+                together(&on, &plans)
+            }
+        };
+        // one clip read: its facts are known, and the rows that follow them show
+        let source = match read[..] {
+            [Ok(source)] if on.len() == 1 => Some(source.clone()),
+            _ => None,
+        };
+        let known = source.is_some();
 
         let painter = ui.painter().clone();
         painter.add(egui::Shadow { offset: [0, 10], blur: 28, spread: 0, color: Color32::from_black_alpha(128) }.as_shape(rect, 0.0));
@@ -493,7 +538,7 @@ impl Ui {
             let (lines, mut rows) = if form.advanced {
                 (advanced_lines(&form.spec, form.trim.is_some(), sound, sized), Rows::default())
             } else {
-                from_and_to(ui, &files, source.as_ref().filter(|_| known), plan.as_ref(), self.browser.listed_sizes(&files));
+                from_and_to(ui, &on, source.as_ref(), plan.as_ref(), self.browser.listed_sizes(&files), readable);
                 (vec![("", simple_lines(&form.spec, form.trim.is_some(), sound))], Rows::ruled())
             };
             for (group, lines) in lines {
@@ -501,7 +546,7 @@ impl Ui {
                     rows.group(ui, group);
                 }
                 for line in lines {
-                    chose_folder |= draw_line(ui, &mut rows, line, form, s, (source.as_ref().filter(|_| known), plan.as_ref()), &self.encoders);
+                    chose_folder |= draw_line(ui, &mut rows, line, form, s, (source.as_ref(), plan.as_ref()), &self.encoders);
                 }
             }
             ui.add_space(8.0);
@@ -523,11 +568,12 @@ impl Ui {
             left_of = at.x - 14.0;
             painter.galley(at, link, DIM);
             if ui.interact(hit, ui.scope_id().with("export-back"), Sense::click()).clicked() {
-                (form.spec.advanced, form.spec.loudness, form.spec.fit_under) = (Advanced::default(), false, None);
+                (form.spec.advanced, form.spec.loudness, form.spec.fit_under) = (Advanced::default(), false, form.spec.preset.fit_under());
             }
         }
         let (bright, rest) = match &plan {
             Some(plan) => foot_words(plan),
+            None if reading => ((if on.len() == 1 { "reading the clip…" } else { "reading the videos…" }).to_string(), String::new()),
             None => ("nothing to export: open a clip, or pick videos in the browser".to_string(), String::new()),
         };
         let mut job = LayoutJob::default();
@@ -623,9 +669,16 @@ impl Ui {
     }
 
     /// the prompt at a close with exports running (`may_close`), over everything in the window's middle: how many
-    /// run, keep exporting, and stop them and close, the action it asks you to confirm, in the accent. esc keeps them.
-    pub(super) fn close_prompt(&mut self, ui: &egui::Ui, full: Rect, actions: &mut Vec<Action>) {
-        let Some(running) = self.closing else { return };
+    /// wait or run, keep exporting, and stop them and close, the action it asks you to confirm, in the accent. esc
+    /// keeps them. the count follows the list, and once none is left the close that was asked goes on
+    pub(super) fn close_prompt(&mut self, ui: &egui::Ui, full: Rect, rows: &[Row], actions: &mut Vec<Action>) {
+        if self.closing.is_none() {
+            return;
+        }
+        let running = live(rows);
+        if self.may_close(running) {
+            return actions.push(Action::Close);
+        }
         let mut answer = None;
         let shown = egui::Area::new(egui::Id::unique("close-prompt")).order(egui::Order::Foreground).fixed_pos(full.min).show(ui.ctx(), |ui| {
             ui.allocate_exact_size(full.size(), Sense::click());
@@ -648,7 +701,7 @@ impl Ui {
         ui.ctx().move_to_top(shown.response.layer_id);
         match answer {
             Some(1) => {
-                (self.closing, self.close_confirmed) = (None, true);
+                self.closing = None;
                 actions.extend([Action::CancelAllExports, Action::Close]);
             }
             Some(_) => self.closing = None,
@@ -668,13 +721,14 @@ fn trim_said(model: &super::Model, first: usize, kept: usize, timecode: bool) ->
 }
 
 /// the "from" and "to" lines (sheet 10), as the metadata panel sets a file's facts: the name, and under it what it is.
-/// in "to", what changes is bright. videos picked in the browser are named as their listing has them: what they are is
-/// read as they are exported
-fn from_and_to(ui: &mut egui::Ui, files: &[PathBuf], source: Option<&Source>, plan: Option<&Plan>, sizes: Option<u64>) {
+/// in "to", what changes is bright. `files` are what it is on, the clip up or the videos picked: one read is said in
+/// full; several are named as their listing has them, with what they become once read, and so is one on its way or on
+/// a network volume (`readable` false), whose facts are read as it is exported
+fn from_and_to(ui: &mut egui::Ui, files: &[PathBuf], source: Option<&Source>, plan: Option<&Plan>, sizes: Option<u64>, readable: bool) {
     let width = ui.available_width();
     let named = |path: &Path| path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned());
     let (from, to): (Vec<(String, Ink)>, Vec<(String, Ink)>) = match (files, source, plan) {
-        ([], Some(source), Some(plan)) => {
+        (_, Some(source), Some(plan)) => {
             let from = facts(&source.codec, (source.width, source.height), source.rate, if source.sound { "sound" } else { "no audio" }, source.frames);
             let mut from_line = vec![(named(&source.path), Ink::Name), ("\n".to_string(), Ink::Dim)];
             from_line.extend(dotted(from.into_iter().map(|fact| (fact, Ink::Dim))));
@@ -703,7 +757,13 @@ fn from_and_to(ui: &mut egui::Ui, files: &[PathBuf], source: Option<&Source>, pl
                     vec![("each clip's name, then ".to_string(), Ink::Words), (name.strip_prefix(&stem).unwrap_or(&name).to_string(), Ink::Name)]
                 }
             };
-            to_line.extend([("\n".to_string(), Ink::Dim), ((if files.len() == 1 { "read from the clip as it is exported" } else { "read from each clip as it is exported" }).to_string(), Ink::Words)]);
+            to_line.push(("\n".to_string(), Ink::Dim));
+            match plan {
+                _ if !readable => to_line.push(((if files.len() == 1 { "read from the clip as it is exported" } else { "read from each clip as it is exported" }).to_string(), Ink::Words)),
+                Some(plan) if files.len() > 1 => to_line.extend(dotted([(plan.codec.clone(), Ink::Dim), (plan.sound.clone(), Ink::Dim)])),
+                Some(_) => to_line.push(("the clip could not be read".to_string(), Ink::Words)),
+                None => to_line.push(("reading…".to_string(), Ink::Words)),
+            }
             (from_line, to_line)
         }
     };
@@ -1004,18 +1064,25 @@ mod tests {
         Model { frames: 24, trim: (Some(11), Some(13)), sound: true, ..model() }
     }
 
+    /// the tab's file
+    fn clip_file() -> &'static Path {
+        static FILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+        FILE.get_or_init(|| std::env::temp_dir().join("wall_v012.mov"))
+    }
+
     fn source() -> Source {
-        Source { path: std::env::temp_dir().join("wall_v012.mov"), width: 1920, height: 1080, rate: Some((60, 1)), frames: 24, codec: "h.264".into(), bit_depth: 8, sound: true, sequence: false, hdr: false }
+        Source { path: clip_file().into(), width: 1920, height: 1080, rate: Some((60, 1)), frames: 24, codec: "h.264".into(), bit_depth: 8, sound: true, sequence: false, hdr: false }
     }
 
     fn screen(clip: Model<'static>, exports: &'static [Row]) -> Screen<'static> {
-        Screen { tabs: vec!["wall_v012.mov"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(clip), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports, close_asked: false, settings: &DEFAULTS }
+        Screen { tabs: vec!["wall_v012.mov"], current: 0, places: Vec::new(), files: vec![Some(clip_file())], clip: Some(clip), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports, close_asked: false, settings: &DEFAULTS }
     }
 
-    /// the export panel up over `clip` in a window it fits whole (1088 x 612, so 760 x 500), laid out once
+    /// the export panel up over `clip` in a window it fits whole (1088 x 612, so 760 x 500), its file read, laid out
+    /// once
     fn up(clip: Model<'static>) -> Ui {
         let mut ui = Ui::new((1088, 612), 1.0, false, None, None);
-        ui.set_export_source(Some(source()));
+        ui.set_export_read(vec![(source().path, Ok(source()))]);
         ui.open_export();
         drive_on(&mut ui, &screen(clip, &[]), &[(5.0, 5.0, None), (6.0, 5.0, None)]);
         ui
@@ -1180,7 +1247,6 @@ mod tests {
         let files = vec![std::env::temp_dir().join("a.mov"), std::env::temp_dir().join("b.mov")];
         let browsing = Screen { tabs: vec!["browser"], clip: None, browsing: true, ..screen(model(), &[]) };
         let mut ui = Ui::new((1088, 612), 1.0, false, None, None);
-        ui.set_export_source(Some(source()));
         ui.export_on(Page::Preset(ui.export_preset), Some(files.clone()));
         drive_on(&mut ui, &browsing, &[(5.0, 5.0, None), (6.0, 5.0, None)]);
         assert_eq!(form(&ui).files.as_deref(), Some(&files[..]));
@@ -1261,16 +1327,12 @@ mod tests {
         let rate = top + 25.5 + 80.0 + rows(2.0) + 25.5 + rows(2.0) + 25.5 + rows(1.0) + 24.3 - scrolled;
         typed(&mut ui, (right - 40.0, rate), "30");
         assert_eq!(form(&ui).spec.advanced.rate, Some((30, 1)));
+        // fit under's switch takes the figure its field shows, the plan's: 12.256 Mb/s with the sound for the 2 frames
+        // at 30 the trim's 3 at 60 come to, about 0.1 MB
         let fit = top + length - 8.0 - rows(3.0) + 24.3 - scrolled;
         asked(&mut ui, (right - 13.0, fit));
-        assert!(ui.typing(), "fit under's field has the keys");
-        for c in "50".chars() {
-            ui.char(c);
-        }
-        drive_on(&mut ui, &on, &[(5.0, 5.0, None)]);
-        ui.key(Key::Enter, keys::NONE);
-        drive_on(&mut ui, &on, &[(5.0, 5.0, None), (6.0, 5.0, None)]);
-        assert_eq!(form(&ui).spec.fit_under, Some(50_000_000));
+        assert!(!ui.typing(), "a figure was there to take");
+        assert_eq!(form(&ui).spec.fit_under, Some(100_000));
         assert!(changed(&form(&ui).spec));
 
         // loudness, on a platform: youtube, under the copies, the rule, the four for work and the platforms' name
@@ -1416,21 +1478,76 @@ mod tests {
         assert_eq!(button_words(&["a".into(), "b".into(), "c".into(), "d".into()]), "export 4 videos");
     }
 
-    /// a close with exports running asks first: keep exporting closes nothing; stop them and close cancels them and
-    /// closes, the close that follows going through. the prompt's confirm is in the accent
+    /// the panel plans on its clip as the player read it: it asks for the clip up (`export_reads`), export is off until
+    /// it is read, then on. with this pc's encoders the words are the real plan's: youtube's 12 Mb/s at 1080p 60 and
+    /// 256 kb/s of sound for 0.4 s, nvidia's h.264 on the gpu. x opens on its own 512 MB, which is not "changed"
+    #[test]
+    fn the_panel_plans_on_its_clip_as_read() {
+        let mut ui = Ui::new((1088, 612), 1.0, false, None, None);
+        ui.open_export();
+        let on = screen(model(), &[]);
+        let mut out = ui.run(&on);
+        out.textures.clear();
+        assert_eq!(out.export_reads, [clip_file().to_path_buf()], "the clip up is wanted");
+        let go = button(&ui);
+        assert_eq!(drive_on(&mut ui, &on, &click(go.0, go.1)), vec![], "export is off while it is read");
+        let pc = export::Encoders { working: ["h264_nvenc", "hevc_nvenc", "aac_mf", "prores_ks", "png"].map(String::from).to_vec() };
+        ui.set_encoders(pc.clone());
+        ui.set_export_read(vec![(source().path, Ok(source()))]);
+        assert_eq!(drive_on(&mut ui, &on, &click(go.0, go.1)), vec![Action::Export(fresh(Preset::Review, None, &DEFAULTS), Vec::new())], "read, it exports");
+        let youtube = fresh(Preset::YouTube, None, &DEFAULTS);
+        let plan = export::plan(&youtube, &source(), &pc);
+        assert_eq!(quality_words(&youtube, Some(&plan)), "balanced · about 12 Mb/s · about 0.6 MB");
+        assert_eq!(foot_words(&plan), ("a re-encode, on the gpu".to_string(), " · nvidia h.264".to_string()));
+        let x = fresh(Preset::X, None, &DEFAULTS);
+        assert_eq!((x.fit_under, changed(&x)), (Some(512_000_000), false));
+        assert!(changed(&Spec { fit_under: None, ..x }));
+    }
+
+    /// several videos picked: their words sum them, the bytes of all where each is worked out and a bit rate where they
+    /// share one; the first that cannot be made refuses them, by its name
+    #[test]
+    fn several_videos_are_planned_together() {
+        let pc = export::Encoders { working: ["h264_nvenc", "aac_mf"].map(String::from).to_vec() };
+        let (a, b) = (Source { path: "D:/a.mov".into(), ..source() }, Source { path: "D:/b.mov".into(), frames: 48, ..source() });
+        let youtube = fresh(Preset::YouTube, None, &DEFAULTS);
+        let on = [a.path.clone(), b.path.clone()];
+        let plans = [export::plan(&youtube, &a, &pc), export::plan(&youtube, &b, &pc)];
+        let both = together(&on, &plans).unwrap();
+        assert_eq!((both.bytes, both.bit_rate, both.refused.as_deref()), (Some(plans[0].bytes.unwrap() + plans[1].bytes.unwrap()), plans[0].bit_rate, None));
+        let silent = Source { sound: false, ..b };
+        let sound = fresh(Preset::SoundAlone, None, &DEFAULTS);
+        let refused = together(&on, &[export::plan(&sound, &a, &pc), export::plan(&sound, &silent, &pc)]).unwrap();
+        assert_eq!(refused.refused.as_deref(), Some("b.mov: the clip has no sound"));
+    }
+
+    /// a close the window held (`close_asked`) asks first while exports wait or run: stop them and close cancels them
+    /// and closes, esc keeps them. no close is lost: one asked once none is left closes at once, and one asked while
+    /// they run closes once the last has ended under the prompt, whose count follows the list
     #[test]
     fn a_close_with_exports_running_asks_first() {
         let mut ui = Ui::new((1088, 612), 1.0, false, None, None);
-        assert!(ui.may_close(0), "nothing runs");
-        assert!(!ui.may_close(2) && ui.closing == Some(2));
-        let on = screen(model(), &[]);
-        drive_on(&mut ui, &on, &[(5.0, 5.0, None)]);
+        let at = |exports: &'static [Row], close_asked| Screen { close_asked, ..screen(model(), exports) };
+        let pass = [(5.0, 5.0, None)];
+        assert_eq!(drive_on(&mut ui, &at(&[], true), &pass), vec![Action::Close], "none is left: it closes");
+        assert!(ui.closing.is_none());
+        // one done, one running and two waiting
+        let rows = rows();
+        assert_eq!(drive_on(&mut ui, &at(rows, true), &pass), vec![]);
+        assert_eq!(ui.closing, Some(3));
         // the buttons at the prompt's foot, right of its middle: stop them and close at the right
         let middle = Pos2::new(544.0, 306.0);
         let foot = (middle.y + PROMPT_HIGH / 2.0).round() - 20.0 - 15.0;
-        assert_eq!(drive_on(&mut ui, &on, &click(middle.x + PROMPT / 2.0 - 20.0 - 20.0, foot)), vec![Action::CancelAllExports, Action::Close]);
-        assert!(ui.may_close(2), "the close that follows goes through");
-        assert!(!ui.may_close(1));
+        assert_eq!(drive_on(&mut ui, &at(rows, false), &click(middle.x + PROMPT / 2.0 - 20.0 - 20.0, foot)), vec![Action::CancelAllExports, Action::Close]);
+        assert!(ui.closing.is_none());
+        drive_on(&mut ui, &at(rows, true), &pass);
         assert!(ui.escape() && ui.closing.is_none(), "esc keeps them");
+        drive_on(&mut ui, &at(rows, true), &pass);
+        let running: &'static [Row] = Box::leak(rows[..2].to_vec().into_boxed_slice());
+        drive_on(&mut ui, &at(running, false), &pass);
+        assert_eq!(ui.closing, Some(1), "the count follows the list");
+        let ended: &'static [Row] = Box::leak(rows.iter().map(|row| Row { state: State::Canceled { at: 0, of: 0 }, ..row.clone() }).collect::<Vec<_>>().into_boxed_slice());
+        assert_eq!(drive_on(&mut ui, &at(ended, false), &pass), vec![Action::Close], "the last ended: the close goes on");
+        assert!(ui.closing.is_none());
     }
 }

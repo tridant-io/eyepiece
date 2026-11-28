@@ -9,7 +9,7 @@ use crate::sys::{Gpu, Paint, UiPainter};
 use crate::audio::{Audio, Speaker};
 use crate::browse;
 use crate::event::{Event, Key, Mods};
-use crate::export::{engine::Noting, Exports};
+use crate::export::{engine::{Noting, Shown}, Exports, Source};
 use crate::folder;
 use crate::markup::{self, Marks, Placing};
 use crate::media::clip::{self, Clip, Lane, RateFrom};
@@ -1039,6 +1039,53 @@ fn start_saving(saving: &mut Option<Saving>, tab: &Tab, (trim, sound, replace): 
     None
 }
 
+/// the files the export panel is on, read in the background one after another as an export reads them
+/// (`export::read`), for its plan. dropped, it stops: a count of a long file's frames ends there
+struct ExportRead {
+    paths: Vec<PathBuf>,
+    stop: Arc<AtomicBool>,
+    arriving: Receiver<(PathBuf, Result<Source, String>)>,
+    read: Vec<(PathBuf, Result<Source, String>)>,
+}
+
+impl ExportRead {
+    /// `played`: the clip up, a sequence whose rate was chosen on the bar, and that rate
+    fn start(paths: Vec<PathBuf>, played: Option<(PathBuf, (i64, i64))>, wake: &Sender<Event>) -> ExportRead {
+        let (reader, arriving) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (each, stopped, wake) = (paths.clone(), stop.clone(), wake.clone());
+        std::thread::spawn(move || {
+            for path in each {
+                let rate = played.as_ref().filter(|(up, _)| *up == path).map(|(_, rate)| *rate);
+                let read = crate::export::read(&path, rate, &stopped);
+                if stopped.load(Ordering::Relaxed) || reader.send((path, read)).is_err() {
+                    return;
+                }
+                let _ = wake.send(Event::Wake);
+            }
+        });
+        ExportRead { paths, stop, arriving, read: Vec::new() }
+    }
+
+    /// takes what has arrived: true when something has
+    fn poll(&mut self) -> bool {
+        let before = self.read.len();
+        self.read.extend(self.arriving.try_iter());
+        self.read.len() > before
+    }
+}
+
+impl Drop for ExportRead {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// the rate chosen on the bar for the sequence in `tab`, at which it plays, and which an export of it takes
+fn bar_rate(tab: &Tab) -> Option<(i64, i64)> {
+    tab.view.as_ref().filter(|v| v.clip.rate_from == RateFrom::Set).and_then(|v| v.clip.timeline.rate())
+}
+
 /// something read in the background: on its way, here, or not to be had
 enum Loaded<T> {
     Reading(Receiver<Result<T, String>>),
@@ -1964,6 +2011,8 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
     // update put in place, whose restart waits for them to end
     let mut exports = Exports::new(wake.clone());
     let (mut close_asked, mut restart_due) = (false, false);
+    // the files the export panel is on, read for its plan
+    let mut export_read: Option<ExportRead> = None;
     let mut tabs = Tabs { all: vec![first], up: 0, closed: Vec::new(), hz, stragglers: Vec::new(), play_on_open: settings.play_on_open, noted: HashMap::new(), keeper };
     tabs.read_notes();
     // the file given at launch, opened before there were tabs, plays as any file opened does
@@ -2086,8 +2135,8 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 Event::Saved(said, file) => toast = say_saved(said, file),
                 // where exports are saved, as chosen in the system's folder picker
                 Event::Folder(folder) => settings.export_folder = Some(folder),
-                // exports run: the window stayed, and the panel asks what to do
-                Event::CloseAsked => close_asked = exports.busy(),
+                // the window held a close for the exports: the panel asks what to do, or closes if none is left by now
+                Event::CloseAsked => close_asked = true,
                 // what was read in the background is taken up below, with everything else
                 Event::Wake => {}
                 Event::Key { .. } if panel_took => {}
@@ -2361,6 +2410,15 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
             }
         }
         ui.set_updates(updating.state.clone());
+        // the export panel plans on its files as they were read, with the encoders the last export found
+        if let Some(read) = export_read.as_mut() {
+            if read.poll() {
+                ui.set_export_read(read.read.clone());
+            }
+        }
+        if ui.panel_up() {
+            ui.set_encoders(crate::export::encoders());
+        }
         if let Some((_, _, cut)) = &mut planned {
             cut.poll();
         }
@@ -2400,20 +2458,6 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                     Some(Loaded::Reading(_)) | None => (None, None),
                 }
             };
-            // what an export of the clip up is made from, for the export panel's "from" and "to" lines
-            ui.set_export_source(tab.view.as_ref().zip(tab.path.as_deref()).map(|(v, path)| crate::export::Source {
-                path: path.into(),
-                width: v.clip.width as u32,
-                height: v.clip.height as u32,
-                rate: v.clip.timeline.rate(),
-                frames: v.clip.timeline.frames() as u64,
-                codec: v.clip.codec.to_string(),
-                bit_depth: v.depth(),
-                sound: matches!(v.sound, Some(Some(_))),
-                sequence: matches!(v.clip.lane, Lane::Stills(_)) && v.clip.timeline.frames() > 1,
-                // not read yet: the engine's probe says
-                hdr: false,
-            }));
             let screen = Screen {
                 tabs: tabs.all.iter().map(Tab::name).collect(),
                 places: tabs.all.iter().map(|t| t.played.as_ref().map(|p| ui::Place { folder: &p.title, at: p.at, count: p.items.len(), clip: t.clip_name() })).collect(),
@@ -2478,6 +2522,12 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
             if planned.as_ref().is_none_or(|(of, asked, _)| (of, asked) != (&path, &frames)) {
                 planned = Some((path.clone(), frames, plan_off(path, frames, &wake)));
             }
+        }
+        // the export panel is on other files, or is gone: what it is on now is read, once, off this thread
+        if export_read.as_ref().map_or(&[][..], |read| &read.paths[..]) != &out.export_reads[..] {
+            let played = tab.path.as_ref().map(PathBuf::from).zip(bar_rate(tab));
+            export_read = (!out.export_reads.is_empty()).then(|| ExportRead::start(out.export_reads.clone(), played, &wake));
+            ui.set_export_read(Vec::new());
         }
         for action in &out.actions {
             match action {
@@ -2545,15 +2595,16 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                     }
                 }
                 // export the files picked, or with none the clip up. its notes as the window shows them go with it,
-                // as a copy's do; a save of them waiting is written first
+                // as a copy's do, and a sequence's rate chosen on the bar; a save of the notes waiting is written first
                 Action::Export(spec, files) => {
                     let tab = &tabs.all[tabs.up];
                     let up = tab.path.as_ref().map(PathBuf::from);
                     let groups = spec.notes.then(|| tabs.marks(tab).map_or_else(Vec::new, |marks| marks.groups().to_vec()));
+                    let rate = bar_rate(tab);
                     tabs.keeper.flush();
                     let paths = if files.is_empty() { up.iter().cloned().collect() } else { files.clone() };
                     for path in paths {
-                        let shown = groups.clone().filter(|_| Some(&path) == up.as_ref());
+                        let shown = if Some(&path) == up.as_ref() { Shown { groups: groups.clone(), rate } } else { Shown::default() };
                         exports.add(spec, path, shown, Noting { beside: settings.notes_beside, own: own.clone() });
                     }
                 }

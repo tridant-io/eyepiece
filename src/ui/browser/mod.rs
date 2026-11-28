@@ -162,6 +162,14 @@ impl Browser {
         files.iter().map(size).sum::<Option<u64>>().filter(|_| !files.is_empty())
     }
 
+    /// whether each of these files may be read now for the export panel's plan: as its metadata may, on a local volume
+    /// with its data on the disk, or where it was asked for (adr 0004)
+    pub fn may_read(&self, files: &[PathBuf]) -> bool {
+        let Some(state) = self.state.as_ref() else { return false };
+        let listed = |file: &PathBuf| state.nav.entries(file.parent()?).iter().find(|e| &e.path == file).map(|entry| nav::reads_metadata(state.nav.volume, entry, state.asked.contains(file)));
+        files.iter().all(|file| listed(file) == Some(true))
+    }
+
     /// the folder the main area shows: kept between runs.
     pub fn folder(&self) -> &Path {
         match &self.state {

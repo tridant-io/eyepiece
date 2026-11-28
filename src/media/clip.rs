@@ -514,6 +514,9 @@ pub struct ForExport {
     pub run: Option<(String, u64, Vec<usize>)>,
 }
 
+/// why a file that reads has nothing to export as a clip: it holds no picture, which is no fault in it
+pub const NO_PICTURE: &str = "no picture in this file";
+
 pub fn for_export(path: &str, stop: &AtomicBool) -> Result<ForExport, String> {
     if still::is_still(path) {
         let image = still::decode(path)?;
@@ -525,7 +528,7 @@ pub fn for_export(path: &str, stop: &AtomicBool) -> Result<ForExport, String> {
         return Ok(ForExport { name, width: image.width, height: image.height, frames, rate, assumed: None, codec: image.codec.to_string(), bits, sound: false, hdr: false, clock: None, run: run.map(|run| (run.pattern, run.first, run.missing)) });
     }
     let mut input = Input::open(path)?;
-    let video = input.first_video().ok_or_else(|| format!("{path}: no picture in this file"))?;
+    let video = input.first_video().ok_or_else(|| format!("{path}: {NO_PICTURE}"))?;
     let (samples, shown) = stored(path, &input, &video, &Count::Read { counted: &AtomicUsize::new(0), stop })?;
     let (_, timeline, _) = frames(&video, samples, shown);
     let clock = own_clock(&timeline, meta::timecode_tag(&input, video.index).map(|text| (text, input.timecode_base())));
