@@ -33,6 +33,50 @@ pub enum Tool {
     Text,
 }
 
+/// text's preset styles (the owner's ask, 2026-11-27): four headings, the largest first, and the paragraph, which is
+/// the design's own size and the one text starts as. a style is a size and nothing more, so it is kept with the mark
+/// as its size is: text whose size is a style's has that style, and text scaled to any other size has none
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Style {
+    H1,
+    H2,
+    H3,
+    H4,
+    #[default]
+    P,
+}
+
+impl Style {
+    pub const ALL: [Style; 5] = [Style::H1, Style::H2, Style::H3, Style::H4, Style::P];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Style::H1 => "h1",
+            Style::H2 => "h2",
+            Style::H3 => "h3",
+            Style::H4 => "h4",
+            Style::P => "p",
+        }
+    }
+
+    /// the size it gives text, 1 for the design's: each a fifth larger than the one under it at least, so no two
+    /// are taken for each other on a picture, up to three times the design's
+    pub fn size(self) -> f32 {
+        match self {
+            Style::H1 => 3.0,
+            Style::H2 => 2.0,
+            Style::H3 => 1.5,
+            Style::H4 => 1.25,
+            Style::P => 1.0,
+        }
+    }
+
+    /// the style text of this size has, when it has one: as near as a size is kept, to a hundredth
+    pub fn of(size: f32) -> Option<Style> {
+        Style::ALL.into_iter().find(|style| (style.size() - size).abs() < 0.005)
+    }
+}
+
 /// a place in the file's picture, in its pixels: (0, 0) is its top left corner, (width, height) its bottom right
 pub type Point = (f32, f32);
 
@@ -622,6 +666,21 @@ mod tests {
         assert!(!marks.earlier);
         marks.clear(7, None);
         assert!(marks.groups().is_empty());
+    }
+
+    /// text has preset styles (the owner's ask, 2026-11-27): h1, the largest, down through h2, h3 and h4 to p, which is
+    /// the design's own size and the one text starts as. a style is a size: text whose size is a style's, as near
+    /// as the file keeps a size, has that style, and any other size has none.
+    #[test]
+    fn texts_styles_are_sizes_the_largest_first_down_to_the_designs_own() {
+        assert_eq!(Style::ALL.map(Style::name), ["h1", "h2", "h3", "h4", "p"]);
+        assert_eq!(Style::ALL.map(Style::size), [3.0, 2.0, 1.5, 1.25, 1.0]);
+        assert!(Style::ALL.windows(2).all(|pair| pair[0].size() >= pair[1].size() * 1.2), "each a fifth larger than the next, or more");
+        assert_eq!((Style::default(), Style::P.size()), (Style::P, 1.0), "p is what text is, and was before there were styles");
+        for style in Style::ALL {
+            assert_eq!((Style::of(style.size()), Style::of(style.size() + 0.004)), (Some(style), Some(style)));
+        }
+        assert_eq!((Style::of(1.1), Style::of(2.5), Style::of(8.0)), (None, None, None), "a size dragged to is no style");
     }
 
     /// the inks are the rainbow, then white, black and gray (the owner's ask, 2026-11-25): ten, the design's red,

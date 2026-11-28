@@ -7,7 +7,7 @@ use super::icons::{self, Icon};
 use super::widgets::{self, CHOSEN, ON_CHOSEN};
 use super::{font, keys, stamp, text_top, Action, Model, Shot, Ui, DIM, FG, FILL, HOVER, LINE, MONO_MEDIUM, SANS, SOLID, TRACK_THICK};
 use crate::event::{Key, Mods};
-use crate::markup::{dragged, lanes, scale_by, smooth, square, Mark, Marks, Part, Placing, Point, Shape, Tool, INKS};
+use crate::markup::{dragged, lanes, scale_by, smooth, square, Mark, Marks, Part, Placing, Point, Shape, Style, Tool, INKS};
 use crate::timecode::Timecode;
 use crate::view::Guides;
 use egui::text::LayoutJob;
@@ -64,17 +64,21 @@ const LANES: usize = 2;
 /// and how near a marker of the trim, to take that
 pub(super) const END_REACH: f32 = 4.0;
 
-/// markup mode, and what it is in the middle of. the tool and the ink stay chosen when the mode ends.
+/// markup mode, and what it is in the middle of. the tool, the ink and text's style stay chosen when the mode ends.
 #[derive(Default)]
 pub(super) struct Markup {
     pub(super) on: bool,
     tool: Tool,
     ink: usize,
+    /// the style the next text is typed in
+    style: Style,
     /// the mark being drawn, and the frame it goes on
     drawing: Option<(usize, Mark)>,
     writing: Option<Writing>,
-    /// where the row of tools was drawn last: the controls stay up while the pointer is on it
+    /// where the row of tools was drawn last: the controls stay up while the pointer is on it. and the styles' row
+    /// under it, while it is there
     pub(super) row: Option<Rect>,
+    pub(super) styles: Option<Rect>,
     /// what is held on the keyboard. shift keeps a box or a circle being drawn as wide as it is high on screen; with
     /// control a click puts a mark in the selection or takes it out; with alt a drag moves copies
     pub(super) keys: Mods,
@@ -527,7 +531,7 @@ impl Markup {
         }
         if self.tool == Tool::Text && picture.clicked_by(egui::PointerButton::Primary) {
             if let Some(at) = picture.interact_pointer_pos().filter(on_picture) {
-                self.writing = Some(Writing { frame: model.frame, at: file(at), field: at, text: String::new(), fresh: true, replaces: None, size: 1.0, ink: INKS[self.ink] });
+                self.writing = Some(Writing { frame: model.frame, at: file(at), field: at, text: String::new(), fresh: true, replaces: None, size: self.style.size(), ink: INKS[self.ink] });
             }
         }
         asked
@@ -729,23 +733,26 @@ impl Markup {
         actions.push(Action::Change(self.selected.0, self.selected.1.iter().map(|(index, mark)| (*index, Some(mark.clone()))).collect()));
     }
 
-    /// the field text is typed into, where the click was and kept inside `full`. enter keeps what was typed and escape
-    /// drops it; the field losing the keyboard otherwise keeps it too.
+    /// the field text is typed into, where the click was and kept inside `full`, its letters and its width the size
+    /// the text will be. enter keeps what was typed and escape drops it; the field losing the keyboard otherwise
+    /// keeps it too.
     pub(super) fn field(&mut self, ui: &egui::Ui, full: Rect, actions: &mut Vec<Action>) {
         let Some(writing) = &mut self.writing else { return };
         let color = ink(writing.ink);
-        let at = Pos2::new(writing.field.x.clamp(full.left() + 6.0, full.right() - FIELD_WIDTH), writing.field.y.clamp(full.top() + 6.0, full.bottom() - 40.0));
+        let width = (FIELD_WIDTH * writing.size).min(full.width() - 26.0);
+        let at = Pos2::new(writing.field.x.clamp(full.left() + 6.0, full.right() - width), writing.field.y.clamp(full.top() + 6.0, full.bottom() - 27.0 - TEXT_SIZE * writing.size));
         let mut done = None;
         egui::Area::new(egui::Id::unique("markup-text")).order(egui::Order::Foreground).fixed_pos(at).show(ui.ctx(), |ui| {
             // a light field for an ink too dark for the dark one, as the text's box has
             let back = if text_back(writing.ink) == TEXT_BACK { FIELD_BACK } else { TEXT_BACK_LIGHT };
             egui::Frame::new().fill(back).stroke((1.0, Color32::WHITE)).inner_margin(egui::Margin::symmetric(6, 5)).show(ui, |ui| {
                 let edit = egui::TextEdit::singleline(&mut writing.text).id(egui::Id::unique("markup-text-edit")).frame(egui::Frame::NONE).margin(egui::Margin::ZERO);
-                let edit = ui.add(edit.font(font(TEXT_FONT, TEXT_SIZE)).text_color(color).hint_text("type, then enter").desired_width(FIELD_WIDTH));
+                let edit = ui.add(edit.font(font(TEXT_FONT, TEXT_SIZE * writing.size)).text_color(color).hint_text("type, then enter").desired_width(width));
+                // the field is new, or a click in the row of tools gave its text a style or an ink and took the
+                // keyboard from it: it has the keyboard, and was not left
                 if std::mem::take(&mut writing.fresh) {
                     edit.request_focus();
-                }
-                if edit.lost_focus() {
+                } else if edit.lost_focus() {
                     done = Some(!ui.input(|i| i.key_pressed(egui::Key::Escape)));
                 }
             });
@@ -762,7 +769,8 @@ impl Markup {
     }
 
     /// the row of tools at the top middle of the picture while markup mode is on (`.pl-mk`): select and the four tools,
-    /// the inks, undo, redo and clear, then save image and done. `top` is its top edge.
+    /// the inks, undo, redo and clear, then save image and done; and under it text's styles, while they have a use.
+    /// `top` is its top edge.
     pub(super) fn tools(&mut self, ui: &mut egui::Ui, middle: f32, top: f32, actions: &mut Vec<Action>) {
         enum Item {
             Pick(Tool, Icon),
@@ -828,8 +836,9 @@ impl Markup {
                         if self.selects() {
                             self.ink_selected(INKS[*n], actions);
                         }
+                        // the text being typed takes it too, and its field stays up, as when a style is chosen
                         if let Some(writing) = &mut self.writing {
-                            writing.ink = INKS[*n];
+                            (writing.ink, writing.fresh) = (INKS[*n], true);
                         }
                     }
                     // these go the way their keys do
@@ -841,6 +850,69 @@ impl Markup {
                     Rule => {}
                 }
             }
+        }
+        self.styles_row(ui, row, actions);
+    }
+
+    /// text's styles (the owner's ask, 2026-11-27), in a row of their own hung under the row of tools, a cell under
+    /// each of the five tools: h1 to h4 and p. it is there while the text tool is chosen, text is typed or a text is
+    /// selected, and the style lit is theirs.
+    fn styles_row(&mut self, ui: &mut egui::Ui, row: Rect, actions: &mut Vec<Action>) {
+        let texts = self.selected.1.iter().any(|(_, mark)| matches!(mark.shape, Shape::Text(..)));
+        self.styles = (self.tool == Tool::Text || self.writing.is_some() || texts).then(|| Rect::from_min_size(Pos2::new(row.left(), row.bottom() - 1.0), Vec2::new(Style::ALL.len() as f32 * (TOOL + TOOLS_GAP) - TOOLS_GAP + 2.0 * (TOOLS_PAD + 1.0), row.height())));
+        let Some(under) = self.styles else { return };
+        let painter = ui.painter().clone();
+        painter.rect_filled(under, 0.0, SOLID);
+        painter.rect_stroke(under, 0.0, (1.0, LINE), egui::StrokeKind::Inside);
+        // a press on it is not a press on the picture under it
+        ui.interact(under, ui.scope_id().with("markup-styles"), Sense::click_and_drag());
+        let lit = self.lit();
+        for (n, style) in Style::ALL.into_iter().enumerate() {
+            let rect = Rect::from_min_size(under.min + Vec2::new(1.0 + TOOLS_PAD + n as f32 * (TOOL + TOOLS_GAP), 1.0 + TOOLS_PAD), Vec2::new(TOOL, ITEM_HIGH));
+            let response = ui.interact(rect, ui.scope_id().with(("markup-style", n)), Sense::click());
+            if lit == Some(style) {
+                painter.rect_filled(rect, 3.0, CHOSEN);
+            } else if response.hovered() {
+                painter.rect_filled(rect, 3.0, HOVER);
+            }
+            let color = if lit == Some(style) { ON_CHOSEN } else { FG };
+            let name = painter.layout_no_wrap(style.name().to_string(), font(SANS, 12.0), color);
+            painter.galley(Pos2::new(rect.center().x - name.size().x / 2.0, text_top(&painter, font(SANS, 12.0), rect.center().y)), name, color);
+            if response.clicked() {
+                self.restyle(style, actions);
+            }
+        }
+    }
+
+    /// the style lit in the styles' row: that of the text being typed; or else the one every text selected has; or
+    /// else, with none selected, the one chosen for the next text. a size that is no style's lights none
+    fn lit(&self) -> Option<Style> {
+        if let Some(writing) = &self.writing {
+            return Style::of(writing.size);
+        }
+        let mut sizes = self.selected.1.iter().filter_map(|(_, mark)| if let Shape::Text(_, _, size) = mark.shape { Some(size) } else { None });
+        match sizes.next() {
+            Some(first) => Style::of(first).filter(|style| sizes.all(|size| Style::of(size) == Some(*style))),
+            None => Some(self.style),
+        }
+    }
+
+    /// a style chosen: the next text's, as an ink chosen is the next mark's. and the size of the text being typed,
+    /// whose field stays up; or of every text among the marks selected, as one change
+    fn restyle(&mut self, style: Style, actions: &mut Vec<Action>) {
+        self.style = style;
+        if let Some(writing) = &mut self.writing {
+            (writing.size, writing.fresh) = (style.size(), true);
+            return;
+        }
+        let texts = self.selected.1.iter_mut().filter_map(|(index, mark)| {
+            let Shape::Text(_, _, size) = &mut mark.shape else { return None };
+            *size = style.size();
+            Some((*index, Some(mark.clone())))
+        });
+        let to: Vec<_> = texts.collect();
+        if !to.is_empty() {
+            actions.push(Action::Change(self.selected.0, to));
         }
     }
 }
@@ -1439,6 +1511,107 @@ mod tests {
         assert_eq!(picked(&ui), [4, 5], "the copies are selected");
         assert_eq!(marks.on(0).len(), 6);
         assert!(marks.undo() && marks.on(0).len() == 4, "the copies of a drag are one change");
+    }
+
+    /// text has preset styles (the owner's ask, 2026-11-27): h1 to h4 and p, in a row of their own under the tools, a
+    /// cell under each of the five, while the text tool is chosen, text is typed or a text is selected, and at no
+    /// other time. a style chosen is the next text's, as an ink chosen is the next mark's. chosen while text is typed
+    /// it is that text's, and the field stays up to go on typing in. chosen with marks selected it is the size of
+    /// every text among them, as one change, and of no other mark. the one lit is the style of the text being typed,
+    /// or the one the texts selected all have, or the one chosen; text scaled to a size of its own lights none.
+    #[test]
+    fn text_has_preset_styles_chosen_in_a_row_under_the_tools() {
+        use crate::markup::Style;
+        let text = |at: (f32, f32), words: &str, size: f32| Mark { shape: Shape::Text(file(at), words.into(), size), ink: INKS[0] };
+        let same = |kept: &[Action], wanted: &Mark| matches!((kept, &wanted.shape), ([Action::Mark(0, Mark { shape: Shape::Text(at, words, size), .. })], Shape::Text(to, said, sized)) if near(*at, *to) && words == said && size == sized);
+        let mut ui = Ui::new((640, 360), 1.0, false, None, None);
+        ui.toggle_markup();
+        drive(&mut ui, &[(320.0, 200.0, None)]);
+        assert!(ui.markup.styles.is_none(), "the rectangle tool has no use for them");
+        ui.markup.tool = Tool::Text;
+        drive(&mut ui, &[(320.0, 200.0, None)]);
+        let (row, styles) = (ui.markup.row.expect("the row of tools"), ui.markup.styles.expect("the styles' row"));
+        // five cells 30 wide and 2 apart, inside a line and a padding of 3, as the tools over them are
+        assert_eq!((styles.left(), styles.top(), styles.size()), (row.left(), row.bottom() - 1.0, Vec2::new(166.0, 36.0)));
+        let cell = |n: usize| (styles.left() + 4.0 + n as f32 * 32.0 + 15.0, styles.top() + 4.0 + 14.0);
+        assert_eq!(ui.markup.lit(), Some(Style::P), "text starts as p");
+        // a style chosen, then text typed: h1's
+        assert_eq!(drive(&mut ui, &click(cell(0))), vec![]);
+        assert_eq!((ui.markup.style, ui.markup.lit()), (Style::H1, Some(Style::H1)));
+        drive(&mut ui, &click((200.0, 150.0)));
+        "big".chars().for_each(|c| ui.char(c));
+        ui.key(Key::Enter, Mods::default());
+        let kept = drive(&mut ui, &[(200.0, 150.0, None)]);
+        assert!(same(&kept, &text((200.0, 150.0), "big", 3.0)), "{kept:?}");
+        // text typed, then a style chosen: the text's, and the field stays up
+        drive(&mut ui, &click((200.0, 250.0)));
+        "mid".chars().for_each(|c| ui.char(c));
+        drive(&mut ui, &[(200.0, 250.0, None)]);
+        assert_eq!(drive(&mut ui, &click(cell(2))), vec![], "the text is not kept by it");
+        assert!(ui.typing() && ui.markup.lit() == Some(Style::H3), "the field has the keyboard still, and its text is h3");
+        "dle".chars().for_each(|c| ui.char(c));
+        ui.key(Key::Enter, Mods::default());
+        let kept = drive(&mut ui, &[(200.0, 250.0, None)]);
+        assert!(same(&kept, &text((200.0, 250.0), "middle", 1.5)), "{kept:?}");
+        // texts selected take a style as one change, and the box selected with them stays as it is
+        let (one, two) = (text((200.0, 120.0), "one", 1.0), text((430.0, 140.0), "two", 2.0));
+        let mut marks = Marks::default();
+        for mark in [one.clone(), boxed((300.0, 200.0), (400.0, 250.0)), two.clone()] {
+            marks.add(0, None, mark, 1, 1);
+        }
+        ui.markup.tool = Tool::Select;
+        drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &click((205.0, 125.0)));
+        assert!(ui.markup.styles.is_some() && ui.markup.lit() == Some(Style::P), "a text selected has the row, its own style lit");
+        let styled = drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &click(cell(1)));
+        assert_eq!(styled, vec![Action::Change(0, vec![(0, Some(Mark { shape: Shape::Text(file((200.0, 120.0)), "one".into(), 2.0), ink: INKS[0] }))])]);
+        marks.change(0, &[(0, Some(text((200.0, 120.0), "one", 2.0)))]);
+        drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &drag((180.0, 280.0), (490.0, 95.0)));
+        assert_eq!((picked(&ui), ui.markup.lit()), (vec![0, 1, 2], Some(Style::H2)), "both texts are h2");
+        let styled = drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &click(cell(3)));
+        assert_eq!(styled, vec![Action::Change(0, vec![(0, Some(text((200.0, 120.0), "one", 1.25))), (2, Some(text((430.0, 140.0), "two", 1.25)))])], "the texts, not the box");
+        // a text of one style and one scaled to a size of its own: none lit
+        marks.change(0, &[(0, Some(text((200.0, 120.0), "one", 1.7))), (2, Some(text((430.0, 140.0), "two", 1.25)))]);
+        drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &click((560.0, 200.0)));
+        assert!(ui.markup.styles.is_none(), "nothing selected, and the select tool chosen: no row");
+        drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &click((205.0, 125.0)));
+        assert_eq!(ui.markup.lit(), None, "a size of its own is no style's");
+        drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &click((300.0, 225.0)));
+        assert!(picked(&ui) == [1] && ui.markup.styles.is_none(), "a box selected has no use for them");
+    }
+
+    /// an ink chosen while text is typed is that text's, and the field stays up to go on typing in, as it does for a
+    /// style. text put back in the field by its menu and given a style there is changed in its place, as one change
+    #[test]
+    fn an_ink_or_a_style_chosen_while_text_is_typed_leaves_the_field_up() {
+        let mut ui = Ui::new((640, 360), 1.0, false, None, None);
+        ui.toggle_markup();
+        ui.markup.tool = Tool::Text;
+        drive(&mut ui, &[(320.0, 200.0, None)]);
+        let row = ui.markup.row.expect("the row of tools");
+        let swatch = (row.left() + 4.0 + 5.0 * 32.0 + 11.0 + 4.0 * 20.0 + 9.0, row.top() + 4.0 + 14.0);
+        drive(&mut ui, &click((200.0, 250.0)));
+        "go".chars().for_each(|c| ui.char(c));
+        drive(&mut ui, &[(200.0, 250.0, None)]);
+        assert_eq!(drive(&mut ui, &click(swatch)), vec![], "the text is not kept by it");
+        assert!(ui.typing(), "the field has the keyboard still");
+        "ne".chars().for_each(|c| ui.char(c));
+        ui.key(Key::Enter, Mods::default());
+        let kept = drive(&mut ui, &[(200.0, 250.0, None)]);
+        assert!(matches!(&kept[..], [Action::Mark(0, Mark { shape: Shape::Text(_, words, size), ink })] if words == "gone" && *size == 1.0 && *ink == INKS[4]), "{kept:?}");
+        // edit text, under delete in its menu, then h4, the fourth style, and enter
+        let mut marks = Marks::default();
+        marks.add(0, None, Mark { shape: Shape::Text(file((200.0, 120.0)), "note".into(), 1.0), ink: INKS[0] }, 1, 1);
+        let pass = |ui: &mut Ui, steps: &[Step]| drive_with(ui, Model { marks: Some(&marks), ..model() }, steps);
+        pass(&mut ui, &right_click((205.0, 125.0)));
+        let menu = ui.markup.menu_rect.expect("the menu is drawn");
+        pass(&mut ui, &click((menu.left() + 40.0, menu.top() + 13.0 + 24.0 + 12.0)));
+        assert!(ui.typing(), "the field has the keyboard");
+        let styles = ui.markup.styles.expect("the styles' row");
+        assert_eq!(pass(&mut ui, &click((styles.left() + 4.0 + 3.0 * 32.0 + 15.0, styles.top() + 4.0 + 14.0))), vec![]);
+        assert!(ui.typing(), "and has it still");
+        ui.key(Key::Enter, Mods::default());
+        let kept = pass(&mut ui, &[(205.0, 125.0, None)]);
+        assert_eq!(kept, vec![Action::Change(0, vec![(0, Some(Mark { shape: Shape::Text(file((200.0, 120.0)), "note".into(), 1.25), ink: INKS[0] }))])]);
     }
 
     /// with a mark selected, an ink in the row of tools recolors it (the owner's word, 2026-11-26), and is the ink of

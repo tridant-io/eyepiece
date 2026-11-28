@@ -787,6 +787,20 @@ if ($more.Count -eq 0) {
     if ($was) { Set-Clipboard -Value $was } else { [System.Windows.Forms.Clipboard]::Clear() }
 } else { Write-Host 'skip  copy and paste of marks: the clipboard holds more than plain text, which this test would not put back' }
 Send-Key 0x5A 2 4; Assert-Title 'the two boxes are taken back' ' fps . markup$'
+# text's styles (the owner's ask, 2026-11-27): with the text tool chosen their row hangs under the tools, a cell under
+# each of the five: h1 under select, then h2, h3, h4 and p, 95 down. a click with the text tool opens a field; h1
+# chosen while text is typed makes it three times the design's size, and the field stays up for more. enter keeps it,
+# and its style is kept with it in eyepiece.yaml, as its size
+Click-At ($rectangle + 81) 60
+Click-At 200 150; Send-Char 'big'
+Click-At ($rectangle - 47) 95
+Send-Char '!'; Send-Key 0x0D
+Assert-Title 'text typed, h1 chosen as it is typed, then more: enter keeps it as one mark' ' fps . 1 mark . markup$'
+$yaml = Join-Path $notes 'eyepiece.yaml'
+$written = ''
+foreach ($i in 1..50) { $written = Get-Content -LiteralPath $yaml -Raw -ErrorAction SilentlyContinue; if ($written -match 'size: 3\.0') { break }; Start-Sleep -Milliseconds 100 }
+Confirm-That 'all that was typed is kept, at h1''s size' ($written -match '\{ text: "?big!"?, at: \[[^\]]*\], size: 3\.0, ink: red \}') "the file says: $written"
+Send-Key 0x5A 1 4; Assert-Title 'and control + Z takes the text back' ' fps . markup$'
 Click-At ($rectangle - 15) 60
 Confirm-That 'the rectangle tool is chosen again' ([math]::Abs((Get-ChosenTool) - $rectangle) -lt 3) "the lit tool's right end is at $(Get-ChosenTool)"
 Drag-On 200 120 300 200; Assert-Title 'a mark again' ' fps . 1 mark . markup$'

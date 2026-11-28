@@ -894,6 +894,27 @@ clips:
         scratch.tidy();
     }
 
+    /// a text's style is kept as the mark's own, by its size (the owner's ask, 2026-11-27): each style is written as
+    /// its size and comes back as itself, and a size dragged to comes back as no style. text in a file that gives it
+    /// no size is p. no key is new, so a build from before there were styles reads the file too.
+    #[test]
+    fn a_texts_style_is_kept_as_its_size_and_text_with_no_size_is_p() {
+        use crate::markup::Style;
+        let mut scratch = Scratch::new("styles");
+        let clip = scratch.clip("clip.mov");
+        let styles = |groups: &[Group]| groups[0].marks.iter().map(|mark| if let Shape::Text(_, _, size) = mark.shape { Style::of(size) } else { panic!("{mark:?}") }).collect::<Vec<_>>();
+        let marks: Vec<Mark> = Style::ALL.map(Style::size).into_iter().chain([2.44]).map(|size| Mark { shape: Shape::Text((1.0, 2.0), "x".into(), size), ink: RED }).collect();
+        assert_eq!(save(&clip, &[group((0, 3), &marks)], true, Some(&scratch.own)), Ok(Kept::Beside));
+        assert_eq!(styles(&read(&clip, Some(&scratch.own)).groups), [Some(Style::H1), Some(Style::H2), Some(Style::H3), Some(Style::H4), Some(Style::P), None]);
+        let text = scratch.text();
+        for kept in ["at: [1, 2], size: 3.0, ink: red }\n", "at: [1, 2], size: 1.25, ink: red }\n", "at: [1, 2], size: 1.0, ink: red }\n"] {
+            assert!(text.contains(kept), "{kept} is not in:\n{text}");
+        }
+        fs::write(scratch.file(), "version: 1\nclips:\n  clip.mov:\n    groups:\n      - frames: [0, 3]\n        marks:\n          - { text: \"x\", at: [1, 2], ink: red }\n").unwrap();
+        assert_eq!(styles(&read(&clip, Some(&scratch.own)).groups), [Some(Style::P)]);
+        scratch.tidy();
+    }
+
     /// before each save the file is read again and only the clip saved is changed: another clip's notes, an export
     /// logged for this one, and keys this build does not know all stay as they were.
     #[test]
