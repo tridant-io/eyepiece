@@ -13,7 +13,7 @@ $target = $Target
 $mac = $target -like '*-apple-darwin'
 # what the notices call the program, and where its ffmpeg is
 $exe = if ($mac) { 'the eyepiece program' } else { 'eyepiece.exe' }
-$libs = if ($mac) { 'libav*.dylib and libswresample.dylib files in eyepiece.app/Contents/Frameworks' } else { 'av*.dll and sw*.dll files beside eyepiece.exe' }
+$libs = if ($mac) { 'libraries in eyepiece.app/Contents/Frameworks and its program in Contents/MacOS' } else { 'av*.dll and sw*.dll files and its program, ffmpeg.exe, beside eyepiece.exe' }
 if (-not $Out) { $Out = Join-Path $repo 'dist\eyepiece\THIRD-PARTY-NOTICES.txt' }
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
 
@@ -230,10 +230,11 @@ Add-Line $rule, '1. ffmpeg', '',
 if ($mac) {
     Add-Line "version: $ffVersion, built from source for macos 13 and later by spike/mac/setup.sh in",
         "https://github.com/tridant-io/eyepiece. source: https://git.ffmpeg.org/ffmpeg.git at $revision.", '',
-        "ffmpeg is not part of $exe. it is the separate $libs, which eyepiece loads when it",
-        'starts. you may replace them with ffmpeg built your own way, changed or not: build',
-        "release $release, or a later one whose libraries keep the same major versions (the number in each file name), as shared",
-        'libraries and put your files in place of these. eyepiece needs nothing else to use them. a changed app no longer',
+        "ffmpeg is not part of $exe. it is the separate libav*.dylib and libsw*.dylib files in eyepiece.app/Contents/Frameworks,",
+        'which eyepiece loads when it starts, and its program, eyepiece.app/Contents/MacOS/ffmpeg, which it runs to export.',
+        "you may replace them with ffmpeg built your own way, changed or not: build release $release, or a later one whose",
+        'libraries keep the same major versions (the number in each file name), as shared libraries with its program, and put',
+        'your files in place of these. eyepiece needs nothing else to use them. a changed app no longer',
         "carries tridant's signature: sign it again with your own, or ad hoc (codesign --force --deep --sign - eyepiece.app).", ''
 } else {
     Add-Line "version: $ffVersion, the windows build made by https://github.com/BtbN/FFmpeg-Builds,",
@@ -241,9 +242,10 @@ if ($mac) {
         "source: https://git.ffmpeg.org/ffmpeg.git at $revision. the scripts that made the build are at",
         'https://github.com/BtbN/FFmpeg-Builds.', '',
         'ffmpeg is not part of eyepiece.exe. it is the separate files av*.dll and sw*.dll beside it, which eyepiece loads',
-        'from its own folder when it starts. you may replace them with ffmpeg built your own way, changed or not: build',
-        "release $release, or a later one whose libraries keep the same major versions (the number in each file name), as shared",
-        'libraries and put your files in place of these. eyepiece needs nothing else to use them.', ''
+        'from its own folder when it starts, and ffmpeg.exe, which it runs to export. you may replace them with ffmpeg built',
+        "your own way, changed or not: build release $release, or a later one whose libraries keep the same major versions (the",
+        'number in each file name), as shared libraries with its program, and put your files in place of these. eyepiece',
+        'needs nothing else to use them.', ''
 }
 Add-Line 'how this build of ffmpeg was configured:'
 $line = ''
