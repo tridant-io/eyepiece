@@ -2317,16 +2317,15 @@ fn lone(screen: &Screen) -> bool {
 }
 
 /// what tab `i`'s right-click menu offers, a row each with its words and its key: a tab with a file, opened or not,
-/// has it read again, revealed (not on a network volume, as the browser reveals none there) and its path copied; then
+/// has it read again, revealed (on a network volume too: it is asked for, the owner's word, 2026-11-27) and its path
+/// copied; then
 /// every tab closes but the lone one with nothing in it, the one up with control + W, and one of several closes the
 /// others.
 fn tab_rows<'a>(screen: &Screen<'a>, i: usize) -> Vec<(&'static str, &'static str, TabChoice<'a>)> {
     let mut rows = Vec::new();
     if let Some(file) = screen.files.get(i).copied().flatten() {
         rows.push(("reload", "", TabChoice::Reload));
-        if crate::browse::volume_of(file) != crate::browse::Volume::Network {
-            rows.push((REVEAL, "", TabChoice::Reveal(file)));
-        }
+        rows.push((REVEAL, "", TabChoice::Reveal(file)));
         rows.push(("copy path", "", TabChoice::CopyPath(file)));
     }
     if !lone(screen) {
@@ -4090,8 +4089,8 @@ pub(super) mod tests {
 
     /// what a tab's right-click menu offers (the owner's ask, 2026-11-27): a tab with a file, opened or not, has it read
     /// again, revealed and its path copied; every tab closes but the lone one with nothing in it, the one up with
-    /// control + W, and one of several closes the others. a file on a network volume is not revealed, as the browser
-    /// reveals none there
+    /// control + W, and one of several closes the others. a file on a network volume is revealed too, as asked for (the
+    /// owner, 2026-11-27)
     #[test]
     fn a_tabs_menu_offers_what_applies_to_that_tab() {
         let at = |name: &str| -> &'static Path { Box::leak(std::env::temp_dir().join(name).into_boxed_path()) };
@@ -4106,7 +4105,7 @@ pub(super) mod tests {
         assert_eq!(rows(&screen(vec!["a.mov"], vec![Some(a)], None, Some("it does not open")), 0), and(&[("close", "ctrl W")]), "a file that did not open is read again all the same");
         assert_eq!(rows(&screen(vec!["a.mov", "browser"], vec![Some(a), None], Some(model()), None), 1), [("close", ""), ("close others", "")], "the browser has no file");
         assert_eq!(rows(&screen(vec!["browser"], vec![None], None, None), 0), Vec::<(&str, &str)>::new(), "the lone tab with nothing in it has nothing");
-        assert_eq!(rows(&screen(vec!["c.mov"], vec![Some(share)], Some(model()), None), 0), [("reload", ""), ("copy path", ""), ("close", "ctrl W")], "a file on a share");
+        assert_eq!(rows(&screen(vec!["c.mov"], vec![Some(share)], Some(model()), None), 0), and(&[("close", "ctrl W")]), "a file on a share");
     }
 
     /// a right click on a tab opens its menu with its corner under the pointer, as the browser's opens, and selects no
