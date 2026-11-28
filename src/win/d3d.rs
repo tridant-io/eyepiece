@@ -197,7 +197,10 @@ impl Gpu {
                 Format: DXGI_FORMAT_R10G10B10A2_UNORM,
                 SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
                 BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
-                BufferCount: 2,
+                // three, so the next frame has a buffer to be drawn into: with two, play begun after a second or more
+                // standing still had its first frames wait for one, the gpu held up to two refreshes in the clear
+                // (measured 2026-11-28). the latency above still lets only one frame wait for the display
+                BufferCount: 3,
                 Scaling: DXGI_SCALING_STRETCH,
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
                 AlphaMode: DXGI_ALPHA_MODE_IGNORE,
