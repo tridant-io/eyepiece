@@ -741,6 +741,43 @@ foreach ($made in $copy, $trimmed, $trimNotes, "$trimNotes.previous", $trims) {
     if (Test-Path -LiteralPath $made) { Write-Host "removing $made"; Remove-Item -LiteralPath $made }
 }
 
+# ---- export (the owner's design, 2026-11-27): control + E opens the export panel, a third panel as big as settings,
+# its presets listed at its left with the one up lit (the only bright words there). a press on a preset brings its page
+# up, esc closes it, and control + E with it up exports and closes it. the clip is upright in a 1280 x 720 window, so
+# the black beside it holds the sidebar: 260 across and 110 down, its items from 31 down, 27 a row, 17 for the rule
+# after the copies and 21 for the platforms' name. what is exported then waits or runs (the engine's), and the strip
+# says so with a quiet button left of help, whose right edge is 4 left of help's 1064. the clip is the tests' own copy
+# in a folder of their own, as an export is written beside it
+$exports = Join-Path $env:APPDATA 'exports'
+New-Item -ItemType Directory -Force $exports | Out-Null
+$upright = Join-Path $exports 'h264_720_turn90.mp4'
+Copy-Item -LiteralPath (Join-Path $media 'h264_720_turn90.mp4') -Destination $upright
+Start-Player $upright
+Assert-Frame 'an upright clip to export' 0 2
+Set-Size 1280 720; Start-Sleep -Milliseconds 400
+Move-Pointer 640 400
+function Get-ExportItem([int]$n) { $top = 110 + 31 + 27 * $n + $(if ($n -ge 3) { 17 } else { 0 }) + $(if ($n -ge 7) { 21 } else { 0 }); Get-Bright 274 ($top + 4) 430 ($top + 22) }
+$before = Get-Bright 262 140 436 600
+Send-Key 0x45 1 4; Start-Sleep -Milliseconds 400
+Confirm-That 'control + E opens the export panel on h.264 for review' ($before -eq 0 -and (Get-ExportItem 3) -gt 0) "bright pixels: $before before, $(Get-ExportItem 3) on its row"
+Click-At 320 (110 + 31 + 27 * 7 + 17 + 21 + 13); Start-Sleep -Milliseconds 300
+Confirm-That 'a press on youtube brings its page up' ((Get-ExportItem 7) -gt 0 -and (Get-ExportItem 3) -eq 0) "youtube's row $(Get-ExportItem 7), review's $(Get-ExportItem 3)"
+Send-Key 0x1B; Start-Sleep -Milliseconds 300
+Confirm-That 'esc closes it' ((Get-Bright 262 140 436 600) -eq 0) "bright pixels left: $(Get-Bright 262 140 436 600)"
+$strip = Get-Bright 860 6 1060 26
+Send-Key 0x45 1 4; Start-Sleep -Milliseconds 300
+Send-Key 0x45 1 4; Start-Sleep -Milliseconds 600
+Move-Pointer 640 60
+Confirm-That 'control + E with the panel up exports and closes it' ((Get-Bright 262 140 436 600) -eq 0) "bright pixels left: $(Get-Bright 262 140 436 600)"
+$said = 0
+foreach ($i in 1..30) { $said = Get-Bright 860 6 1060 26; if ($said -gt 0) { break }; Start-Sleep -Milliseconds 100 }
+Confirm-That 'the strip says the export is under way, or done, left of help' ($strip -eq 0 -and $said -gt 0) "bright pixels: $strip before, $said after"
+# a two-frame export is done by now, so the close asks nothing
+Start-Sleep -Milliseconds 2000
+Stop-Player
+# the copy, what was exported beside it, each named before it goes, then the folder. nothing recursive
+foreach ($made in @(Get-ChildItem -LiteralPath $exports -File) + (Get-Item -LiteralPath $exports)) { Write-Host "removing $($made.FullName)"; Remove-Item -LiteralPath $made.FullName }
+
 # ---- markup (fig. 19), and what a saved screenshot carries (figs 18, 20). E turns the pointer into a pen: a drag on
 # the picture draws a rectangle on the frame on screen, and control + Z takes it back. the screenshot menu's three
 # switches put the marks, the guides and a caption into a saved frame, and are kept between runs.
