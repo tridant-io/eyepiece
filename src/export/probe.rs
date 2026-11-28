@@ -39,16 +39,17 @@ pub(crate) fn program() -> Option<PathBuf> {
     at.is_file().then_some(at)
 }
 
-/// ffmpeg's program as a process of its own, behind the player: below-normal priority with no console window on
-/// windows, the utility class of service on a mac (decision 6)
+/// ffmpeg's program as a process of its own, behind the player: idle priority with no console window on windows, the
+/// utility class of service on a mac (decision 6). idle, not below-normal: a cpu encode at below-normal beside a 4k
+/// prores clip playing doubled its late frames (measured 2026-11-28); idle still has every core no one else wants
 pub(crate) fn spawnable(program: &Path) -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
+        const IDLE_PRIORITY_CLASS: u32 = 0x0000_0040;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         let mut command = Command::new(program);
-        command.creation_flags(BELOW_NORMAL_PRIORITY_CLASS | CREATE_NO_WINDOW);
+        command.creation_flags(IDLE_PRIORITY_CLASS | CREATE_NO_WINDOW);
         command
     }
     #[cfg(not(windows))]
@@ -237,6 +238,26 @@ pub(crate) mod tests {
     }
 
     /// ffmpeg's program dies with the player that started it, however the player ends (the owner's ask, 2026-11-27):
+    /// an export's ffmpeg runs at idle priority on windows: at below-normal, a prores or hap q encode beside a 4k prores
+    /// clip playing doubled its late frames, and at idle they were as with no export at all (measured 2026-11-28)
+    #[cfg(windows)]
+    #[test]
+    fn an_exports_ffmpeg_runs_at_idle_priority() {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{GetPriorityClass, OpenProcess, IDLE_PRIORITY_CLASS, PROCESS_QUERY_LIMITED_INFORMATION};
+        let endless = ["-hide_banner", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", "nullsrc=s=16x16:r=1", "-f", "null", "-"];
+        let mut ffmpeg = spawnable(&program().unwrap()).args(endless).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
+        let class = unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, ffmpeg.id()).unwrap();
+            let class = GetPriorityClass(handle);
+            let _ = CloseHandle(handle);
+            class
+        };
+        ffmpeg.kill().unwrap();
+        ffmpeg.wait().unwrap();
+        assert_eq!(class, IDLE_PRIORITY_CLASS.0);
+    }
+
     /// a copy of these tests stands for the player, starts an encode that would run on, reads its progress as an export
     /// does, and is killed; its ffmpeg is gone within two seconds
     #[test]
