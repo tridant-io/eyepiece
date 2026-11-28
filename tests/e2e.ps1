@@ -529,6 +529,34 @@ Click-At 60 16; Assert-Frame 'a click on a tab puts it up' 1 24
 Click-At 109 16; Assert-Title 'the mark on the tab that is up closes it' '^eyepiece$'
 Stop-Player
 
+# ---- a tab's right-click menu (the owner's ask, 2026-11-27): its corner under the pointer, its rows 24 high from 13
+# under it (reload, reveal, copy path), then a rule of 9 and close, close others. the clip's tab is 123 wide from the
+# left. reload keeps the frame; with a new tab up, close others on the clip's tab leaves the clip, alone; copy path
+# puts its path on the clipboard, which is put back after as above. reveal is never pressed here: it would bring
+# explorer up in front of whoever is using the machine
+function Get-TabRow([int]$n) { 16 + 13 + 24 * ($n + 0.5) + $(if ($n -ge 3) { 9 } else { 0 }) }
+$clip = Join-Path $media 'h264_320.mp4'
+Start-Player $clip
+Send-Key 0x47; Assert-Frame 'the clip is on frame 1, for its tab''s menu' 1 24
+RightClick-At 60 16; Click-At 150 (Get-TabRow 0); Start-Sleep -Milliseconds 500
+Assert-Frame 'reload, in the tab''s menu, keeps the frame' 1 24
+Send-Key 0x4E; Assert-Title 'N opens a new tab, which is up' '^eyepiece$'
+RightClick-At 60 16; Click-At 150 (Get-TabRow 4)
+Assert-Frame 'close others, in the clip''s tab''s menu, closes the new tab and leaves the clip up' 1 24
+Send-Key 0xDD; Start-Sleep -Milliseconds 500
+Confirm-That 'and the clip''s is the only tab: ] stays on it' ((Get-Title) -match '^h264_320\.mp4 . 1 / 24 ') "the title is '$(Get-Title)'"
+Add-Type -AssemblyName System.Windows.Forms
+$held = [System.Windows.Forms.Clipboard]::GetDataObject()
+$more = if ($held) { @($held.GetFormats() | Where-Object { $_ -notin 'System.String', 'UnicodeText', 'Text', 'OEMText', 'Locale' }) } else { @() }
+if ($more.Count -eq 0) {
+    $was = Get-Clipboard -Raw
+    RightClick-At 60 16; Click-At 150 (Get-TabRow 2); Start-Sleep -Milliseconds 400
+    $copied = Get-Clipboard -Raw
+    if ($was) { Set-Clipboard -Value $was } else { [System.Windows.Forms.Clipboard]::Clear() }
+    Confirm-That 'copy path, in a tab''s menu, copies its file''s path' ($copied -eq $clip) "the clipboard held '$copied'"
+} else { Write-Host 'skip  copy path in a tab''s menu: the clipboard holds more than plain text, which this test would not put back' }
+Stop-Player
+
 # ---- 10-bit hevc in hardware: its key frames have pictures that are shown before them
 Start-Player (Join-Path $media 'hevc10_320.mp4')
 Assert-Frame 'hevc opens on frame 0, decoded by the gpu' 0 24 'hardware'

@@ -37,6 +37,21 @@ pub fn row(ui: &mut egui::Ui, height: f32) -> Rect {
     ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover()).0
 }
 
+/// a row of a small menu, as the right-click menu draws one: its words, and its key at the right. true when clicked
+pub fn menu_row(ui: &mut egui::Ui, name: &str, key: Option<&str>) -> bool {
+    let rect = row(ui, 24.0);
+    let response = ui.interact(rect, ui.scope_id().with(("menu-row", name)), Sense::click());
+    if response.hovered() {
+        ui.painter().rect_filled(rect, 3.0, HOVER);
+    }
+    let galley = ui.painter().layout_no_wrap(name.to_string(), font(SANS, 12.0), FG);
+    ui.painter().galley(Pos2::new(rect.left() + 6.0, text_top(ui.painter(), font(SANS, 12.0), rect.center().y)), galley, FG);
+    if let Some(key) = key {
+        key_cap(ui, Pos2::new(rect.right() - 6.0, rect.center().y), key, false, DIM);
+    }
+    response.clicked()
+}
+
 /// a key's name in its small outlined cap, with its right middle (or, `from_left`, its left middle) at `at`.
 /// returns the cap.
 pub fn key_cap(ui: &egui::Ui, at: Pos2, key: &str, from_left: bool, color: Color32) -> Rect {

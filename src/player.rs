@@ -599,7 +599,7 @@ impl View {
             Action::Zoom(zoom) => self.framing.set_zoom(*zoom, None, window),
             Action::Pan(by) => self.framing.pan(*by, window),
             Action::Look(look) => self.set_look(*look),
-            Action::Key(..) | Action::GoClip(_) | Action::NewTab | Action::SelectTab(_) | Action::CloseTab(_) | Action::Open(_) | Action::OpenIn(..) | Action::Reveal(_) | Action::PlayFolder(_) | Action::PlayTree(..) | Action::PlayFiles(_) | Action::BrowsePlayed | Action::Loop(_) | Action::Browse(_) | Action::Shot(_) | Action::Copy(_) | Action::Volume(_) | Action::Mute | Action::Guides(_) | Action::Fullscreen | Action::MoveWindow | Action::Minimize | Action::ToggleMaximize | Action::Close | Action::Settings(_) | Action::OpenUrl(_) => {}
+            Action::Key(..) | Action::GoClip(_) | Action::NewTab | Action::SelectTab(_) | Action::CloseTab(_) | Action::Reload(_) | Action::Open(_) | Action::OpenIn(..) | Action::Reveal(_) | Action::PlayFolder(_) | Action::PlayTree(..) | Action::PlayFiles(_) | Action::BrowsePlayed | Action::Loop(_) | Action::Browse(_) | Action::Shot(_) | Action::Copy(_) | Action::Volume(_) | Action::Mute | Action::Guides(_) | Action::Fullscreen | Action::MoveWindow | Action::Minimize | Action::ToggleMaximize | Action::Close | Action::Settings(_) | Action::OpenUrl(_) => {}
             Action::Extras(_) | Action::Mark(..) | Action::ClearMarks | Action::Change(..) | Action::Range(..) | Action::OwnRange(..) | Action::CheckUpdates | Action::StartUpdate | Action::StopUpdate | Action::Save { .. } | Action::StopSaving | Action::CopyNotes(_) => {}
         }
     }
@@ -807,6 +807,8 @@ enum Why {
     Ran,
     /// the file on screen changed on disk: it comes up on the same frame
     Changed,
+    /// the file on screen was asked to be read again (a tab's reload): it comes up as a changed one does
+    Reloaded,
 }
 
 /// a clip on its way to a tab: opened off the drawing thread, and put up once its first frame is in its painter.
@@ -920,12 +922,13 @@ impl Coming {
 /// what a tab hands on to the clip coming to it. a file opened in the tab starts as a clip does (a closed tab
 /// brought back, on its frame, zoom and pan). another clip of the folder starts from its first frame (the owner,
 /// 2026-11-25); a step by hand between clips of one size and length keeps the zoom and pan. a file that changed on
-/// disk keeps its frame, its trim, zoom and pan, as far as the new file has them. the speed, the look and loop
-/// analysis are the tab's and stay through a folder's cuts; a trim is its clip's and does not. two tabs, not a
-/// folder, are how versions flip on the same frame.
+/// disk, or was read again on asking, keeps its frame, its trim, zoom and pan, as far as the new file has them. the
+/// speed, the look and loop analysis are the tab's and stay through a folder's cuts; a trim is its clip's and does
+/// not. two tabs, not a folder, are how versions flip on the same frame.
 fn seed(view: &mut View, why: Why, place: Option<(usize, Framing, Look)>, old: Option<&View>) {
+    let again = matches!(why, Why::Changed | Why::Reloaded);
     // a sequence kept ready before the rate for sequences changed comes up at the new one
-    if view.clip.rate_from == RateFrom::Assumed && why != Why::Changed {
+    if view.clip.rate_from == RateFrom::Assumed && !again {
         view.set_rate(clip::sequence_rate(), RateFrom::Assumed);
     }
     match (why, old) {
@@ -939,7 +942,7 @@ fn seed(view: &mut View, why: Why, place: Option<(usize, Framing, Look)>, old: O
             view.transport.set_speed(old.transport.speed());
             view.set_look(old.look);
             let same = (view.clip.upright() == old.clip.upright(), view.clip.timeline.frames() == old.clip.timeline.frames());
-            if why == Why::Changed {
+            if again {
                 // a sequence keeps the rate it had, set or assumed, as it keeps its trim
                 if let Some(rate) = old.clip.timeline.rate().filter(|_| old.clip.rate_from != RateFrom::File) {
                     view.set_rate(rate, old.clip.rate_from);
@@ -948,7 +951,7 @@ fn seed(view: &mut View, why: Why, place: Option<(usize, Framing, Look)>, old: O
                 let (mark_in, mark_out) = old.transport.trim();
                 view.transport.set_trim(mark_in, mark_out);
             }
-            if why != Why::Ran && same.0 && (why == Why::Changed || same.1) {
+            if why != Why::Ran && same.0 && (again || same.1) {
                 view.framing = old.framing.clone();
             }
             // (a still has no end and start for loop analysis to play into each other)
@@ -1446,16 +1449,16 @@ impl Tabs {
         tab.coming = Some(coming);
     }
 
-    /// the file at `path` changed on disk: every tab that has it open opens it again, and shows the new file in
-    /// place of the old when the tab is up.
-    fn reload(&mut self, path: &str, gpu: &Gpu, wake: &Sender<Event>) {
+    /// the file at `path` changed on disk, or was asked to be read again (`why`): every tab that has it open opens it
+    /// again, and shows the new file in place of the old when the tab is up.
+    fn reload(&mut self, path: &str, why: Why, gpu: &Gpu, wake: &Sender<Event>) {
         let Tabs { all, stragglers, .. } = self;
         for tab in all.iter_mut().filter(|tab| tab.path.as_deref() == Some(path)) {
             let item = tab.played.as_ref().map_or(0, |p| p.at);
             if let Some(before) = tab.coming.take() {
                 let_go(before, stragglers);
             }
-            tab.coming = Some(Coming::start(item, path.to_string(), Why::Changed, gpu.hardware(), wake.clone()));
+            tab.coming = Some(Coming::start(item, path.to_string(), why, gpu.hardware(), wake.clone()));
         }
     }
 
@@ -1521,8 +1524,8 @@ impl Tabs {
     /// frame, and puts it up in place of what the tab shows when that frame is in its painter. it waits up to
     /// `patience` for what it needs next. what the tab hands on to it is `seed`'s; the window grows to a file opened
     /// in the tab.
-    /// Some when the tab shows something new, with what there is to say about it; Err says why a clip of a folder
-    /// did not open, and the clip on screen then stays.
+    /// Some when the tab shows something new, with what there is to say about it; Err says why a clip of a folder, or
+    /// a file asked to be read again, did not open, and the clip on screen then stays.
     fn bring_in(&mut self, gpu: &Gpu, window: Handle, settings: &Settings, wake: &Sender<Event>, patience: Duration) -> Result<Option<String>, String> {
         let hz = self.hz;
         let tab = self.tab();
@@ -1554,6 +1557,8 @@ impl Tabs {
                         }
                         // a file caught while it is still being written does not open: its next change brings it in
                         Why::Changed => Ok(None),
+                        // one asked for again says why it did not come, and the clip on screen stays
+                        Why::Reloaded => Err(format!("not reloaded · {why}")),
                         // play goes on to the next clip that opens, and says which it passed over: once round
                         // the folder at most, and no further than the loop mode goes
                         Why::Ran => {
@@ -1585,15 +1590,15 @@ impl Tabs {
         }
         let Some(mut coming) = tab.coming.take() else { return Ok(None) };
         let Some(mut view) = coming.view.take() else { return Ok(None) };
-        // a file that changed on disk says so, and whether it is on the frame it was on (the design's fig. 22)
+        // a file that changed on disk, or was read again, says so, and whether it is on the frame it was on (the
+        // design's fig. 22)
+        let place = |old: &View| if view.transport.frame() == old.transport.frame() { "same frame" } else { "its last frame" };
         let said = match (&tab.view, coming.why) {
-            (Some(old), Why::Changed) => {
-                let place = if view.transport.frame() == old.transport.frame() { "same frame" } else { "its last frame" };
-                format!("{} changed on disk at {} · {place}", view.clip.name, window::clock())
-            }
+            (Some(old), Why::Changed) => format!("{} changed on disk at {} · {}", view.clip.name, window::clock(), place(old)),
+            (Some(old), Why::Reloaded) => format!("reloaded · {} · {}", view.clip.name, place(old)),
             _ => coming.no_sound.take().map_or_else(String::new, |why| format!("no sound: {why}")),
         };
-        let goes_on = matches!(coming.why, Why::Stepped | Why::Changed) && tab.view.as_ref().is_some_and(View::playing);
+        let goes_on = matches!(coming.why, Why::Stepped | Why::Changed | Why::Reloaded) && tab.view.as_ref().is_some_and(View::playing);
         if coming.why == Why::Opened {
             tab.played = coming.played.take();
             // a folder's window is sized when its headers are read; where they are not read, to its first clip
@@ -2070,7 +2075,7 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 Event::Open(path) => {
                     tabs.open(&gpu, path, &wake, false);
                 }
-                Event::Changed(path) => tabs.reload(&path, &gpu, &wake),
+                Event::Changed(path) => tabs.reload(&path, Why::Changed, &gpu, &wake),
                 Event::Gone(path) => toast = say(format!("{} is no longer where it was on disk", Path::new(&path).file_name().map_or(path.as_str().into(), |n| n.to_string_lossy()))),
                 Event::Toast(said) => toast = say(said),
                 Event::Saved(said, file) => toast = say_saved(said, file),
@@ -2366,6 +2371,7 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
             let screen = Screen {
                 tabs: tabs.all.iter().map(Tab::name).collect(),
                 places: tabs.all.iter().map(|t| t.played.as_ref().map(|p| ui::Place { folder: &p.title, at: p.at, count: p.items.len(), clip: t.clip_name() })).collect(),
+                files: tabs.all.iter().map(|t| t.path.as_deref().map(Path::new)).collect(),
                 current: tabs.up,
                 clip: tab.view.as_ref().map(|v| {
                     let (cut, no_replace) = copied(v);
@@ -2434,6 +2440,11 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 Action::SelectTab(to) => tabs.select(*to),
                 Action::GoClip(to) => tabs.go_item(*to, Why::Stepped, &gpu, &wake),
                 Action::CloseTab(at) => tabs.close(*at),
+                Action::Reload(at) => {
+                    if let Some(path) = tabs.all.get(*at).and_then(|tab| tab.path.clone()) {
+                        tabs.reload(&path, Why::Reloaded, &gpu, &wake);
+                    }
+                }
                 // from the browser: in place of what the tab shows, or in a tab of its own, as the settings say
                 Action::Open(path) => {
                     tabs.open(&gpu, path.to_string_lossy().into_owned(), &wake, settings.browser_opens_in == settings::Opens::ThisTab);
@@ -3132,11 +3143,46 @@ mod tests {
         old.transport.go(5);
         let at = old.transport.frame();
         assert!(at > 0, "the clip has frames past its first");
-        for (why, frame) in [(Why::Stepped, 0), (Why::Ran, 0), (Why::Changed, at)] {
+        for (why, frame) in [(Why::Stepped, 0), (Why::Ran, 0), (Why::Changed, at), (Why::Reloaded, at)] {
             let (_gpu, mut next) = view("hap_64.mov");
             seed(&mut next, why, None, Some(&old));
-            assert_eq!(next.transport.frame(), frame, "{}", match why { Why::Stepped => "stepped", Why::Ran => "ran", _ => "changed" });
+            assert_eq!(next.transport.frame(), frame, "{}", match why { Why::Stepped => "stepped", Why::Ran => "ran", Why::Reloaded => "reloaded", _ => "changed" });
         }
+    }
+
+    /// a tab's reload (its right-click menu, the owner's ask, 2026-11-27) opens its file again from disk, and it comes up
+    /// as one that changed on disk does: on its frame, with its trim, and says so. a file that no longer opens says
+    /// why, and the clip on screen stays
+    #[test]
+    fn a_reload_brings_the_file_up_again_on_its_frame() {
+        let (gpu, mut old) = view("h264_320.mp4");
+        old.transport.go(5);
+        old.transport.set_trim(Some(2), Some(9));
+        let path = format!("{}/tests/media/h264_320.mp4", env!("CARGO_MANIFEST_DIR"));
+        let (wake, _woken) = std::sync::mpsc::channel();
+        let keeper = notes::Keeper::start(None, || {});
+        let mut tabs = Tabs { all: vec![Tab { path: Some(path.clone()), view: Some(old), ..Tab::empty() }], up: 0, closed: Vec::new(), hz: 60.0, stragglers: Vec::new(), play_on_open: false, noted: HashMap::new(), keeper };
+        // (no window: a reload sizes none)
+        let window: Handle = unsafe { std::mem::zeroed() };
+        let up = |tabs: &mut Tabs| {
+            let until = Instant::now() + Duration::from_secs(20);
+            loop {
+                match tabs.bring_in(&gpu, window, &Settings::default(), &wake, Duration::from_millis(20)) {
+                    Ok(None) if Instant::now() < until => continue,
+                    done => return done,
+                }
+            }
+        };
+        tabs.reload(&path, Why::Reloaded, &gpu, &wake);
+        assert_eq!(up(&mut tabs), Ok(Some("reloaded · h264_320.mp4 · same frame".to_string())));
+        let v = tabs.all[0].view.as_ref().expect("the clip is up");
+        assert_eq!((v.transport.frame(), v.transport.trim()), (5, (Some(2), Some(9))));
+        let gone = std::env::temp_dir().join("eyepiece-reload-gone.mp4").to_string_lossy().into_owned();
+        tabs.all[0].path = Some(gone.clone());
+        tabs.reload(&gone, Why::Reloaded, &gpu, &wake);
+        let said = up(&mut tabs);
+        assert!(matches!(&said, Err(why) if why.starts_with("not reloaded · ")), "{said:?}");
+        assert!(tabs.all[0].view.is_some(), "the clip on screen stays");
     }
 
     /// with a trim set, the first frame is the trim's in frame (the owner's word, 2026-11-27): shift F, home and the
@@ -3176,7 +3222,7 @@ mod tests {
         clip.key(Key::Backspace, Mods::default(), None, window);
         assert_eq!((clip.transport.speed(), clip.transport.trim()), (1.0, (Some(8), Some(11))));
         // (the last is a file of three frames, which has neither point)
-        for (why, file, kept) in [(Why::Stepped, "h264_320.mp4", (None, None)), (Why::Ran, "h264_320.mp4", (None, None)), (Why::Changed, "h264_320.mp4", (Some(8), Some(11))), (Why::Changed, "hap_64.mov", (None, None))] {
+        for (why, file, kept) in [(Why::Stepped, "h264_320.mp4", (None, None)), (Why::Ran, "h264_320.mp4", (None, None)), (Why::Changed, "h264_320.mp4", (Some(8), Some(11))), (Why::Reloaded, "h264_320.mp4", (Some(8), Some(11))), (Why::Changed, "hap_64.mov", (None, None))] {
             let (_gpu, mut next) = view(file);
             seed(&mut next, why, None, Some(&clip));
             assert_eq!(next.transport.trim(), kept, "{file}");
@@ -3212,7 +3258,7 @@ mod tests {
             }
             let asked = {
                 let model = clip.model(window, None, &settings, Facts::Reading, "", (settings::Loop::One, false));
-                let mut out = ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), clip: Some(model), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &settings });
+                let mut out = ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &settings });
                 out.textures.clear();
                 out.actions
             };
