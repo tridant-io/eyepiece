@@ -600,7 +600,7 @@ impl View {
             Action::Pan(by) => self.framing.pan(*by, window),
             Action::Look(look) => self.set_look(*look),
             Action::Key(..) | Action::GoClip(_) | Action::NewTab | Action::SelectTab(_) | Action::CloseTab(_) | Action::Open(_) | Action::OpenIn(..) | Action::Reveal(_) | Action::PlayFolder(_) | Action::PlayTree(..) | Action::PlayFiles(_) | Action::BrowsePlayed | Action::Loop(_) | Action::Browse(_) | Action::Shot(_) | Action::Copy(_) | Action::Volume(_) | Action::Mute | Action::Guides(_) | Action::Fullscreen | Action::MoveWindow | Action::Minimize | Action::ToggleMaximize | Action::Close | Action::Settings(_) | Action::OpenUrl(_) => {}
-            Action::Extras(_) | Action::Mark(..) | Action::ClearMarks | Action::Change(..) | Action::Range(..) | Action::OwnRange(..) | Action::CheckUpdates | Action::StartUpdate | Action::StopUpdate | Action::Save { .. } | Action::StopSaving | Action::CopyNotes(_) => {}
+            Action::Extras(_) | Action::Mark(..) | Action::Marks(..) | Action::ClearMarks | Action::Change(..) | Action::Range(..) | Action::OwnRange(..) | Action::CheckUpdates | Action::StartUpdate | Action::StopUpdate | Action::Save { .. } | Action::StopSaving | Action::CopyNotes(_) => {}
         }
     }
 
@@ -2108,12 +2108,18 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 Event::Key { key: Key::Slash, mods } if !mods.ctrl && !mods.alt => ui.show_help(),
                 Event::Key { key: Key::W, mods } if mods.ctrl => tabs.close(tabs.up),
                 Event::Key { key: Key::T, mods } if mods.ctrl && mods.shift => tabs.reopen(&gpu, &wake),
-                // control + C copies the frame
-                Event::Key { key: Key::C, mods } if mods.ctrl && !browsing => {
-                    if let Some((v, marks)) = tabs.marked() {
-                        shoot(v, marks, &gpu, Shot::Copy, settings, scale, &wake);
+                // control + C copies the marks selected in markup mode, for control + V; with none, the frame
+                Event::Key { key: Key::C, mods } if mods.ctrl && !browsing => match ui.copy_marks() {
+                    0 => {
+                        if let Some((v, marks)) = tabs.marked() {
+                            shoot(v, marks, &gpu, Shot::Copy, settings, scale, &wake);
+                        }
                     }
-                }
+                    1 => toast = say("1 mark copied"),
+                    n => toast = say(format!("{n} marks copied")),
+                },
+                // and control + V puts the marks copied on the frame on screen
+                Event::Key { key: Key::V, mods } if mods.ctrl && !browsing && ui.markup() => ui.paste_marks(),
                 // in markup mode control + shift + Z, or control + Y, brings back the last change control + Z took back
                 Event::Key { key, mods } if mods.ctrl && !browsing && ui.markup() && (key == Key::Z && mods.shift || key == Key::Y) => {
                     if let Some((marks, _)) = tabs.marking() {
@@ -2496,6 +2502,12 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                     if let Some((marks, view)) = tabs.marking() {
                         let timeline = &view.clip.timeline;
                         marks.add(*frame, ui.group_selected(), mark.clone(), markup::lasting(settings.note_seconds, timeline.fps()), timeline.frames());
+                    }
+                }
+                Action::Marks(frame, added) => {
+                    if let Some((marks, view)) = tabs.marking() {
+                        let timeline = &view.clip.timeline;
+                        marks.add_all(*frame, ui.group_selected(), added.clone(), markup::lasting(settings.note_seconds, timeline.fps()), timeline.frames());
                     }
                 }
                 Action::ClearMarks => {

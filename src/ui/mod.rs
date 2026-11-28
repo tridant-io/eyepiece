@@ -388,6 +388,9 @@ pub enum Action {
     /// starts one there. the group selected taken off, or with none every group that shows on the frame on screen
     Mark(usize, Mark),
     ClearMarks,
+    /// marks put on this frame together, as one change: pasted, or the copies a drag made. they join a group as a
+    /// mark drawn there does
+    Marks(usize, Vec<Mark>),
     /// marks among those on this frame, each by its place there: changed (moved, scaled, inked, its text typed again)
     /// or, with none, taken off. one change, however many they are
     Change(usize, Vec<(usize, Option<Mark>)>),
@@ -770,8 +773,8 @@ impl Ui {
         self.keys_held(mods);
     }
 
-    /// what is held now, as it changes between presses: shift keeps a box being drawn square, and control with a
-    /// click puts a mark in the selection or takes it out.
+    /// what is held now, as it changes between presses: shift keeps a box being drawn square, control with a click
+    /// puts a mark in the selection or takes it out, and alt with a drag moves copies.
     pub fn keys_held(&mut self, mods: Mods) {
         self.markup.keys = mods;
     }
@@ -883,6 +886,18 @@ impl Ui {
     /// frame's marks.
     pub fn take_selected_marks(&mut self) -> Option<(usize, Vec<usize>)> {
         self.markup.on.then(|| self.markup.let_go()).flatten()
+    }
+
+    /// control + C: copies the marks selected in markup mode, for control + V. how many there were: with none, the
+    /// key copies the frame.
+    pub fn copy_marks(&mut self) -> usize {
+        if self.markup.on { self.markup.copy() } else { 0 }
+    }
+
+    /// control + V in markup mode: the marks copied go on the frame on screen in the next pass, which knows where
+    /// the picture is.
+    pub fn paste_marks(&mut self) {
+        self.markup.pasting = self.markup.on;
     }
 
     /// the group selected, by its place among the clip's groups: a mark drawn joins it, clear takes it off, and in
@@ -1275,8 +1290,8 @@ impl Ui {
             if opened {
                 self.commands_find.clear();
             }
-            let has_trim = trimmed(model).is_some();
-            let (drawn, chosen) = keys::menu(ui, at, room, self.commands_rect, opened, &mut self.commands_find, !framed(model), model.held.is_some(), (has_trim, model.copy_notes));
+            let (has_trim, marks) = (trimmed(model).is_some(), self.mark_selected());
+            let (drawn, chosen) = keys::menu(ui, at, room, self.commands_rect, opened, &mut self.commands_find, !framed(model), model.held.is_some(), (has_trim, model.copy_notes, marks));
             self.commands_rect = drawn;
             if let Some(chosen) = chosen {
                 actions.push(match chosen {

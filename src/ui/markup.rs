@@ -50,6 +50,8 @@ const GRIP_OUT: f32 = 4.0;
 const HANDLE: f32 = 7.0;
 /// text is scaled from half the design's size to eight times it
 const TEXT_SIZES: (f32, f32) = (0.5, 8.0);
+/// a mark pasted where one just like it stands goes this far right and down of it on screen
+const PASTE_STEP: f32 = 12.0;
 // a mark's menu, as wide as the bar's menus, its rows 24 high as the right-click menu's
 const MENU_WIDTH: f32 = 268.0;
 const MENU_ROW: f32 = 24.0;
@@ -74,7 +76,7 @@ pub(super) struct Markup {
     /// where the row of tools was drawn last: the controls stay up while the pointer is on it
     pub(super) row: Option<Rect>,
     /// what is held on the keyboard. shift keeps a box or a circle being drawn as wide as it is high on screen; with
-    /// control a click puts a mark in the selection or takes it out
+    /// control a click puts a mark in the selection or takes it out; with alt a drag moves copies
     pub(super) keys: Mods,
     /// the marks selected: their frame, and each one's place among the frame's marks with the mark as it was. one is
     /// let go when the frame's marks change under it (undo, another frame, another tab)
@@ -84,6 +86,10 @@ pub(super) struct Markup {
     /// the select tool's marquee, while it is dragged: where its press was, and the marks selected then that stay
     /// so (control was held)
     marquee: Option<(Pos2, Vec<(usize, Mark)>)>,
+    /// the marks control + C copied, which stay copied when the mode ends: they are pasted on any frame of any clip
+    copied: Vec<Mark>,
+    /// control + V was pressed: the marks copied go on the frame on screen at the next pass
+    pub(super) pasting: bool,
     /// the selected marks' menu, which a right click on one opened, where it was asked for; and where it was drawn
     /// last
     pub(super) menu: Option<Pos2>,
@@ -111,11 +117,12 @@ struct Grip {
 
 /// a hold on the marks selected: a corner of the one mark's bounds to scale it by, with its bounds at the press (or
 /// none, to move them all), where the press was, in the design's pixels, and the marks as the drag has them so far, in
-/// the selection's order
+/// the selection's order. with `copies` (alt was held at the press) the drag moves copies of them, and they stay
 struct Held {
     corner: Option<(usize, Rect)>,
     from: Pos2,
     now: Option<Vec<Mark>>,
+    copies: bool,
 }
 
 /// text being typed: the frame and the place in the file it goes on, where its field stands, and what is typed so far
@@ -371,6 +378,51 @@ impl Markup {
         !self.selected.1.is_empty()
     }
 
+    /// control + C: copies the marks selected, in the order they are drawn in. how many there were
+    pub(super) fn copy(&mut self) -> usize {
+        if self.selects() {
+            self.copied = self.selected.1.iter().map(|(_, mark)| mark.clone()).collect();
+        }
+        self.selected.1.len()
+    }
+
+    /// control + V: the marks copied go on the frame on screen, in the same place in the file, so a mark copied to
+    /// another frame or clip marks the same spot. where a mark just like one of them stands already (the frame they
+    /// were copied from, or pasted twice) they go a step right and down of it on screen, so the copy is seen; and
+    /// where each of them would be off the picture (a smaller clip) they go to its middle. the select tool is chosen,
+    /// to move them at once
+    fn paste(&mut self, ui: &egui::Ui, model: &Model, place: &Placing, scale: f32, on: &[&Mark], actions: &mut Vec<Action>) {
+        if self.copied.is_empty() {
+            return;
+        }
+        let mut marks = self.copied.clone();
+        // a step for each mark in the way at most: never round and round
+        for _ in on {
+            if !marks.iter().any(|mark| on.contains(&mark)) {
+                break;
+            }
+            marks = marks.iter().map(|mark| moved(place, mark, Vec2::splat(PASTE_STEP * scale))).collect();
+        }
+        let (x, y, w, h) = model.picture;
+        let picture = Rect::from_min_size(Pos2::new(x / scale, y / scale), Vec2::new(w / scale, h / scale));
+        let bounds: Vec<Rect> = marks.iter().map(|mark| Seen::of(ui.painter(), mark, place, scale).bounds()).collect();
+        if !bounds.iter().any(|bounds| bounds.intersects(picture)) {
+            let by = picture.center() - bounds.iter().fold(Rect::NOTHING, |all, bounds| all.union(*bounds)).center();
+            marks = marks.iter().map(|mark| moved(place, mark, by * scale)).collect();
+        }
+        self.tool = Tool::Select;
+        self.put(model, marks, actions);
+    }
+
+    /// marks put on the frame on screen together, as one change: pasted, or the copies a drag made. they are the
+    /// marks selected then, and their group is selected once they are in it
+    fn put(&mut self, model: &Model, marks: Vec<Mark>, actions: &mut Vec<Action>) {
+        let first = model.marks.map_or(0, |of| of.next_place(model.frame, self.group()));
+        self.selected = (model.frame, marks.iter().cloned().enumerate().map(|(nth, mark)| (first + nth, mark)).collect());
+        (self.held, self.menu, self.adopt) = (None, None, Some(model.frame));
+        actions.push(Action::Marks(model.frame, marks));
+    }
+
     /// a drag on the picture draws: every tool but select
     pub(super) fn draws(&self) -> bool {
         self.tool != Tool::Select
@@ -444,6 +496,9 @@ impl Markup {
                 (self.held, self.menu, asked) = (None, Some(at), true);
             }
         }
+        if std::mem::take(&mut self.pasting) {
+            self.paste(ui, model, &place, scale, &on, actions);
+        }
         if self.tool == Tool::Select {
             self.select(ui, picture, &place, scale, (model, &on), &seen, actions);
         }
@@ -487,19 +542,21 @@ impl Markup {
     fn select(&mut self, ui: &egui::Ui, picture: &egui::Response, place: &Placing, scale: f32, (model, on): (&Model, &[&Mark]), seen: &[Seen], actions: &mut Vec<Action>) {
         let down = ui.input(|i| i.pointer.primary_down());
         if let Some(at) = ui.input(|i| i.pointer.press_origin()).filter(|_| ui.input(|i| i.pointer.primary_pressed()) && picture.hovered()) {
-            // one mark selected has corners to scale it by; several have none
+            // one mark selected has corners to scale it by; several have none, nor has one pasted in this pass, which
+            // is not among the frame's yet
             let alone = match &self.selected.1[..] {
-                [(index, _)] => Some(grip_box(&seen[*index])),
+                [(index, _)] => seen.get(*index).map(grip_box),
                 _ => None,
             };
             let corner = alone.and_then(|bounds| Some((corners(bounds).iter().position(|c| c.distance(at) <= REACH)?, bounds)));
             (self.held, self.marquee) = (None, None);
             match (corner, pick(seen, at)) {
-                (Some(_), _) => self.held = Some(Held { corner, from: at, now: None }),
+                (Some(_), _) => self.held = Some(Held { corner, from: at, now: None, copies: false }),
                 (None, Some(index)) if self.keys.ctrl => {
-                    match self.selected.1.iter().position(|(place, _)| *place == index) {
-                        Some(nth) => _ = self.selected.1.remove(nth),
-                        None => self.selected.1.push((index, on[index].clone())),
+                    // kept in the order the marks are drawn in, which copies of them keep
+                    match self.selected.1.binary_search_by_key(&index, |(place, _)| *place) {
+                        Ok(nth) => _ = self.selected.1.remove(nth),
+                        Err(nth) => self.selected.1.insert(nth, (index, on[index].clone())),
                     }
                     self.selected.0 = model.frame;
                     self.regroup(model);
@@ -508,7 +565,7 @@ impl Markup {
                     if !self.has(index) {
                         self.take(model, index, on[index]);
                     }
-                    self.held = Some(Held { corner: None, from: at, now: None });
+                    self.held = Some(Held { corner: None, from: at, now: None, copies: self.keys.alt });
                 }
                 (None, None) => {
                     if !self.keys.ctrl {
@@ -523,8 +580,8 @@ impl Markup {
             match picture.interact_pointer_pos().filter(|_| down) {
                 Some(now) => {
                     let within = Rect::from_two_pos(*from, now);
-                    let reached = seen.iter().enumerate().filter(|(index, seen)| seen.touches(within) && !kept.iter().any(|(at, _)| at == index));
-                    self.selected = (model.frame, kept.iter().cloned().chain(reached.map(|(index, _)| (index, on[index].clone()))).collect());
+                    let has = |(index, seen): &(usize, &Seen)| seen.touches(within) || kept.iter().any(|(at, _)| at == index);
+                    self.selected = (model.frame, seen.iter().enumerate().filter(has).map(|(index, _)| (index, on[index].clone())).collect());
                     self.regroup(model);
                 }
                 None => self.marquee = None,
@@ -539,31 +596,36 @@ impl Markup {
                 });
             }
         }
-        if !down {
-            if let Some(Held { now: Some(now), .. }) = self.held.take() {
-                let to: Vec<_> = self.selected.1.iter().zip(&now).filter(|((_, was), now)| was != *now).map(|((index, _), now)| (*index, Some(now.clone()))).collect();
-                if !to.is_empty() {
-                    actions.push(Action::Change(self.selected.0, to));
-                    self.selected.1.iter_mut().zip(now).for_each(|((_, was), now)| *was = now);
-                }
-            }
+        if down {
+            return;
         }
+        // the release. a drag that came back to where it began changed nothing
+        let Some(Held { now: Some(now), copies, .. }) = self.held.take().filter(|held| held.now.as_ref().is_some_and(|now| self.selected.1.iter().zip(now).any(|((_, was), now)| was != now))) else { return };
+        if copies {
+            return self.put(model, now, actions);
+        }
+        actions.push(Action::Change(self.selected.0, self.selected.1.iter().zip(&now).map(|((index, _), now)| (*index, Some(now.clone()))).collect()));
+        self.selected.1.iter_mut().zip(now).for_each(|((_, was), now)| *was = now);
     }
 
     /// the marks that show on the frame on screen (those of every group whose range holds it), and the one being
-    /// drawn on it, over the picture and clipped to it: those selected as a drag has them so far, each in its bounds,
-    /// one alone with their handles; and not the text in the field. the marquee, while one is dragged.
+    /// drawn on it, over the picture and clipped to it: those selected as a drag has them so far, or the copies it
+    /// moves beside them, each in its bounds, one alone with their handles; and not the text in the field. the
+    /// marquee, while one is dragged.
     pub(super) fn marks(&self, ui: &egui::Ui, model: &Model, scale: f32, smoothing: f32) {
         let on = model.marks.map_or_else(Vec::new, |marks| marks.on(model.frame));
         let (x, y, w, h) = model.picture;
         let painter = ui.painter().with_clip_rect(Rect::from_min_size(Pos2::new(x / scale, y / scale), Vec2::new(w / scale, h / scale)));
         let place = placing(model);
-        let held = self.held.as_ref().and_then(|held| held.now.as_ref());
-        let selected: Vec<(usize, &Mark)> = self.selected.1.iter().enumerate().filter(|_| self.selected.0 == model.frame).map(|(nth, (index, mark))| (*index, held.map_or(mark, |now| &now[nth]))).collect();
+        let held = self.held.as_ref().and_then(|held| Some((held.now.as_ref()?, held.copies)));
+        let selected: Vec<(usize, &Mark)> = self.selected.1.iter().enumerate().filter(|_| self.selected.0 == model.frame).map(|(nth, (index, mark))| (*index, held.map_or(mark, |(now, _)| &now[nth]))).collect();
+        // copies stand beside the marks they are of, which are drawn as they are
+        let copying = held.is_some_and(|(_, copies)| copies);
+        let copies = selected.iter().filter(|_| copying).map(|(_, copy)| *copy);
         let editing = self.writing.as_ref().filter(|writing| writing.frame == model.frame).and_then(|writing| writing.replaces);
-        let shown = on.iter().enumerate().filter(|(index, _)| editing != Some(*index)).map(|(index, mark)| selected.iter().find(|(at, _)| *at == index).map_or(*mark, |(_, now)| now));
+        let shown = on.iter().enumerate().filter(|(index, _)| editing != Some(*index)).map(|(index, mark)| selected.iter().find(|(at, _)| *at == index && !copying).map_or(*mark, |(_, now)| now));
         let drawing = self.drawn(model, scale, smoothing).filter(|(frame, _)| *frame == model.frame).map(|(_, mark)| mark);
-        draw_marks(&painter, shown.chain(drawing.as_ref()), &place, scale);
+        draw_marks(&painter, shown.chain(copies).chain(drawing.as_ref()), &place, scale);
         // the lines of a selection, in the light the chosen tool is lit with
         let outline = |bounds: Rect| {
             ui.painter().rect_stroke(bounds, 0.0, (1.0, SOLID), egui::StrokeKind::Outside);
@@ -1172,11 +1234,11 @@ mod tests {
         pass(&mut ui, &click(first));
         assert_eq!((picked(&ui), ui.group_selected()), (vec![1], Some(1)), "taken out");
         assert_eq!(pass(&mut ui, &drag(first, (260.0, 140.0))), vec![], "and with control a drag moves nothing");
-        assert_eq!(picked(&ui), [1, 0], "it only put the mark back in");
+        assert_eq!(picked(&ui), [0, 1], "it only put the mark back in, in the order they are drawn in");
         pass(&mut ui, &click((560.0, 200.0)));
-        assert_eq!(picked(&ui), [1, 0], "a press on no mark keeps them");
+        assert_eq!(picked(&ui), [0, 1], "a press on no mark keeps them");
         pass(&mut ui, &drag((420.0, 95.0), (490.0, 160.0)));
-        assert_eq!(picked(&ui), [1, 0, 2], "and its marquee adds the mark it holds");
+        assert_eq!(picked(&ui), [0, 1, 2], "and its marquee adds the mark it holds");
         ui.keys_held(Mods::default());
         pass(&mut ui, &click((560.0, 200.0)));
         assert!(picked(&ui).is_empty(), "without control, a press on no mark lets go");
@@ -1264,6 +1326,119 @@ mod tests {
         assert_eq!(pass(&mut ui, &click(in_row)), vec![inked(5, &[1, 2])], "an ink in the row of tools");
         pass(&mut ui, &right_click((230.0, 100.0)));
         assert_eq!(picked(&ui), [0], "a right click on another mark selects it alone");
+    }
+
+    /// a box as `boxed` makes it, moved `by` on screen
+    fn stepped((a, b): ((f32, f32), (f32, f32)), by: f32) -> Mark {
+        boxed((a.0 + by, a.1 + by), (b.0 + by, b.1 + by))
+    }
+
+    /// whether the marks are these boxes, as near as a place put through the window and back is
+    fn same(marks: &[Mark], boxes: &[Mark]) -> bool {
+        let corners = |mark: &Mark| match mark.shape {
+            Shape::Rectangle(a, b) => (a, b),
+            _ => panic!("{mark:?}"),
+        };
+        marks.len() == boxes.len() && marks.iter().zip(boxes).all(|(mark, wanted)| near(corners(mark).0, corners(wanted).0) && near(corners(mark).1, corners(wanted).1) && mark.ink == wanted.ink)
+    }
+
+    /// control + C copies the marks selected, and control + V puts the copies on the frame on screen as one change
+    /// (the owner's ask, 2026-11-27; the player asks, with the keys). on another frame or another clip they stand in
+    /// the same place in the file, so a mark copied on marks the same spot. where a mark just like one of them stands
+    /// already (the frame they were copied from, or pasted twice) they stand a step right and down of it on screen, 12
+    /// of the design's pixels, so the copy is seen. they join the group a mark drawn there would, and come in
+    /// selected with the select tool chosen, their group selected once they are there.
+    #[test]
+    fn marks_copied_are_pasted_in_place_or_a_step_off_where_one_just_like_them_stands() {
+        let mut marks = three();
+        let (second, third) = (((300.0, 200.0), (400.0, 250.0)), ((430.0, 110.0), (480.0, 150.0)));
+        let mut ui = Ui::new((640, 360), 1.0, false, None, None);
+        ui.toggle_markup();
+        ui.markup.tool = Tool::Select;
+        let rest = [(560.0, 200.0, None)];
+        assert_eq!(ui.copy_marks(), 0, "none selected: control + C is the frame's");
+        ui.paste_marks();
+        assert_eq!(drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &rest), vec![], "none copied: nothing to paste");
+        drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &click((455.0, 110.0)));
+        ui.keys_held(Mods { ctrl: true, ..Mods::default() });
+        drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &click((300.0, 225.0)));
+        ui.keys_held(Mods::default());
+        assert_eq!(ui.copy_marks(), 2, "both, in the order they are drawn in");
+        // a drawing tool chosen meanwhile: pasting chooses select again, to move what was pasted
+        ui.markup.tool = Tool::Pen;
+        for (steps, places) in [(1.0, [3, 4]), (2.0, [5, 6])] {
+            ui.paste_marks();
+            let pasted = drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &rest);
+            let [Action::Marks(0, copies)] = &pasted[..] else { panic!("{pasted:?}") };
+            assert!(same(copies, &[stepped(second, 12.0 * steps), stepped(third, 12.0 * steps)]), "pasted {steps} times on the frame they were copied from: {copies:?}");
+            // as the player adds them: into the group selected, the two boxes' own
+            marks.add_all(0, ui.group_selected(), copies.clone(), 1, 3);
+            drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &rest);
+            assert_eq!((picked(&ui), ui.group_selected(), ui.markup.tool), (places.to_vec(), Some(1), Tool::Select), "the copies are the marks selected, in their group");
+        }
+        assert_eq!(marks.groups()[1].marks.len(), 6);
+        assert!(marks.undo() && marks.groups()[1].marks.len() == 4, "a paste is one change");
+        // another frame, which no group covers: the same place, in a group of their own
+        ui.paste_marks();
+        let pasted = drive_with(&mut ui, Model { frame: 2, marks: Some(&marks), ..model() }, &rest);
+        assert_eq!(pasted, vec![Action::Marks(2, vec![boxed(second.0, second.1), boxed(third.0, third.1)])]);
+        marks.add_all(2, ui.group_selected(), vec![boxed(second.0, second.1), boxed(third.0, third.1)], 1, 3);
+        drive_with(&mut ui, Model { frame: 2, marks: Some(&marks), ..model() }, &rest);
+        assert_eq!((picked(&ui), ui.group_selected()), (vec![0, 1], Some(2)));
+        // another clip, with no notes yet: the same place
+        ui.paste_marks();
+        assert_eq!(drive_with(&mut ui, Model { marks: Some(&Marks::default()), ..model() }, &rest), vec![Action::Marks(0, vec![boxed(second.0, second.1), boxed(third.0, third.1)])]);
+        // a smaller clip, half as wide and high, where each of them would be off the picture: they go to its middle,
+        // as they stand to each other. the first is the lower left of the two, the second the upper right
+        ui.paste_marks();
+        let pasted = drive_with(&mut ui, Model { shown_size: (32, 32), marks: Some(&Marks::default()), ..model() }, &rest);
+        let [Action::Marks(0, copies)] = &pasted[..] else { panic!("{pasted:?}") };
+        let small = Placing { picture: model().picture, look: Look::default(), size: (32, 32) };
+        let seen: Vec<_> = copies.iter().map(|mark| if let Shape::Rectangle(a, b) = mark.shape { (small.to_window(a), small.to_window(b)) } else { panic!("{mark:?}") }).collect();
+        let middle = ((seen[0].0.0 + seen[1].1.0) / 2.0, (seen[1].0.1 + seen[0].1.1) / 2.0);
+        assert!((middle.0 - 320.0).abs() < 0.01 && (middle.1 - 180.0).abs() < 0.01, "their middle is at {middle:?}");
+        assert!((seen[0].1.0 - seen[0].0.0 - 200.0).abs() < 0.01, "and each is as large as it was in the file: {seen:?}");
+        // out of markup mode nothing is pasted
+        ui.toggle_markup();
+        ui.paste_marks();
+        assert_eq!(drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &rest), vec![]);
+    }
+
+    /// a drag with alt held moves copies of the marks selected, and the marks stay where they are (the owner's ask,
+    /// 2026-11-27): the release adds the copies as one change, and they are the marks selected then. a mark that was
+    /// not selected is taken alone, as a plain press takes it. alt with a click copies nothing.
+    #[test]
+    fn alt_with_a_drag_moves_copies_and_the_marks_stay() {
+        let mut marks = three();
+        let (first, second, third) = (((200.0, 100.0), (260.0, 160.0)), ((300.0, 200.0), (400.0, 250.0)), ((430.0, 110.0), (480.0, 150.0)));
+        let mut ui = Ui::new((640, 360), 1.0, false, None, None);
+        ui.toggle_markup();
+        ui.markup.tool = Tool::Select;
+        ui.keys_held(Mods { alt: true, ..Mods::default() });
+        assert_eq!(drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &click((230.0, 100.0))), vec![], "a click copies nothing");
+        // the first box's top side, dragged 40 across and 50 down, up to the release
+        let copied = drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &drag((230.0, 100.0), (270.0, 150.0))[..5]);
+        let [Action::Marks(0, copies)] = &copied[..] else { panic!("{copied:?}") };
+        assert!(same(copies, &[boxed((240.0, 150.0), (300.0, 210.0))]), "{copies:?}");
+        marks.add_all(0, ui.group_selected(), copies.clone(), 1, 3);
+        drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &[(270.0, 150.0, None)]);
+        assert_eq!((picked(&ui), ui.group_selected()), (vec![1], Some(0)), "the copy is selected, in the box's group");
+        assert_eq!(marks.on(0)[0], &boxed(first.0, first.1), "and the box stays");
+        // the other two selected, and one of them dragged with alt: copies of both
+        ui.keys_held(Mods::default());
+        drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &click((300.0, 225.0)));
+        ui.keys_held(Mods { ctrl: true, ..Mods::default() });
+        drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &click((455.0, 110.0)));
+        ui.keys_held(Mods { alt: true, ..Mods::default() });
+        let copied = drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &drag((455.0, 110.0), (445.0, 170.0))[..5]);
+        let [Action::Marks(0, copies)] = &copied[..] else { panic!("{copied:?}") };
+        let by = |(a, b): ((f32, f32), (f32, f32))| boxed((a.0 - 10.0, a.1 + 60.0), (b.0 - 10.0, b.1 + 60.0));
+        assert!(same(copies, &[by(second), by(third)]), "{copies:?}");
+        marks.add_all(0, ui.group_selected(), copies.clone(), 1, 3);
+        drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &[(445.0, 170.0, None)]);
+        assert_eq!(picked(&ui), [4, 5], "the copies are selected");
+        assert_eq!(marks.on(0).len(), 6);
+        assert!(marks.undo() && marks.on(0).len() == 4, "the copies of a drag are one change");
     }
 
     /// with a mark selected, an ink in the row of tools recolors it (the owner's word, 2026-11-26), and is the ink of

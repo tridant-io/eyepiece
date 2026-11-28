@@ -288,12 +288,25 @@ impl Marks {
     /// a mark drawn on `frame`: it joins the group `home` names, or starts one there that lasts `lasting` frames, and
     /// no further than the last of the clip's `frames`
     pub fn add(&mut self, frame: usize, selected: Option<usize>, mark: Mark, lasting: usize, frames: usize) {
+        self.add_all(frame, selected, vec![mark], lasting, frames);
+    }
+
+    /// `add` for marks put on `frame` together, as one change: pasted, or the copies a drag made
+    pub fn add_all(&mut self, frame: usize, selected: Option<usize>, marks: Vec<Mark>, lasting: usize, frames: usize) {
         let mut groups = self.groups.clone();
         match self.home(frame, selected) {
-            Some(group) => groups[group].marks.push(mark),
-            None => groups.push(Group { frames: (frame, (frame + lasting.max(1) - 1).min(frames.saturating_sub(1)).max(frame)), marks: vec![mark] }),
+            Some(group) => groups[group].marks.extend(marks),
+            None => groups.push(Group { frames: (frame, (frame + lasting.max(1) - 1).min(frames.saturating_sub(1)).max(frame)), marks }),
         }
         self.change_to(groups);
+    }
+
+    /// where among the marks on `frame` the first of those added there next will stand: after the marks of the group
+    /// they join, or after them all in a group of their own
+    pub fn next_place(&self, frame: usize, selected: Option<usize>) -> usize {
+        let home = self.home(frame, selected);
+        let before = self.groups.iter().enumerate().filter(|(g, group)| group.covers(frame) && home.is_none_or(|home| *g <= home));
+        before.map(|(_, group)| group.marks.len()).sum()
     }
 
     /// marks among those on a frame, each by its place there, made what `to` has for it (moved, scaled, another ink,
@@ -540,6 +553,27 @@ mod tests {
         assert!(marks.undo() && on(&marks, 0) == [mark(1.0), mark(2.0), mark(3.0), mark(4.0)]);
         marks.change(0, &[(9, None)]);
         assert_eq!(marks.changes(), 4, "no mark named: no change");
+    }
+
+    /// marks put on a frame together (pasted, or the copies a drag made) are one change, which one undo takes back.
+    /// they join the group a mark drawn there would: the one selected when its range holds the frame, else the newest
+    /// that does, else one of their own. `next_place` says where among the frame's marks the first of them stands.
+    #[test]
+    fn marks_added_together_are_one_change_and_join_the_group_a_mark_drawn_there_would() {
+        let group = |frames, marks: &[f32]| Group { frames, marks: marks.iter().map(|x| mark(*x)).collect() };
+        let was = [group((0, 9), &[1.0]), group((0, 9), &[2.0])];
+        let mut marks = Marks::of(was.to_vec(), false);
+        assert_eq!((marks.next_place(0, Some(0)), marks.next_place(0, None), marks.next_place(40, Some(0))), (1, 2, 0));
+        marks.add_all(0, Some(0), vec![mark(7.0), mark(8.0)], 20, 100);
+        assert_eq!(on(&marks, 0), [mark(1.0), mark(7.0), mark(8.0), mark(2.0)], "the group selected, after its own marks");
+        marks.add_all(0, None, vec![mark(9.0)], 20, 100);
+        assert_eq!(marks.groups()[1], group((0, 9), &[2.0, 9.0]), "the newest that covers the frame");
+        marks.add_all(40, Some(0), vec![mark(5.0), mark(6.0)], 20, 100);
+        assert_eq!(marks.groups()[2], group((40, 59), &[5.0, 6.0]), "no group covers the frame: one of their own");
+        marks.add_all(0, None, Vec::new(), 20, 100);
+        assert_eq!(marks.changes(), 3, "each is one change, and none added is none");
+        assert!(marks.undo() && marks.groups().len() == 2 && marks.undo() && marks.undo());
+        assert_eq!(marks.groups(), was);
     }
 
     /// every change to a clip's notes is a step undo takes back, the last first, and redo brings back: a mark drawn,

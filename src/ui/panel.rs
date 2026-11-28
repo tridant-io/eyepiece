@@ -1270,6 +1270,23 @@ mod tests {
         assert_eq!(mono, ["0.2.29", "n9.0.2-62-gac1c6e003f,", "ac1c6e003f.", "9.0"]);
     }
 
+    /// the lines of help's table of keys end inside its page at the panel's full size, so none is scrolled out of
+    /// sight: the page has no line to spare, and a key added to the table goes on a line that is there.
+    #[test]
+    fn helps_keys_fit_their_page() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::ui::fonts());
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let mut page = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::ZERO, Vec2::new(WIDTH - SIDE - 40.0, 10_000.0))).layout(egui::Layout::top_down(Align::Min)));
+            page.spacing_mut().item_spacing = Vec2::ZERO;
+            keys_page(&mut page);
+            // the page's body is what its head and foot leave, and the table ends 8 clear of its last line
+            let (lines, body) = (page.min_rect().height() - 8.0, HEIGHT - HEAD - 2.0 - FOOT - 8.0);
+            assert!(lines <= body, "the lines end {lines} down a page {body} high");
+        });
+        out.textures_delta.clear();
+    }
+
     /// the find field finds a word in any case in every paragraph, and the count follows it.
     #[test]
     fn the_notices_find_in_any_case() {

@@ -187,7 +187,7 @@ a folder's clips, played in name order in one tab. press **open folder** in the 
 ![a saved screenshot with its marks and caption](docs/images/saved-frame.png)
 *a saved screenshot with its marks and caption*
 
-- **S**, **full frame**, saves the file's frame at its own size as a png, 16-bit when the file is deeper, whatever the zoom. **shift+S**, **as shown**, saves the window's view: its size, zoom, pan, mirror and channel. **ctrl+C** copies the full frame.
+- **S**, **full frame**, saves the file's frame at its own size as a png, 16-bit when the file is deeper, whatever the zoom. **shift+S**, **as shown**, saves the window's view: its size, zoom, pan, mirror and channel. **ctrl+C** copies the full frame, unless marks are selected in markup mode: then it copies them.
 - the screenshot menu can add a caption, the guides and the markup.
 - screenshots go to `eyepiece` in your pictures folder, never beside the media or over an earlier one. the note that says where has **reveal in explorer** (finder on macOS), and stays up while the pointer is on it.
 - **markup:** **E** pauses and shows the tools: select, rectangle, circle, pen, text, and ten inks: red, orange, yellow, green, blue, indigo, violet, white, black and gray. hold **shift** while drawing for a square or a round circle, as you see it; press or let go of it mid-drag. pen strokes are smoothed a little as you draw; settings > screenshots sets how much, or turns it off. in a text field, **enter** keeps and **esc** drops.
@@ -195,6 +195,7 @@ a folder's clips, played in name order in one tab. press **open folder** in the 
 - **ranges:** on the timebar each group is a thin bar just over the track, a lane higher where it overlaps another. a click on a bar selects its group, and a chip names its range. drag an end of the bar to move the group's in or out, and the rest of it to move the whole range. in markup mode with a group selected, **shift+[** and **shift+]** set its in and out at the frame on screen; with none selected, and outside markup mode, they set the trim's. the out frame is kept, as a trim's is. a mark's menu has **own range**, which moves the mark into a group of its own with the range it had. the tools' clear takes off the group selected, or with none every group on the frame on screen.
 - **changing marks:** with select, a click selects a mark, a drag moves it and a drag of a corner handle scales it; **shift** keeps its proportion, and text always keeps its own. **delete** or **backspace** takes the selected marks off. a right click on a mark, with any tool, opens its menu: delete, edit text for text, own range, and its color. **ctrl+Z** takes back the last change to the clip's marks and ranges, one at a time, and **ctrl+shift+Z** or **ctrl+Y** brings it back, until a new change; the row of tools has both. **esc** lets go of the selected marks and group.
 - **selecting several:** with select, a drag that starts on no mark draws a marquee, and every mark it touches or holds is selected. **ctrl+click** puts a mark in the selection or takes it out, and with **ctrl** held a marquee adds to it. drag one of the selected marks and they all move; delete, an ink and the menu's delete are for them all. each is one change, which one **ctrl+Z** takes back. several marks have no handles: scale them one at a time. the other tools still draw on a drag: the marquee is the select tool's.
+- **copy, paste and duplicate:** with marks selected, **ctrl+C** copies them, and a note says how many. **ctrl+V** pastes them on the frame on screen, of this clip or another, in the same place in the picture; where a mark just like one of them already stands, as on the frame they were copied from, the copies go a step right and down so you see them, and on a smaller clip where they would be off the picture they go to its middle. the copies join a group as a mark drawn there would, come in selected, and the select tool is chosen to move them. hold **alt** and drag a selected mark to drag copies, and the marks stay. a paste, and a drag's copies, are each one change. marks are copied inside eyepiece only: the system's clipboard is left as it was.
 
 ---
 
@@ -295,7 +296,8 @@ on a Mac, command does what control does.
 | | H · V · Q | mirror · flip · rotate |
 | **screenshot** | S | screenshot, full frame: the file's frame at its own size |
 | | shift+S | screenshot, as shown: the window's view |
-| | ctrl+C | copy frame |
+| | ctrl+C | copy frame; in markup mode with marks selected, copy them |
+| | ctrl+V | in markup mode: paste the copied marks on the frame on screen |
 | | E | markup mode |
 | | shift+[ · shift+] | in markup mode with a group selected: its in / out, at the frame on screen |
 | | ctrl+Z | undo a change to marks |
@@ -303,6 +305,7 @@ on a Mac, command does what control does.
 | | delete · backspace | take off the selected marks (backspace is 1× speed when none is selected) |
 | | drag on no mark, with select | a marquee: select the marks it touches or holds |
 | | ctrl+click, with select | put a mark in the selection, or take it out |
+| | alt+drag, with select | drag copies of the selected marks |
 | **sound** | M | mute |
 | | ↑ · ↓ | volume up / down |
 | **window** | P | fullscreen |
