@@ -377,11 +377,12 @@ impl Work {
         };
         let of = control.of.load(Ordering::Relaxed);
         match made {
-            _ if control.stop.load(Ordering::Relaxed) => (State::Canceled { at: (control.done.load(Ordering::Relaxed) as u128 * of as u128 / 1_000_000) as u64, of }, String::new(), None),
+            // one that was whole before the cancel came is kept, and said
             Ok((file, said)) => {
                 let bytes = size(&file);
                 (State::Done { bytes, took: started.elapsed() }, said, Some(file))
             }
+            Err(_) if control.stop.load(Ordering::Relaxed) => (State::Canceled { at: (control.done.load(Ordering::Relaxed) as u128 * of as u128 / 1_000_000) as u64, of }, String::new(), None),
             Err(why) => (State::Failed { why: why.clone() }, format!("not exported · {} · {why}", shown(&self.to)), None),
         }
     }
