@@ -53,11 +53,66 @@ pub(crate) fn spawnable(program: &Path) -> Command {
     }
     #[cfg(not(windows))]
     {
-        // taskpolicy starts the program in its own place, under the same process id, with the class it was given
-        let mut command = Command::new("/usr/sbin/taskpolicy");
-        command.args(["-c", "utility"]).arg(program);
+        // taskpolicy starts the program in its own place, under the same process id, with the class it was given,
+        // under a shell that watches over it (`WATCH`)
+        let mut command = Command::new("/bin/sh");
+        command.args(["-c", WATCH, "sh", "/usr/sbin/taskpolicy", "-c", "utility"]).arg(program);
         command
     }
+}
+
+/// a mac has no job to end a program with its parent, and ffmpeg's program does not stop when the pipe its progress
+/// goes to breaks (measured, 2026-11-28): this shell starts it, and kills it when the shell's input, which the player
+/// holds open for its whole life, closes, however the player ended. otherwise it waits for the program and ends as it
+/// does. only the program keeps the pipes it was given
+#[cfg(not(windows))]
+const WATCH: &str = r#"exec 3<&0
+"$@" &
+program=$!
+exec </dev/null >/dev/null 2>&1
+( read -r _ <&3; kill -9 $program ) &
+watch=$!
+wait $program
+ended=$?
+kill $watch
+exit $ended"#;
+
+/// starts ffmpeg's program as `command` asks. on windows it joins a job the player holds open for its whole life,
+/// which the system ends with every program in it when the player ends however it ends, a crash or a kill too. on a
+/// mac its shell's input is a pipe from the player, which the child holds: dropping its stdin, or the player ending,
+/// ends the program
+pub(crate) fn spawn(command: &mut Command) -> std::io::Result<std::process::Child> {
+    #[cfg(not(windows))]
+    command.stdin(Stdio::piped());
+    let child = command.spawn()?;
+    #[cfg(windows)]
+    if let Some(job) = job() {
+        use std::os::windows::io::AsRawHandle;
+        // one that could not join runs on as before: an export is not refused for it
+        let _ = unsafe { windows::Win32::System::JobObjects::AssignProcessToJobObject(job, windows::Win32::Foundation::HANDLE(child.as_raw_handle())) };
+    }
+    Ok(child)
+}
+
+/// the job every ffmpeg joins, made once: its handle is never closed, so it is closed, and its programs ended
+/// (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), only as the player's process ends
+#[cfg(windows)]
+fn job() -> Option<windows::Win32::Foundation::HANDLE> {
+    use windows::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows::Win32::System::JobObjects::{CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE};
+    // the handle as a number: the raw pointer may not be shared between threads
+    static JOB: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let made = *JOB.get_or_init(|| unsafe {
+        let Ok(job) = CreateJobObjectW(None, windows::core::PCWSTR::null()) else { return 0 };
+        let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits as *const _ as *const std::ffi::c_void, std::mem::size_of_val(&limits) as u32).is_err() {
+            let _ = CloseHandle(job);
+            return 0;
+        }
+        job.0 as usize
+    });
+    (made != 0).then(|| HANDLE(made as *mut std::ffi::c_void))
 }
 
 /// what this machine can encode now: the cache's answer when its key is this machine's, else the probe's, which is
@@ -85,8 +140,11 @@ pub(crate) fn find() -> Result<Encoders, String> {
 /// what the cache is kept under: ffmpeg's version and how it was configured, as its program says them, so a build of
 /// the same version made another way is probed again, and this machine's graphics cards with their drivers
 fn key(program: &Path) -> Result<String, String> {
-    let out = spawnable(program).args(["-hide_banner", "-version"]).stdin(Stdio::null()).stderr(Stdio::null()).output().map_err(|e| format!("ffmpeg's program did not start: {e}"))?;
-    let text = String::from_utf8_lossy(&out.stdout);
+    let mut child = spawn(spawnable(program).args(["-hide_banner", "-version"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())).map_err(|e| format!("ffmpeg's program did not start: {e}"))?;
+    // read whole before the wait, which closes its input, and so on a mac ends it
+    let mut text = String::new();
+    let _ = child.stdout.take().map(|mut out| std::io::Read::read_to_string(&mut out, &mut text));
+    let _ = child.wait();
     let build: Vec<&str> = text.lines().map(str::trim).filter(|line| line.starts_with("ffmpeg version") || line.starts_with("configuration:")).collect();
     Ok(format!("{} · {}", build.join(" · "), crate::sys::cards()))
 }
@@ -111,7 +169,7 @@ fn works(program: &Path, encoder: &str) -> bool {
     } else {
         command.args(["-frames:v", "1", "-c:v", encoder]);
     }
-    let Ok(mut child) = command.args(["-f", "null", "-"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() else { return false };
+    let Ok(mut child) = spawn(command.args(["-f", "null", "-"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())) else { return false };
     let started = Instant::now();
     loop {
         match child.try_wait() {
@@ -176,6 +234,67 @@ pub(crate) mod tests {
         }
         // an encoder this ffmpeg does not have is not found
         assert!(!works(&program().unwrap(), "no_such_encoder"));
+    }
+
+    /// ffmpeg's program dies with the player that started it, however the player ends (the owner's ask, 2026-11-27):
+    /// a copy of these tests stands for the player, starts an encode that would run on, reads its progress as an export
+    /// does, and is killed; its ffmpeg is gone within two seconds
+    #[test]
+    fn ffmpeg_dies_with_its_player() {
+        use std::io::{BufRead, BufReader};
+        // a word in the program's arguments, by which a mac finds it and its watch: the pid it was given is the watch's
+        if let Some(mark) = std::env::var_os("EYEPIECE_TEST_PLAYER") {
+            let mark = format!("comment={}", mark.to_string_lossy());
+            let endless = ["-hide_banner", "-nostdin", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-filter_complex", "testsrc2=s=640x360:r=30[v]", "-map", "[v]", "-metadata", &mark, "-c:v", "png", "-f", "null", "-"];
+            let mut ffmpeg = spawn(spawnable(&program().unwrap()).args(endless).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())).unwrap();
+            println!("ffmpeg {}", ffmpeg.id());
+            for _ in BufReader::new(ffmpeg.stdout.take().unwrap()).lines() {}
+            return;
+        }
+        let mark = format!("eyepiece-test-player-{}", std::process::id());
+        let mut player = Command::new(std::env::current_exe().unwrap()).args(["--exact", "export::probe::tests::ffmpeg_dies_with_its_player", "--nocapture"]).env("EYEPIECE_TEST_PLAYER", &mark).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+        let said = BufReader::new(player.stdout.take().unwrap());
+        let pid: u32 = said.lines().map_while(Result::ok).find_map(|line| line.strip_prefix("ffmpeg ").and_then(|pid| pid.trim().parse().ok())).expect("the player names its ffmpeg");
+        // its encode under way
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(alive(pid, &mark), "ffmpeg runs");
+        player.kill().unwrap();
+        player.wait().unwrap();
+        let killed = Instant::now();
+        while alive(pid, &mark) && killed.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let (lasted, outlived) = (killed.elapsed(), alive(pid, &mark));
+        if outlived {
+            end(pid, &mark);
+        }
+        println!("ffmpeg after its player was killed: {} for {} ms", if outlived { "still running" } else { "gone" }, lasted.as_millis());
+        assert!(!outlived, "ffmpeg outlived its player");
+    }
+
+    /// whether the program runs: on windows, as its exit code says (259, still active); on a mac, whether any process
+    /// has `mark` among its arguments, the program or its watch
+    #[cfg(windows)]
+    fn alive(pid: u32, _mark: &str) -> bool {
+        use windows::Win32::Foundation::CloseHandle;
+        use windows::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+        unsafe {
+            let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
+            let mut code = 0;
+            let running = GetExitCodeProcess(process, &mut code).is_ok() && code == 259;
+            let _ = CloseHandle(process);
+            running
+        }
+    }
+
+    #[cfg(not(windows))]
+    fn alive(_pid: u32, mark: &str) -> bool {
+        Command::new("pgrep").args(["-f", mark]).stdout(Stdio::null()).status().unwrap().success()
+    }
+
+    /// ends what a failed case left running
+    fn end(pid: u32, mark: &str) {
+        let _ = if cfg!(windows) { Command::new("taskkill").args(["/PID", &pid.to_string(), "/F"]).output() } else { Command::new("pkill").args(["-9", "-f", mark]).output() };
     }
 
     /// the cache's key names ffmpeg's version and how it was configured, so a build of the same version made another

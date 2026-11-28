@@ -250,6 +250,8 @@ impl Exports {
                 job.control.stop.store(true, Ordering::Relaxed);
                 if let Some(child) = job.control.child.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                     let _ = child.kill();
+                    // on a mac its watch ends the program as its input closes (`probe::spawn`)
+                    drop(child.stdin.take());
                 }
                 if let Some(worker) = job.worker.take() {
                     let _ = worker.join();
@@ -525,13 +527,14 @@ impl Work {
             Matrix::Bt2020 => "bt2020",
         });
         let args = command::args(&r, &Input { path: &path, run, timecode, matrix }, &out);
-        let mut child = probe::spawnable(&program).args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("ffmpeg's program did not start: {e}"))?;
+        let mut child = probe::spawn(probe::spawnable(&program).args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())).map_err(|e| format!("ffmpeg's program did not start: {e}"))?;
         let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
         *control.child.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
         // a cancel that came before the process could be ended
         if control.stop.load(Ordering::Relaxed) {
             if let Some(child) = control.child.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
                 let _ = child.kill();
+                drop(child.stdin.take());
             }
         }
         // ffmpeg's words are read on a thread of their own: a pipe left full would hold it up
