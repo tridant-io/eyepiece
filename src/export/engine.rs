@@ -608,7 +608,8 @@ mod tests {
         labels.iter().map(|label| fact(path, label)).collect()
     }
 
-    /// a clip made for a case by ffmpeg's own program, in the case's folder
+    /// a clip made for a case by ffmpeg's own program, in the case's folder, from its filters' sources: the mac's
+    /// program has no lavfi input, which is avdevice's
     fn made(dir: &Path, name: &str, args: &[&str]) -> PathBuf {
         let to = dir.join(name);
         let ran = std::process::Command::new(probe::program().unwrap()).args(["-hide_banner", "-loglevel", "error", "-y"]).args(args).arg(&to).status().unwrap();
@@ -665,7 +666,8 @@ mod tests {
         assert_eq!(fact(&prores, "audio"), "none");
         // the frames of 10-bit prores, as 16-bit png, numbered as the clip numbers them
         let frames = at("prores_64_png");
-        let names: Vec<String> = std::fs::read_dir(&frames).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        let mut names: Vec<String> = std::fs::read_dir(&frames).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
         assert_eq!(names, ["prores_64.0000.png", "prores_64.0001.png", "prores_64.0002.png", "prores_64.0003.png"]);
         assert_eq!(facts(&frames.join("prores_64.0000.png"), &["size", "bit depth"]), ["64 × 64", "16-bit"]);
         // the copy of a trim starts at the key frame before it, with both its sounds and its own timecode
@@ -708,7 +710,7 @@ mod tests {
             return;
         }
         let dir = scratch("export-hardware", &[]);
-        let clip = made(&dir, "made.mov", &["-f", "lavfi", "-i", "testsrc2=s=640x360:r=30,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709", "-f", "lavfi", "-i", "sine=r=48000", "-frames:v", "60", "-t", "2", "-c:v", "prores_ks", "-c:a", "pcm_s16le", "-ac", "2"]);
+        let clip = made(&dir, "made.mov", &["-filter_complex", "testsrc2=s=640x360:r=30,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709[v];sine=r=48000[a]", "-map", "[v]", "-map", "[a]", "-frames:v", "60", "-t", "2", "-c:v", "prores_ks", "-c:a", "pcm_s16le", "-ac", "2"]);
         let hevc = Spec { advanced: super::super::Advanced { codec: Some(super::super::Codec::Hevc), container: Some(super::super::Container::Mov), all_key_frames: Some(true), ..Default::default() }, ..spec(Preset::Review) };
         let asked: Vec<(Spec, &str, &str, &str, &str)> = vec![
             (spec(Preset::Review), "made_review.mp4", "60 · numbered 0 to 59", "640 × 360", "h.264"),
@@ -744,7 +746,7 @@ mod tests {
     #[test]
     fn a_cancel_leaves_no_partial_file() {
         let dir = scratch("export-cancel", &[]);
-        let clip = made(&dir, "long.mp4", &["-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=30", "-frames:v", "900", "-c:v", "mpeg4", "-q:v", "20"]);
+        let clip = made(&dir, "long.mp4", &["-filter_complex", "testsrc2=s=1920x1080:r=30[v]", "-map", "[v]", "-frames:v", "900", "-c:v", "mpeg4", "-q:v", "20"]);
         let mut exports = list();
         let running = exports.add(&Spec { quality: Stop::Highest, ..spec(Preset::ProRes) }, clip.clone(), None, beside());
         let waiting = exports.add(&Spec { quality: Stop::Highest, ..spec(Preset::ProRes) }, clip.clone(), None, beside());
