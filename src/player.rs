@@ -1870,6 +1870,23 @@ impl Updating {
     }
 }
 
+/// how long the window may go with no key, pointer or wheel before the card is let go to its idle clocks: holding
+/// them costs about 35 W on the dev machine, so an app left paused on screen does not hold them all night
+const AWAKE_IDLE: Duration = Duration::from_secs(120);
+/// how often the window is drawn again while it keeps the card awake. about 4 s after its last present the dev
+/// machine's card drops to its idle clocks (memory at 405 MHz), and play begun then lost 5 to 26 refreshes of 4k prores
+/// and 1 to 12 of hap. a draw every 50 ms kept it off its idle clocks at every press, where 100 ms let it drop now and
+/// then and 250 ms did not hold it at all; every refresh holds it too, but starts play a refresh later (2026-11-28,
+/// docs/development.md)
+const AWAKE_EVERY: Duration = Duration::from_millis(50);
+
+/// whether the window, standing still, is drawn again now and then to keep the graphics card at its full clocks:
+/// while it is in front (`in_front`, not minimized), with a clip up that can play (`playable`: not under the browser,
+/// not a lone still), not playing, and touched by a key, the pointer or the wheel within `AWAKE_IDLE` (`idle`).
+fn keep_awake(in_front: bool, playable: bool, playing: bool, idle: Duration) -> bool {
+    in_front && playable && !playing && idle < AWAKE_IDLE
+}
+
 /// runs the player until its window closes. `settings` is what was kept between runs, read before the window was
 /// made; it is written back after. `first` is the file given at the start, with its clip already opened or the
 /// reason it did not.
@@ -1986,6 +2003,8 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
     // the last key was a command, not typing: the character windows makes of the same press is then not typed
     // anywhere (N opens a new tab; its "n" must not pick a file in that tab's browser)
     let mut command = false;
+    // when the window last presented and was last touched, and whether it was in front at the last look
+    let (mut presented, mut touched, mut was_in_front) = (Instant::now(), Instant::now(), false);
     loop {
         let _pool = crate::sys::Pool::new();
         // a window's first frames may not reach the display: it is drawn again until one has
@@ -2017,6 +2036,10 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
         while let Some(event) = next {
             let size = (gpu.w as f32, gpu.h as f32);
             let browsing = tabs.tab().browsing();
+            // someone is at the window: the card is kept awake a while longer (`keep_awake`)
+            if matches!(event, Event::Key { .. } | Event::Char(_) | Event::Wheel { .. } | Event::PointerMove { .. } | Event::PointerButton { .. } | Event::Held(_) | Event::Open(_)) {
+                touched = Instant::now();
+            }
             if let Event::Key { key, mods } = &event {
                 let for_browser = browsing && !mods.ctrl && !mods.alt && !matches!(key, Key::BracketLeft | Key::BracketRight);
                 command = !(ui.typing() || for_browser);
@@ -2633,6 +2656,22 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
             let soon = Instant::now() + Duration::from_millis(250);
             ui_due = Some(ui_due.map_or(soon, |due| due.min(soon)));
         }
+        // standing still in front, the window is drawn again every `AWAKE_EVERY` from its last present, so play starts
+        // at the card's full clocks. coming in front counts as a touch. the mac is not measured, and is never kept awake
+        #[cfg(windows)]
+        let in_front = window::in_front(window);
+        #[cfg(not(windows))]
+        let in_front = false;
+        if in_front && !was_in_front {
+            touched = Instant::now();
+        }
+        was_in_front = in_front;
+        let tab = tabs.tab();
+        let playable = !tab.browsing() && (tab.played.is_some() || tab.view.as_ref().is_some_and(|v| v.clip.timeline.frames() > 1));
+        if keep_awake(in_front, playable, playing, touched.elapsed()) {
+            let due = presented + AWAKE_EVERY;
+            ui_due = Some(ui_due.map_or(due, |d| d.min(due)));
+        }
         // fullscreen with the controls away is the frame and nothing else: no pointer either. where a drag would
         // draw a mark the pointer is a cross, and stays
         let pointer_now = match (out.cross, fullscreen && !out.shown) {
@@ -2787,6 +2826,7 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 }
             }
             let missed = gpu.present(playing, Duration::from_secs_f64(1.0 / hz));
+            presented = Instant::now();
             tabs.tab().held += cutting as u64;
             if let Some(v) = tabs.view() {
                 // the pause on black between rounds of loop analysis shows no frame: nothing to be late with
@@ -2872,6 +2912,19 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// the card is kept from its idle clocks only while that can matter: the window in front, a clip up that can
+    /// play, standing still, and someone at it lately
+    #[test]
+    fn the_card_is_kept_awake_only_for_a_clip_in_front_that_stands_still() {
+        let lately = Duration::from_secs(5);
+        assert!(keep_awake(true, true, false, lately));
+        assert!(!keep_awake(false, true, false, lately), "behind another window, or minimized");
+        assert!(!keep_awake(true, false, false, lately), "no clip that plays: none, a lone still, or the browser over it");
+        assert!(!keep_awake(true, true, true, lately), "playing: every refresh is drawn anyway");
+        assert!(keep_awake(true, true, false, AWAKE_IDLE - Duration::from_millis(1)));
+        assert!(!keep_awake(true, true, false, AWAKE_IDLE), "nobody at it for a while");
     }
 
     /// a folder of a test's own with a clip in it that is a few bytes (notes never open a clip), a folder to stand

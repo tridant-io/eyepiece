@@ -264,6 +264,17 @@ pub fn begin_move(window: Handle) {
     post(window, WM_BEGIN_MOVE);
 }
 
+/// true while the window is the one in front, which the keys go to, and not minimized. under the test seam the tests
+/// are the ones at it, and their posted input reaches a window that cannot be brought in front: it counts as in front
+/// unless minimized.
+pub fn in_front(window: Handle) -> bool {
+    unsafe {
+        let shared = GetWindowLongPtrW(window.0, GWLP_USERDATA) as *const Shared;
+        let posted = !shared.is_null() && (*shared).posted;
+        (posted || GetForegroundWindow() == window.0) && IsWindowVisible(window.0).as_bool() && !IsIconic(window.0).as_bool()
+    }
+}
+
 pub fn minimize(window: Handle) {
     post(window, WM_MINIMIZE);
 }
@@ -802,6 +813,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             let r = &*(lp.0 as *const RECT);
             let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
             LRESULT(0)
+        }
+        // the window coming in front or going behind: the render thread looks again at whether it keeps the card awake
+        WM_ACTIVATE => {
+            send(Event::Wake);
+            DefWindowProcW(hwnd, msg, wp, lp)
         }
         WM_SIZE => {
             let (w, h) = ((lp.0 & 0xffff) as u32, ((lp.0 >> 16) & 0xffff) as u32);
