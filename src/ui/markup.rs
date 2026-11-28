@@ -733,16 +733,20 @@ impl Markup {
         actions.push(Action::Change(self.selected.0, self.selected.1.iter().map(|(index, mark)| (*index, Some(mark.clone()))).collect()));
     }
 
-    /// the field text is typed into, where the click was and kept inside `full`, its letters and its width the size
-    /// the text will be. enter keeps what was typed and escape drops it; the field losing the keyboard otherwise
-    /// keeps it too.
+    /// the field text is typed into, where the click was and kept inside `full`, its letters the size the text will
+    /// be. its width grows with them as far as the room right of the click goes, so a heading's field stays where its
+    /// text is kept; with less room than p's width, it moves left as p's does. enter keeps what was typed and escape
+    /// drops it; the field losing the keyboard otherwise keeps it too.
     pub(super) fn field(&mut self, ui: &egui::Ui, full: Rect, actions: &mut Vec<Action>) {
         let Some(writing) = &mut self.writing else { return };
         let color = ink(writing.ink);
-        let width = (FIELD_WIDTH * writing.size).min(full.width() - 26.0);
+        // the field's line and padding take 14 of the room, and it stands 6 clear of the window's edge
+        let width = (FIELD_WIDTH * writing.size).min(full.right() - 20.0 - writing.field.x).max(FIELD_WIDTH);
         let at = Pos2::new(writing.field.x.clamp(full.left() + 6.0, full.right() - width), writing.field.y.clamp(full.top() + 6.0, full.bottom() - 27.0 - TEXT_SIZE * writing.size));
         let mut done = None;
         egui::Area::new(egui::Id::unique("markup-text")).order(egui::Order::Foreground).fixed_pos(at).show(ui.ctx(), |ui| {
+            // an area offers no more room than it took the pass before: the field's own, which a style chosen widens
+            ui.set_max_width(width + 14.0);
             // a light field for an ink too dark for the dark one, as the text's box has
             let back = if text_back(writing.ink) == TEXT_BACK { FIELD_BACK } else { TEXT_BACK_LIGHT };
             egui::Frame::new().fill(back).stroke((1.0, Color32::WHITE)).inner_margin(egui::Margin::symmetric(6, 5)).show(ui, |ui| {
@@ -1577,6 +1581,25 @@ mod tests {
         assert_eq!(ui.markup.lit(), None, "a size of its own is no style's");
         drive_with(&mut ui, Model { marks: Some(&marks), ..model() }, &click((300.0, 225.0)));
         assert!(picked(&ui) == [1] && ui.markup.styles.is_none(), "a box selected has no use for them");
+    }
+
+    /// the field stands where the click was, which is where its text is kept, as wide as its style's letters want and
+    /// as the room right of the click allows; with less room than p's 170, it moves left as p's does. a heading's
+    /// field is not pushed left of the click to be three times p's width (seen in the window, 2026-11-27)
+    #[test]
+    fn a_styles_field_stands_at_the_click_as_wide_as_the_room_allows() {
+        let mut ui = Ui::new((640, 360), 1.0, false, None, None);
+        ui.toggle_markup();
+        ui.markup.tool = Tool::Text;
+        // the field's line and padding are 7 each side of what is typed. near the window's right edge it is p's width,
+        // held inside the window as p's is
+        for (style, x, left, right) in [(Style::P, 400.0, 400.0, 584.0), (Style::H1, 400.0, 400.0, 634.0), (Style::H1, 150.0, 150.0, 634.0), (Style::H1, 490.0, 456.0, 640.0)] {
+            ui.markup.style = style;
+            drive(&mut ui, &click((x, 200.0)));
+            let field = ui.ctx.memory(|m| m.area_rect(egui::Id::unique("markup-text"))).expect("the field");
+            assert!((field.left() - left).abs() < 0.5 && (field.right() - right).abs() < 0.5, "{style:?} clicked at {x}: the field is at {field:?}");
+            assert!(ui.escape());
+        }
     }
 
     /// an ink chosen while text is typed is that text's, and the field stays up to go on typing in, as it does for a
