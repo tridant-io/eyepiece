@@ -600,7 +600,7 @@ impl View {
             Action::Pan(by) => self.framing.pan(*by, window),
             Action::Look(look) => self.set_look(*look),
             Action::Key(..) | Action::GoClip(_) | Action::NewTab | Action::SelectTab(_) | Action::CloseTab(_) | Action::Reload(_) | Action::Open(_) | Action::OpenIn(..) | Action::Reveal(_) | Action::PlayFolder(_) | Action::PlayTree(..) | Action::PlayFiles(_) | Action::BrowsePlayed | Action::Loop(_) | Action::Browse(_) | Action::Shot(_) | Action::Copy(_) | Action::Volume(_) | Action::Mute | Action::Guides(_) | Action::Fullscreen | Action::MoveWindow | Action::Minimize | Action::ToggleMaximize | Action::Close | Action::Settings(_) | Action::OpenUrl(_) => {}
-            Action::Extras(_) | Action::Mark(..) | Action::Marks(..) | Action::ClearMarks | Action::Change(..) | Action::Range(..) | Action::OwnRange(..) | Action::CheckUpdates | Action::StartUpdate | Action::StopUpdate | Action::Save { .. } | Action::StopSaving | Action::CopyNotes(_) | Action::Export(..) | Action::CancelExport(_) | Action::RemoveExport(_) | Action::CancelAllExports | Action::ClearExports => {}
+            Action::Extras(_) | Action::Mark(..) | Action::Marks(..) | Action::ClearMarks | Action::Change(..) | Action::Range(..) | Action::OwnRange(..) | Action::CheckUpdates | Action::StartUpdate | Action::StopUpdate | Action::Save { .. } | Action::StopSaving | Action::CopyNotes(_) | Action::Export(..) | Action::CancelExport(_) | Action::RemoveExport(_) | Action::CancelAllExports | Action::ClearExports | Action::ChooseExportFolder => {}
         }
     }
 
@@ -2079,6 +2079,8 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 Event::Gone(path) => toast = say(format!("{} is no longer where it was on disk", Path::new(&path).file_name().map_or(path.as_str().into(), |n| n.to_string_lossy()))),
                 Event::Toast(said) => toast = say(said),
                 Event::Saved(said, file) => toast = say_saved(said, file),
+                // where exports are saved, as chosen in the system's folder picker
+                Event::Folder(folder) => settings.export_folder = Some(folder),
                 // what was read in the background is taken up below, with everything else
                 Event::Wake => {}
                 Event::Key { .. } if panel_took => {}
@@ -2110,6 +2112,8 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 // control + , (command + , on a mac) brings settings up, or takes it away; ? (or the slash alone)
                 // brings help up on its keys page, over the browser too
                 Event::Key { key: Key::Comma, mods } if mods.ctrl => ui.toggle_settings(),
+                // control + E (command + E) opens export, over the browser too: plain E is markup mode
+                Event::Key { key: Key::E, mods } if mods.ctrl && !mods.alt => ui.open_export(),
                 Event::Key { key: Key::Slash, mods } if !mods.ctrl && !mods.alt => ui.show_help(),
                 Event::Key { key: Key::W, mods } if mods.ctrl => tabs.close(tabs.up),
                 Event::Key { key: Key::T, mods } if mods.ctrl && mods.shift => tabs.reopen(&gpu, &wake),
@@ -2376,6 +2380,20 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                     Some(Loaded::Reading(_)) | None => (None, None),
                 }
             };
+            // what an export of the clip up is made from, for the export panel's "from" and "to" lines
+            ui.set_export_source(tab.view.as_ref().zip(tab.path.as_deref()).map(|(v, path)| crate::export::Source {
+                path: path.into(),
+                width: v.clip.width as u32,
+                height: v.clip.height as u32,
+                rate: v.clip.timeline.rate(),
+                frames: v.clip.timeline.frames() as u64,
+                codec: v.clip.codec.to_string(),
+                bit_depth: v.depth(),
+                sound: matches!(v.sound, Some(Some(_))),
+                sequence: matches!(v.clip.lane, Lane::Stills(_)) && v.clip.timeline.frames() > 1,
+                // not read yet: the engine's probe says
+                hdr: false,
+            }));
             let screen = Screen {
                 tabs: tabs.all.iter().map(Tab::name).collect(),
                 places: tabs.all.iter().map(|t| t.played.as_ref().map(|p| ui::Place { folder: &p.title, at: p.at, count: p.items.len(), clip: t.clip_name() })).collect(),
@@ -2465,6 +2483,7 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 }
                 Action::Reveal(file) => window::reveal(file, wake.clone()),
                 Action::OpenUrl(url) => window::open_url(url, wake.clone()),
+                Action::ChooseExportFolder => window::choose_folder(window, settings.export_folder.clone(), wake.clone()),
                 Action::Settings(to) => {
                     let was = std::mem::replace(settings, (**to).clone());
                     tabs.play_on_open = settings.play_on_open;

@@ -14,7 +14,7 @@ a video review player for video professionals: extremely fast, lightweight, and 
 - **true frames and pixels.** a step is one frame of the file. at 100%, one video pixel is one display pixel.
 - **exact or labeled.** metadata comes from the file. anything assumed is labeled.
 - **no silent changes.** speed, zoom, mirror or a single channel leaves a chip on the picture.
-- **only what you need.** one window. no account, no library, no project files. it writes beside your media only when you save a trim, and never over a file.
+- **only what you need.** one window. no account, no library, no project files. it writes beside your media only when you save a trim or export, and never over a file.
 
 ## get it
 
@@ -37,7 +37,7 @@ download the [latest release](https://github.com/tridant-io/eyepiece/releases/la
 
 ### the window
 
-- **the strip** on top holds the tabs, help and settings. drag it to move the window.
+- **the strip** on top holds the tabs, help and settings, and while exports run, how far they have come. drag it to move the window.
 - **the bar** at the bottom holds first frame, step and play, the readout, the menus, metadata, screenshot, sound and the timebar, and the trim's button while a trim is set. an image sequence adds its frame rate, beside the speed. in a narrow window nothing on it overlaps: as room runs out the readout goes, the loop shows its icon alone, the rate its number, the speed hides while it is 1× (shift+- and shift+= still set it), and the zoom shows its number. for a still it holds only the zoom, the view, metadata, screenshot and fullscreen; a still that a played folder holds for a time adds play, the loop, and a timebar and readout in seconds.
 - **chips** stay on the picture while it differs from the file.
 - the window takes the clip's shape, up to 90% of the screen.
@@ -85,6 +85,19 @@ click or drag to go to a frame: while playing, play goes on from where you let g
 - it is fast: a whole 552 MB prores 422 hq clip without its sound took 0.78 s, written and on the disk, and 51 frames of it 0.30 s (measured on the Windows development machine, 2026-11-26, with the clip in the system's cache).
 - before it says saved, eyepiece reads the copy back its own way: its frames, how long they last, its timecode and its sound. if one is not what was asked, the note says what differs. a copy that fails or is stopped is kept as `<name>.failed`, never deleted.
 - a copy runs while you keep working. the note low in the window says how far it has got, and **stop** stops it. one copy is saved at a time.
+- **export…**, beside save new file, opens the export panel on the clip with only the trim on (below).
+
+---
+
+### exporting
+
+- **ctrl+E** (cmd+E on a Mac), or **export** in the right-click menu, opens the export panel on the clip up; over the browser, on the videos picked there. the browser has **export** under the metadata too, and in its right-click menu, which with several videos picked says how many: **export 4 videos**. plain **E** is still markup mode.
+- the list at the panel's left: the copies (**same as source**, **remove audio**, **sound alone · wav**), the re-encodes for work (**h.264 for review**, **prores 422 hq**, **hap q for media servers**, **image sequence**) and, for a platform, **youtube**, **9:16 · shorts, reels, tiktok**, **framerate.tv**, **x**, **facebook**, **linkedin** and **vimeo**. **↑** and **↓** go through it.
+- **simple** says what the new file will be: from, the clip, and to, the new file, with what changes bright. then its rows: **only the trim** (on when the tab has one), for 9:16 the **frame** (crop to fill, or fit with bars) and **where** the upright part is kept, **quality** (five stops from smaller to higher, on every re-encode), **sound** (keep or remove), **include notes** (the trim menu's switch) and **save to**: beside the clip, or a folder you **choose**, which is kept between runs.
+- **advanced** has every row that applies, and leaves out the rest: container, codec, size (keep the shape), frame rate, a bit rate in place of the quality, key frames, fit under a size and, for the platforms, loudness at -14 lufs. a preset changed there says **changed**, and **back to the preset** undoes it.
+- the foot says how it will run, in words: a copy, or a re-encode on the gpu or on the cpu, and what makes it. **export** (or **ctrl+E** with the panel up) starts it, and the panel closes. what this machine cannot make is said there instead, and export is off.
+- **exports**, at the foot of the list, holds every export asked for: waiting, under way with a gray meter, or finished. **cancel**, **remove** and **reveal** are on each, **cancel all** and **clear the list** at the foot. a failure says what happened in plain words; amber is used only for a fault in the clip itself.
+- while exports wait or run, the strip has a quiet **exporting 2 of 4** button; once they are done it says **4 exported** until you press it or look at the list. closing eyepiece with exports running asks first: **keep exporting**, or **stop them and close**.
 
 ---
 
@@ -317,6 +330,7 @@ on a Mac, command does what control does.
 | | right-click | every command |
 | | ? | help, on its page of keys |
 | | ctrl+, | settings |
+| | ctrl+E | export: the panel, or with it up, export |
 | | esc | leave fullscreen, close |
 
 **esc** leaves fullscreen, then lets go of text selected in the metadata panel, then drops markup text being typed, then closes a menu, then lets go of the selected marks and group, then ends markup mode. with help up, any key closes it and then does what it does. **esc** and **?** only close it.
@@ -355,7 +369,7 @@ in the browser, letters select names instead of running commands:
 
 - **the update check is all eyepiece sends.** at most once a day it asks GitHub for the latest release's manifest, with only `eyepiece/<version>` as its user agent: no account, id, file name or setting. a switch in settings turns it off, and a release is downloaded only when you press **update**.
 - on a network volume, the browser reads only the folder's listing until you open a file or ask.
-- what eyepiece keeps stays on your machine: its settings file, the preview cache and your screenshots. your notes are saved beside the clips they are on, in each folder's `eyepiece.yaml`, and go where the folder goes; a setting keeps them on your machine instead. a trim you save is written beside its clip, and logged in that folder's `eyepiece.yaml`.
+- what eyepiece keeps stays on your machine: its settings file, the preview cache and your screenshots. your notes are saved beside the clips they are on, in each folder's `eyepiece.yaml`, and go where the folder goes; a setting keeps them on your machine instead. a trim you save is written beside its clip, and logged in that folder's `eyepiece.yaml`; an export too, or in the folder you chose for exports.
 
 ## build from source
 

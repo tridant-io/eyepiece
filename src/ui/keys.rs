@@ -194,7 +194,9 @@ const SECTIONS: &[(&str, &[Command])] = &[
             both("fullscreen", "fullscreen on the next display", "shift P", Key::P, SHIFT),
             table_only("every command", "right-click"),
             both("help, on this page", "help", "?", Key::Slash, SHIFT),
-            both("settings", "settings", "ctrl ,", Key::Comma, CTRL),
+            // export shares settings' line, as both open a panel: help's page has no line to spare. plain E is markup
+            both("settings · export", "settings", "ctrl ,", Key::Comma, CTRL),
+            both("settings · export", "export", "ctrl E", Key::E, CTRL),
             also("leave fullscreen, close", "esc", Key::Escape, NONE),
         ],
     ),
@@ -408,7 +410,9 @@ mod tests {
     #[test]
     fn the_menus_rows_send_the_key_they_show() {
         let rows: Vec<_> = commands().filter_map(|c| Some((c.name?, c.key, c.send?))).collect();
-        assert_eq!(rows.len(), 56);
+        assert_eq!(rows.len(), 57);
+        // control + E opens export (plain E is markup mode)
+        assert_eq!(named(Key::E, CTRL), Some(("export".to_string(), "ctrl E".to_string())));
         assert_eq!(named(Key::BracketLeft, SHIFT), Some(("set in".to_string(), "shift [".to_string())));
         // control + C is the frame's, or with marks selected in markup mode theirs; control + V pastes them
         let copy = commands().find(|c| c.send == Some((Key::C, CTRL))).expect("a row for control + C");
@@ -434,10 +438,11 @@ mod tests {
     fn the_table_of_keys_is_the_designs_as_built() {
         let keys: Vec<String> = sections().into_iter().flat_map(|(_, lines)| lines.into_iter().map(|(keys, _)| keys)).collect();
         let wanted = [
-            "space", "F G left right", "shift F G home end", "J K L", "wheel", "shift wheel", "0 1 2", "- =", "double-click", "alt arrows", "O", "N", "[ ]", "ctrl left right", "R", "A", "shift - =", "shift [ ]", "shift backspace", "T", "I", "D C", "H V Q", "S shift S", "E ctrl C V", "M ↑ ↓", "P shift P", "right-click", "?", "ctrl ,", "esc",
+            "space", "F G left right", "shift F G home end", "J K L", "wheel", "shift wheel", "0 1 2", "- =", "double-click", "alt arrows", "O", "N", "[ ]", "ctrl left right", "R", "A", "shift - =", "shift [ ]", "shift backspace", "T", "I", "D C", "H V Q", "S shift S", "E ctrl C V", "M ↑ ↓", "P shift P", "right-click", "?", "ctrl , E", "esc",
         ];
         assert_eq!(keys, wanted);
         assert_eq!(named(Key::Comma, CTRL), Some(("settings".to_string(), "ctrl ,".to_string())));
+        assert_eq!(line(Key::E, CTRL), Some(("settings · export".to_string(), "ctrl , E".to_string())));
         assert_eq!(line(Key::Equals, SHIFT), Some(("slower / faster".to_string(), "shift - =".to_string())));
         assert_eq!(line(Key::M, NONE), Some(("mute · volume".to_string(), "M ↑ ↓".to_string())));
         // the trim's section stands after loop and speed, the other commands about time

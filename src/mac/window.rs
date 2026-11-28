@@ -909,6 +909,12 @@ pub fn open_url(url: &str, wake: Sender<Event>) {
     });
 }
 
+/// the system's folder picker, for where exports are saved, as windows has it (`Event::Folder`): not built on the mac
+/// yet, which says so. exports go beside the clip meanwhile.
+pub fn choose_folder(_window: Handle, _from: Option<std::path::PathBuf>, wake: Sender<Event>) {
+    let _ = wake.send(Event::Toast("choosing a folder is not built on the mac yet: exports go beside the clip".into()));
+}
+
 /// whether the system asks for less motion: the controls then stand still.
 pub fn reduce_motion() -> bool {
     STILL.load(Ordering::Relaxed)

@@ -4,6 +4,7 @@
 
 mod brand;
 mod browser;
+mod export;
 mod icons;
 mod keys;
 mod markup;
@@ -398,6 +399,8 @@ pub enum Action {
     Save { trim: bool, sound: bool, replace: bool },
     /// export these files, or with none the clip up, as asked (src/export)
     Export(crate::export::Spec, Vec<PathBuf>),
+    /// the system's folder picker, for where exports are saved: the folder chosen comes back as `Event::Folder`
+    ChooseExportFolder,
     /// the export with this id: stopped, or taken off the list; and all of them
     CancelExport(u64),
     RemoveExport(u64),
@@ -595,8 +598,18 @@ pub struct Ui {
     tab_menu_rect: Rect,
     /// whether each of the last two presses went to the right-click menu, a menu or a panel, the earlier first
     taken: [bool; 2],
-    /// the settings or help panel, while one is up
+    /// the settings, help or export panel, while one is up
     panel: Option<panel::Panel>,
+    /// what an export of the clip up is made from, as the player read it, and what this machine encodes with: the
+    /// export panel's "from" and "to" lines; the preset it last showed; the exports that finished and have been seen,
+    /// which the strip's button stops saying
+    export_source: Option<crate::export::Source>,
+    encoders: crate::export::Encoders,
+    export_preset: crate::export::Preset,
+    exports_seen: Vec<u64>,
+    /// the prompt at a close with exports running, with how many run; and "stop them and close" was pressed
+    closing: Option<usize>,
+    close_confirmed: bool,
     /// the strip's tridant mark: when the pointer came onto it, and when it left the mark and its card; since when the
     /// card is up, with the seed its star's holds are drawn from; and where the card was drawn
     mark_since: Option<f64>,
@@ -681,6 +694,12 @@ impl Ui {
             tab_menu_rect: Rect::NOTHING,
             taken: [false; 2],
             panel: None,
+            export_source: None,
+            encoders: crate::export::Encoders::default(),
+            export_preset: crate::export::Preset::Review,
+            exports_seen: Vec::new(),
+            closing: None,
+            close_confirmed: false,
             mark_since: None,
             mark_left: None,
             card: None,
@@ -698,8 +717,8 @@ impl Ui {
 
     /// a key, a typed character and the wheel for the browser, while it is up.
     pub fn browser_key(&mut self, key: Key, mods: Mods) {
-        // esc puts a tab's menu away before it is the browser's
-        if key == Key::Escape && self.tab_menu.take().is_some() {
+        // esc puts a tab's menu, or the prompt at a close, away before it is the browser's
+        if key == Key::Escape && (self.tab_menu.take().is_some() | self.closing.take().is_some()) {
             return;
         }
         self.browser.key(key, mods);
@@ -896,6 +915,10 @@ impl Ui {
     /// closes the open menu, or else lets go of the marks and the group selected, or else ends markup mode. false when
     /// there was nothing of ours to close.
     pub fn escape(&mut self) -> bool {
+        // the prompt at a close keeps the exports
+        if self.closing.take().is_some() {
+            return true;
+        }
         if self.text_selected() {
             self.ctx.plugin::<LabelSelectionState>().lock().clear_selection();
             return true;
@@ -982,12 +1005,27 @@ impl Ui {
         self.panel.is_some()
     }
 
-    /// a key while a panel is up. esc closes either. help keeps the rule of the table of keys it took the place of
+    /// a key while a panel is up. esc closes any. help keeps the rule of the table of keys it took the place of
     /// (fig. 39): ? closes it too, and any other key closes it and then does what it does, so a key read there can be
-    /// pressed at once. in settings (fig. 33) up and down go through the pages, control + , closes it, and the
-    /// player's other keys wait. true when the key was the panel's, false when it goes on to the player.
+    /// pressed at once. in settings (fig. 33) up and down go through the pages, control + , closes it, control + E
+    /// closes it for export, and the player's other keys wait. in export up and down go through the presets and
+    /// control + E exports, as its button does. true when the key was the panel's, false when it goes on to the player.
     pub fn panel_key(&mut self, key: Key, mods: Mods) -> bool {
         let Some(panel) = &mut self.panel else { return false };
+        let export_key = key == Key::E && mods.ctrl && !mods.alt;
+        if let Some(form) = panel.export.as_mut() {
+            match key {
+                Key::Escape => self.panel = None,
+                Key::E if export_key => form.go = true,
+                Key::Up | Key::Down => form.turn(if key == Key::Up { -1 } else { 1 }),
+                _ => {}
+            }
+            return true;
+        }
+        if export_key {
+            self.panel = None;
+            return false;
+        }
         let help = panel.which == panel::Which::Help;
         let closes = key == Key::Escape || (help && key == Key::Slash && !mods.ctrl && !mods.alt) || (!help && key == Key::Comma && mods.ctrl);
         if closes || help {
@@ -1127,6 +1165,7 @@ impl Ui {
                         Some(browser::Chosen::PlayFolder(folder)) => actions.push(Action::PlayFolder(folder)),
                         Some(browser::Chosen::PlayTree(folder, clips)) => actions.push(Action::PlayTree(folder, clips)),
                         Some(browser::Chosen::PlayFiles(files)) => actions.push(Action::PlayFiles(files)),
+                        Some(browser::Chosen::Export(files)) => self.export_on(export::Page::Preset(self.export_preset), Some(files)),
                         Some(browser::Chosen::Back) => actions.push(Action::Browse(false)),
                         None => {}
                     },
@@ -1141,6 +1180,7 @@ impl Ui {
         // the settings or help panel, over whatever is up
         self.panel_over(ui, full, screen, actions);
         self.update_modal(ui, full, actions);
+        self.close_prompt(ui, full, actions);
         // a folder's subfolders are walked before it plays, which on a share can take a while
         self.toast_held = false;
         if let Some((said, offer)) = screen.toast.or_else(|| self.browser.walking().then_some(("finding the videos in its subfolders…", None))) {
@@ -1528,8 +1568,10 @@ impl Ui {
             self.hint(&response, tip);
         }
         self.mark(ui, &painter, Rect::from_min_size(Pos2::new(x + 2.0 * PLUS, strip.top()), Vec2::new(PLUS, STRIP - 1.0)), actions);
-        // a newer release's quiet button, left of help, from the tabs' room
+        // a newer release's quiet button, left of help, from the tabs' room; and left of it the exports', while there is
+        // something to say of them
         let x = x - self.update_button(ui, strip, x);
+        let x = x - self.exports_button(ui, strip, x, screen.exports);
         for (i, (name, action)) in [("close", Action::Close), ("maximize", Action::ToggleMaximize), ("minimize", Action::Minimize)].into_iter().enumerate().take(ours) {
             let rect = Rect::from_min_size(Pos2::new(strip.right() - (i + 1) as f32 * WINDOW_BUTTON, strip.top()), Vec2::new(WINDOW_BUTTON, STRIP - 1.0));
             let response = ui.interact(rect, ui.scope_id().with(name), Sense::click());
@@ -2584,12 +2626,17 @@ fn trim_chip(model: &Model, timecode: bool) -> Option<Vec<(String, Color32)>> {
     let (_, kept) = trimmed(model)?;
     let point = |at: Option<usize>, none: &str| at.map_or(none.to_string(), |frame| stamp(frame, model.first, model.clock, timecode).1);
     let mut length = format!(" · {kept} f");
-    if let Some((n, d)) = model.rate {
-        // to the nearest thousandth of a second
-        let ms = (kept as i64 * d * 2000 + n) / (2 * n);
-        length += &format!(" · {}:{:02}:{:02}.{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000);
+    if let Some(lasts) = length_of(kept, model.rate) {
+        length += &format!(" · {lasts}");
     }
     Some(vec![(format!("trim · {} ", point(model.trim.0, "the start")), FG), ("to".to_string(), DIM), (format!(" {}", point(model.trim.1, "the end")), FG), (length, DIM)])
+}
+
+/// how long so many frames last at a clip's one rate, to the nearest thousandth of a second: "0:00:03.000"
+fn length_of(frames: usize, rate: Option<(i64, i64)>) -> Option<String> {
+    let (n, d) = rate?;
+    let ms = (frames as i64 * d * 2000 + n) / (2 * n);
+    Some(format!("{}:{:02}:{:02}.{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000))
 }
 
 /// what the box over the timebar says of the frame under the pointer: its number, and with a trim set its place in
@@ -3541,11 +3588,15 @@ pub(super) mod tests {
         assert!(ui.menu.is_none());
         drive_with(&mut ui, trimmed(None), &click(button, 333.0));
         drive_with(&mut ui, trimmed(None), &[(button, 333.0, None)]);
-        // replace original asks first, and its replace saves in the clip's place
-        assert_eq!(drive_with(&mut ui, trimmed(None), &click(menu.left() + 150.0, row)), vec![]);
+        // export…, beside save new file, opens the export panel as control + E does (the owner, 2026-11-27)
+        assert_eq!(drive_with(&mut ui, trimmed(None), &click(menu.left() + 135.0, row)), vec![Action::Key(Key::E, keys::CTRL)]);
+        // (the key opens the panel, which puts the menu away; here it stays)
+        // replace original, on the row over them, asks first, and its replace saves in the clip's place
+        let over = row - 30.0 - 11.0;
+        assert_eq!(drive_with(&mut ui, trimmed(None), &click(menu.left() + 40.0, over)), vec![]);
         assert!(ui.trim_confirm);
         // (a menu whose words changed takes its new size a pass later)
-        drive_with(&mut ui, trimmed(None), &[(menu.left() + 150.0, row, None)]);
+        drive_with(&mut ui, trimmed(None), &[(menu.left() + 40.0, over, None)]);
         let prompt = ui.menu_rect;
         assert_eq!(drive_with(&mut ui, trimmed(None), &click(prompt.right() - 30.0, prompt.bottom() - 12.0 - 15.0)), vec![Action::Save { trim: true, sound: true, replace: true }]);
         assert!(ui.menu.is_none());
@@ -3559,11 +3610,12 @@ pub(super) mod tests {
             drive_with(&mut ui, notes(), &[(button, 333.0, None)]);
             let (menu, mut asked) = (ui.menu_rect, Vec::new());
             tall.push(menu.height());
-            for y in (menu.bottom() as i32 - 120..menu.bottom() as i32 - 42).step_by(3) {
+            // (over the buttons, past replace original's row, which would bring its prompt up)
+            for y in (menu.bottom() as i32 - 170..menu.bottom() as i32 - 42).step_by(3) {
                 let got = drive_with(&mut ui, notes(), &click(menu.left() + 30.0, y as f32));
                 assert!(!got.contains(&Action::CopyNotes(!on)) || ui.menu == Some(Menu::Trim), "the switch closed the menu");
                 asked.extend(got);
-                ui.menu = Some(Menu::Trim);
+                (ui.menu, ui.trim_confirm) = (Some(Menu::Trim), false);
             }
             assert!(asked.contains(&Action::CopyNotes(!on)) && !asked.contains(&Action::CopyNotes(on)), "{on}: {asked:?}");
         }
@@ -3605,8 +3657,8 @@ pub(super) mod tests {
                 ui.menu = Some(Menu::Trim);
             }
         }
-        // only clear
-        assert!(!asked.is_empty() && asked.iter().all(|a| *a == Action::Key(Key::Backspace, keys::SHIFT)), "{asked:?}");
+        // only export… and clear: an export re-encodes a sequence, which a copy cannot make
+        assert!(asked.contains(&Action::Key(Key::E, keys::CTRL)) && asked.iter().all(|a| [Action::Key(Key::Backspace, keys::SHIFT), Action::Key(Key::E, keys::CTRL)].contains(a)), "{asked:?}");
     }
 
     /// the trim's menu has a clear (the owner's ask, 2026-11-27): it clears the trim as shift backspace does, at the

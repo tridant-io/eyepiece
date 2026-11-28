@@ -94,6 +94,8 @@ pub struct Settings {
     pub window_size: Option<(u32, u32)>,
     /// none means the pictures folder (`shot::folder`)
     pub screenshot_folder: Option<PathBuf>,
+    /// where exports are saved: none, beside each clip (adr 0009). chosen in the export panel and kept
+    pub export_folder: Option<PathBuf>,
     /// a played folder plays its lone stills too, each held `still_seconds` while play runs (0.5 to 60); off, it plays
     /// its videos and sequences alone
     pub folder_stills: bool,
@@ -144,6 +146,7 @@ impl Default for Settings {
             cache_limit: 2.0,
             window_size: None,
             screenshot_folder: None,
+            export_folder: None,
             folder_stills: false,
             still_seconds: 5.0,
             sequence_rate: (24, 1),
@@ -203,7 +206,7 @@ impl Settings {
     }
 
     /// every value as it is written, in the file's order
-    fn pairs(&self) -> [(&'static str, String); 41] {
+    fn pairs(&self) -> [(&'static str, String); 42] {
         let wxh = |(w, h): (u32, u32)| format!("{w}x{h}");
         let path = |p: &Option<PathBuf>| p.as_ref().map_or(String::new(), |p| p.to_string_lossy().into_owned());
         let recent: Vec<_> = self.browser_recent.iter().map(|p| p.to_string_lossy()).collect();
@@ -258,6 +261,7 @@ impl Settings {
             ("remember_size", word(&SWITCH, self.remember_size)),
             ("window_size", self.window_size.map_or(String::new(), wxh)),
             ("screenshot_folder", path(&self.screenshot_folder)),
+            ("export_folder", path(&self.export_folder)),
         ]
     }
 
@@ -322,6 +326,7 @@ impl Settings {
             "remember_size" => self.remember_size = pick(&SWITCH, v)?,
             "window_size" => self.window_size = if v.is_empty() { None } else { Some(size(v)?) },
             "screenshot_folder" => self.screenshot_folder = folder(v),
+            "export_folder" => self.export_folder = folder(v),
             _ => return None,
         }
         Some(())
@@ -454,6 +459,7 @@ mod tests {
             cache_limit: 16.0,
             window_size: Some((1280, 720)),
             screenshot_folder: Some(PathBuf::from(r"\\nas\review = notes")),
+            export_folder: Some(PathBuf::from(r"D:\delivery 2026-11-20\to the client")),
             folder_stills: true,
             still_seconds: 2.5,
             sequence_rate: (30000, 1001),

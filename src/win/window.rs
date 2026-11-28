@@ -428,6 +428,43 @@ pub fn open_url(url: &str, wake: Sender<Event>) {
     });
 }
 
+/// the system's folder picker, over the window, for where exports are saved: on a thread of its own as `reveal` is, as
+/// it waits for the user. it opens on `from`, the folder chosen before, where there is one; the folder chosen comes
+/// back as `Event::Folder`, and cancel says nothing.
+pub fn choose_folder(window: Handle, from: Option<std::path::PathBuf>, wake: Sender<Event>) {
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
+    std::thread::spawn(move || unsafe {
+        // the handle whole, which may cross threads, not its window alone
+        let window = window;
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let chosen = (|| -> Result<Option<std::path::PathBuf>> {
+            let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            dialog.SetOptions(dialog.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
+            dialog.SetTitle(w!("save exports to"))?;
+            if let Some(item) = from.and_then(|from| SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(from.as_os_str()), None).ok()) {
+                dialog.SetFolder(&item)?;
+            }
+            // an error here is the user's cancel
+            if dialog.Show(Some(window.0)).is_err() {
+                return Ok(None);
+            }
+            let name = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let folder = name.to_string();
+            CoTaskMemFree(Some(name.0 as *const c_void));
+            Ok(folder.ok().map(std::path::PathBuf::from))
+        })();
+        if com {
+            CoUninitialize();
+        }
+        let _ = wake.send(match chosen {
+            Ok(Some(folder)) => Event::Folder(folder),
+            Ok(None) => return,
+            Err(_) => Event::Toast("the system's folder picker did not open".into()),
+        });
+    });
+}
+
 /// whether the system asks for less motion (windows' "animation effects" turned off): the controls then stand still.
 pub fn reduce_motion() -> bool {
     let mut animate = BOOL(1);

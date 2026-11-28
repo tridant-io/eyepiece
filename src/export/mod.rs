@@ -247,4 +247,7 @@ pub enum State {
     Canceled { at: u64, of: u64 },
     /// in plain words, never a code from ffmpeg
     Failed { why: String },
+    /// the source file itself could not be read on, in plain words: a fault in the file, the one failure the list marks
+    /// in amber (the ui's, 2026-11-27)
+    Damaged { why: String },
 }

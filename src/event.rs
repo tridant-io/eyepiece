@@ -100,6 +100,8 @@ pub enum Event {
     Toast(String),
     /// a screenshot was saved: what to say of it, and the file, which the toast offers to reveal
     Saved(String, std::path::PathBuf),
+    /// a folder was chosen in the system's folder picker, for where exports are saved
+    Folder(std::path::PathBuf),
     /// work done in the background is ready to be looked at
     Wake,
     Close,
