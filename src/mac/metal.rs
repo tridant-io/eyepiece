@@ -112,6 +112,13 @@ fn text(e: Retained<objc2_foundation::NSError>) -> String {
     e.localizedDescription().to_string()
 }
 
+/// the graphics device by its name, and the system's version, which brings its drivers: so a new mac or macos is known
+/// (the export's probe, adr 0011)
+pub fn cards() -> String {
+    let name = MTLCreateSystemDefaultDevice().map_or(String::new(), |device| device.name().to_string());
+    format!("{name} {}", objc2_foundation::NSProcessInfo::processInfo().operatingSystemVersionString())
+}
+
 impl Gpu {
     /// the default device, drawing into the window's layer, `w` x `h` pixels.
     pub fn new(window: super::window::Handle, w: u32, h: u32) -> Result<Gpu, String> {

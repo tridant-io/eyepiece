@@ -7,7 +7,7 @@
 use super::instance;
 use crate::event::{Button, Event, Key, Mods};
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Mutex;
 use windows::core::{w, Result, BOOL, HSTRING, PCWSTR};
@@ -49,6 +49,13 @@ const WM_FULLSCREEN: u32 = WM_APP + 4;
 const WM_POINTER: u32 = WM_APP + 5;
 /// the title the render thread last asked for. one window a process, for now.
 static TITLE: Mutex<Option<String>> = Mutex::new(None);
+/// exports are running: a close (the strip's button, alt + F4, the taskbar) is asked of the player, not done
+static HOLD: AtomicBool = AtomicBool::new(false);
+
+/// while `on`, a close of the window is told to the player (`Event::CloseAsked`) and the window stays: exports run.
+pub fn hold_close(on: bool) {
+    HOLD.store(on, Ordering::Relaxed);
+}
 
 /// what the window procedure needs between messages
 struct Shared {
@@ -881,6 +888,11 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         // the picture is drawn by the render thread; erasing here would flash black between frames
         WM_ERASEBKGND => LRESULT(1),
+        // exports running hold a close: the player asks first. a log-off does not come this way
+        WM_CLOSE if HOLD.load(Ordering::Relaxed) => {
+            send(Event::CloseAsked);
+            LRESULT(0)
+        }
         WM_DESTROY => {
             send(Event::Close);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);

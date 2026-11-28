@@ -1009,7 +1009,7 @@ mod tests {
     }
 
     fn screen(clip: Model<'static>, exports: &'static [Row]) -> Screen<'static> {
-        Screen { tabs: vec!["wall_v012.mov"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(clip), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports, settings: &DEFAULTS }
+        Screen { tabs: vec!["wall_v012.mov"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(clip), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports, close_asked: false, settings: &DEFAULTS }
     }
 
     /// the export panel up over `clip` in a window it fits whole (1088 x 612, so 760 x 500), laid out once

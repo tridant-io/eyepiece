@@ -104,5 +104,7 @@ pub enum Event {
     Folder(std::path::PathBuf),
     /// work done in the background is ready to be looked at
     Wake,
+    /// the window was asked to close while exports run, and stays: the user is asked (`window::hold_close`)
+    CloseAsked,
     Close,
 }

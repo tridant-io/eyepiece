@@ -32,6 +32,13 @@ const NOTCH: f64 = 12.0;
 static EVENTS: Mutex<Option<Sender<Event>>> = Mutex::new(None);
 /// set when the window has closed: the event loop ends
 static CLOSED: AtomicBool = AtomicBool::new(false);
+/// exports are running: a close (the red button, command + Q, quit from the dock) is asked of the player, not done
+static HOLD: AtomicBool = AtomicBool::new(false);
+
+/// while `on`, a close of the window is told to the player (`Event::CloseAsked`) and the window stays: exports run.
+pub fn hold_close(on: bool) {
+    HOLD.store(on, Ordering::Relaxed);
+}
 /// what the render thread reads without asking the main thread: the picture area in physical pixels, physical pixels
 /// for one point (as the bits of an f32), and 90% of the main display's free area in physical pixels
 static CLIENT: (AtomicU32, AtomicU32) = (AtomicU32::new(1), AtomicU32::new(1));
@@ -747,6 +754,9 @@ pub fn toggle_maximize(_window: Handle) {
 }
 
 pub fn close(_window: Handle) {
+    if HOLD.load(Ordering::Relaxed) {
+        return send(Event::CloseAsked);
+    }
     on_main(|window, _, mtm| {
         send(Event::Close);
         window.close();

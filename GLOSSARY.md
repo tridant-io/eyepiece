@@ -113,16 +113,16 @@ settings, help or export, drawn inside the window over whatever is up: a sidebar
 _Avoid_: dialog, modal (the update's modal is another thing), window, preferences
 
 **export**:
-a new file made from a clip, or from each of the videos picked in the browser, as a preset says: a copy of the file's own picture and sound, or every frame made again (adr 0009, 0011). the export panel asks for one; it runs in the background and joins the exports.
-_Avoid_: render, transcode, convert, save as (saving a trim is its own command)
+a new file made from a clip, or from each of the videos picked in the browser, as a preset says: a copy of the file's own picture and sound, made in the player with nothing re-encoded, or every frame made again by ffmpeg's program beside it (adr 0009, 0011). the export panel asks for one; it runs in the background and joins the exports. it is written beside the clip, or in a folder chosen, under a name of its own, never over a file, and logged on its clip in `eyepiece.yaml`.
+_Avoid_: render, transcode, convert, output, save as (saving a trim is its own command)
 
 **preset**:
-one of the export panel's list, what an export makes: the copies (same as source, remove audio, sound alone), the re-encodes for work (h.264 for review, prores, hap q, an image sequence) and the platforms. advanced changes one, and the panel says "changed".
-_Avoid_: profile, template, format, setting
+one row of the export panel's list, which says what an export makes: its kind of file, codec, size, rate and quality. there are three groups: the copies (same as source, remove audio, sound alone), the re-encodes for work (h.264 for review, prores, hap q, an image sequence) and the platforms. advanced changes one, and the panel says "changed".
+_Avoid_: profile (that is a codec's own: prores 422 hq, h.264 high), template, format, setting
 
 **exports**:
-the export panel's last page: every export asked for since eyepiece started, waiting, under way or finished, until the list is cleared. while some wait or run, a quiet button on the strip says how far they have come.
-_Avoid_: queue (a played folder is not one either), jobs, renders
+the export panel's last page and the list it holds: every export asked for since eyepiece started, in the order asked, each waiting, running, done, canceled or failed, until the list is cleared. one runs on the graphics card and one on the cpu at a time, copies alongside, and an export's name is held from the moment it joins. while some wait or run, a quiet button on the strip says how far they have come.
+_Avoid_: queue (a played folder is not one either), jobs, render queue, batch, renders
 
 ## Flagged ambiguities
 
@@ -132,3 +132,4 @@ _Avoid_: queue (a played folder is not one either), jobs, renders
 - a **trim** is the part of a clip that plays in loop one. a group's **range** is the frames its marks show on. shift with [ and ] set the trim's points, and a group's in and out only in markup mode with the group selected.
 - **panel** alone is settings, help or export. the code and the design also say "the metadata panel" for the file's facts over the bar: that one is always named in full.
 - **export** is the new file and the asking for it. **exports** is the list of them, the export panel's last page. saving a trim (the trim's menu, save new file) is a copy too, but not an export: it has no preset and does not join the list.
+- a **preset** is a row of the export panel's list. a **profile** is a codec's own level (prores 422 hq, h.264 high), which a preset's quality stop may choose: prores' stops walk its profiles.

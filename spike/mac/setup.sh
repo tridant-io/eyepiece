@@ -1,5 +1,5 @@
 #!/bin/sh
-# once, on the mac: builds an lgpl shared ffmpeg 9.0 with videotoolbox into spike/third_party/ffmpeg (ignored by git),
+# once, on the mac: builds an lgpl shared ffmpeg 9.0 with videotoolbox, and its program, into spike/third_party/ffmpeg (ignored by git),
 # for macos 13 and later ($MACOSX_DEPLOYMENT_TARGET to change it): built without it, the libraries ask for the build
 # machine's own macos, and the released app would open on nothing older.
 #   sh spike/mac/setup.sh
@@ -15,10 +15,11 @@ mkdir -p "$here/third_party"
 [ -d "$src" ] || git clone --quiet --depth 1 --branch $branch https://github.com/FFmpeg/FFmpeg.git "$src"
 cd "$src"
 git log -1 --format='ffmpeg source %h %cs'
-# no gpl or nonfree parts, nothing picked up from the machine by accident, only the libraries the player links
-./configure --prefix="$prefix" --enable-shared --disable-static --disable-programs --disable-doc --disable-debug \
-  --disable-autodetect --enable-videotoolbox --enable-zlib \
-  --disable-avdevice --disable-avfilter --disable-swscale \
+# no gpl or nonfree parts, nothing picked up from the machine by accident: the libraries the player links, and for
+# export (adr 0011) the ffmpeg program with avfilter and swscale, and audiotoolbox for aac. no avdevice: the program
+# runs without it
+./configure --prefix="$prefix" --enable-shared --disable-static --disable-ffplay --disable-ffprobe --disable-avdevice \
+  --disable-doc --disable-debug --disable-autodetect --enable-videotoolbox --enable-audiotoolbox --enable-zlib \
   --extra-cflags="-mmacosx-version-min=$min" --extra-ldflags="-mmacosx-version-min=$min" > configure.out 2>&1
 grep -E '^License' configure.out
 # niced and on half the cores: this mac is somebody's desk machine

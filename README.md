@@ -92,12 +92,22 @@ click or drag to go to a frame: while playing, play goes on from where you let g
 ### exporting
 
 - **ctrl+E** (cmd+E on a Mac), or **export** in the right-click menu, opens the export panel on the clip up; over the browser, on the videos picked there. the browser has **export** under the metadata too, and in its right-click menu, which with several videos picked says how many: **export 4 videos**. plain **E** is still markup mode.
-- the list at the panel's left: the copies (**same as source**, **remove audio**, **sound alone · wav**), the re-encodes for work (**h.264 for review**, **prores 422 hq**, **hap q for media servers**, **image sequence**) and, for a platform, **youtube**, **9:16 · shorts, reels, tiktok**, **framerate.tv**, **x**, **facebook**, **linkedin** and **vimeo**. **↑** and **↓** go through it.
+- an export is a new file made from the clip up, or from each video picked, to a preset. each goes beside its clip, or in a folder you choose, named for the preset: `wall_review.mp4`, then `wall_review 2.mp4`. nothing is written over, and the clip itself is only read.
+- the list at the panel's left, which **↑** and **↓** go through:
+  - **the copies** are made in eyepiece, as a saved trim is, with nothing re-encoded: **same as source**, **remove audio**, and **sound alone · wav**, the clip's sound decoded to a wav of 24-bit pcm.
+  - **for work**: **h.264 for review**, fitted inside 1920 × 1080 and never enlarged, in mp4; **prores 422 hq** and **hap q for media servers**, in mov; and an **image sequence** of png, 16-bit from a clip deeper than 8 bits, in a folder named for the clip, each file numbered as the clip numbers its frames.
+  - **for a platform**: **youtube**, **9:16 · shorts, reels, tiktok** (1080 × 1920, cropped to fill at the part you choose, or the whole picture with bars), **framerate.tv**, **x**, **facebook**, **linkedin** and **vimeo**. each is an h.264 mp4 that starts playing before it has all arrived, with aac sound, at the clip's rate up to 60 frames a second. the quality slider's middle stop is the platform's own published bit rate: youtube's at 1080p is 8 Mb/s, 12 at 48 to 60 frames a second. x's **fit under** starts at 512 MB, and works the bit rate out from the length.
 - **simple** says what the new file will be: from, the clip, and to, the new file, with what changes bright. then its rows: **only the trim** (on when the tab has one), for 9:16 the **frame** (crop to fill, or fit with bars) and **where** the upright part is kept, **quality** (five stops from smaller to higher, on every re-encode), **sound** (keep or remove), **include notes** (the trim menu's switch) and **save to**: beside the clip, or a folder you **choose**, which is kept between runs.
 - **advanced** has every row that applies, and leaves out the rest: container, codec, size (keep the shape), frame rate, a bit rate in place of the quality, key frames, fit under a size and, for the platforms, loudness at -14 lufs. a preset changed there says **changed**, and **back to the preset** undoes it.
 - the foot says how it will run, in words: a copy, or a re-encode on the gpu or on the cpu, and what makes it. **export** (or **ctrl+E** with the panel up) starts it, and the panel closes. what this machine cannot make is said there instead, and export is off.
+- re-encodes run in ffmpeg's own program, which ships beside eyepiece, at a lower priority than the player. h.264 and hevc are made only by the graphics card's encoder (nvidia, intel, amd), apple's, or, where there is neither, windows' own, which makes baseline h.264 only; aac only by windows' or apple's own. so youtube's 384 kb/s of sound is 256 on windows and 320 on a mac. prores is apple's on a mac, ffmpeg's elsewhere. hap is not made on a mac yet.
+- the first export finds which encoders work here, with a one-frame encode of each, and keeps the answer until the graphics card, its driver or ffmpeg changes: 0.7 to 1.9 s on the windows development machine, 0.16 s on an m2 (measured 2026-11-27). eyepiece never does this at launch.
+- the exports run in the order asked, one on the graphics card and one on the cpu at a time, copies alongside. each says how far it has got and can be canceled. a new file is written as `<name>.partial.<ext>` and takes its own name only when it is whole; one canceled or failed leaves nothing behind, except an image sequence, whose frames so far stay in its `.partial` folder. when one is done, a note says so and offers to reveal it.
+- a re-encode of a trim is exactly the trim, and starts at its in frame's timecode. every export carries the clip's color tags; an hdr clip keeps its own, and youtube takes it as 10-bit hevc. **loudness** normalizes the sound to -14 lufs.
+- with notes on, the clip's groups of marks go with the new file as its own notes, as a saved trim's do. every export is logged on its clip in the folder's `eyepiece.yaml`, a re-encode with the ffmpeg command that made it.
 - **exports**, at the foot of the list, holds every export asked for: waiting, under way with a gray meter, or finished. **cancel**, **remove** and **reveal** are on each, **cancel all** and **clear the list** at the foot. a failure says what happened in plain words; amber is used only for a fault in the clip itself.
-- while exports wait or run, the strip has a quiet **exporting 2 of 4** button; once they are done it says **4 exported** until you press it or look at the list. closing eyepiece with exports running asks first: **keep exporting**, or **stop them and close**.
+- while exports wait or run, the strip has a quiet **exporting 2 of 4** button; once they are done it says **4 exported** until you press it or look at the list. closing eyepiece with exports running asks first: **keep exporting**, or **stop them and close**. an update's restart waits until none runs.
+- not yet: a trim of a clip whose frames do not all last the same (export the whole of it), a sequence with frames missing in the part exported, more than a re-encode's first sound track, an image sequence's alpha.
 
 ---
 
@@ -362,6 +372,7 @@ in the browser, letters select names instead of running commands:
 | **stills** | png, jpeg, tiff, tga, dpx, exr: one file, or a numbered sequence as one clip |
 | **sound** | the clip's own sound track |
 | **decoding** | hap on the GPU. h.264, hevc and vp9 on the GPU where it can, else in software. prores and notchlc in software. on macOS, h.264, hevc and prores 422 use the system's decoder |
+| **export** | copies of any of these. h.264 and hevc from the GPU's or the system's own encoder, prores, hap (not on macOS yet) and png sequences. sound as aac from the system, or as pcm |
 | **untested** | hap q alpha and hap alpha-only on real files. exr compressions other than none, rle and zip |
 | **not yet** | mxf, mpeg-ts and other containers that do not list their frames up front |
 
@@ -369,7 +380,7 @@ in the browser, letters select names instead of running commands:
 
 - **the update check is all eyepiece sends.** at most once a day it asks GitHub for the latest release's manifest, with only `eyepiece/<version>` as its user agent: no account, id, file name or setting. a switch in settings turns it off, and a release is downloaded only when you press **update**.
 - on a network volume, the browser reads only the folder's listing until you open a file or ask.
-- what eyepiece keeps stays on your machine: its settings file, the preview cache and your screenshots. your notes are saved beside the clips they are on, in each folder's `eyepiece.yaml`, and go where the folder goes; a setting keeps them on your machine instead. a trim you save is written beside its clip, and logged in that folder's `eyepiece.yaml`; an export too, or in the folder you chose for exports.
+- what eyepiece keeps stays on your machine: its settings file, the preview cache and your screenshots. your notes are saved beside the clips they are on, in each folder's `eyepiece.yaml`, and go where the folder goes; a setting keeps them on your machine instead. a trim you save is written beside its clip, and an export beside its clip or in the folder you chose for exports; each is logged in its clip's folder's `eyepiece.yaml`. the encoders the first export found are kept in eyepiece's own cache folder.
 
 ## build from source
 

@@ -2,7 +2,7 @@
 //! sound plays (the design: "clips with sound: audio is the clock"). the player loops by playing again from the
 //! start; nothing here loops.
 
-mod decode;
+pub(crate) mod decode;
 mod out;
 mod ring;
 mod speed;
