@@ -430,8 +430,14 @@ Confirm-That 'playing while minimized does not spin a core' ($used -lt 0.5) "use
 [void][EyepieceE2e]::ShowWindow($script:h, 9); Start-Sleep -Milliseconds 400
 Send-Key 0x20
 Assert-Title 'plays and pauses on a real frame, none unshowable' '^hapq_64\.mov . [0-2] / 3 . 64 . 64 . hap q . 59.94 fps( . \d+ late)?$'
+# standing still in front, the window draws every 50 ms to keep the graphics card at its clocks (`AWAKE_EVERY`,
+# src\player.rs; the owner took the cost, 2026-11-28): a little cpu, 0.16 s in 2 s on tec-b4a. minimized, none
 $before = Get-Cpu; Start-Sleep -Seconds 2; $used = (Get-Cpu) - $before
-Confirm-That 'standing still uses no cpu' ($used -lt 0.05) "used $([math]::Round($used, 2)) s of cpu in 2 s"
+Confirm-That 'standing still in front keeps the card awake on a little cpu' ($used -lt 0.4) "used $([math]::Round($used, 2)) s of cpu in 2 s"
+[void][EyepieceE2e]::ShowWindow($script:h, 6); Start-Sleep -Milliseconds 500
+$before = Get-Cpu; Start-Sleep -Seconds 2; $used = (Get-Cpu) - $before
+Confirm-That 'standing still minimized uses no cpu' ($used -lt 0.05) "used $([math]::Round($used, 2)) s of cpu in 2 s"
+[void][EyepieceE2e]::ShowWindow($script:h, 9); Start-Sleep -Milliseconds 400
 # what is kept between runs: the grid, switched on, is there when the player starts again
 Send-Key 0x44; Assert-Title 'the grid is on' ' . grid$'
 Stop-Player
