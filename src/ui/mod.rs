@@ -3984,7 +3984,7 @@ pub(super) mod tests {
         // the marker's plate fades in over 0.1 s, and partway its gray is the dimmed track's own: it is let finish
         std::thread::sleep(Duration::from_millis(150));
         ui.pointer_move(along(40), 355.0);
-        ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(sheet(both)), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS }).textures.clear();
+        ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(sheet(both)), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS }).textures.clear();
         ui.pointer_move(along(40), 355.0);
         let mut out = ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(sheet(both)), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS });
         out.textures.clear();
