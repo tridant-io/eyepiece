@@ -20,6 +20,8 @@ a video review player for video professionals: extremely fast, lightweight, and 
 
 download the [latest release](https://github.com/tridant-io/eyepiece/releases/latest) from GitHub.
 
+eyepiece uses code of [FFmpeg](https://ffmpeg.org) licensed under the [LGPLv2.1](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html), and its source can be downloaded from each release: `eyepiece-ffmpeg-<commit>-source.tar.xz`, with the source of everything built into it.
+
 **Windows:** download `eyepiece-<version>-windows-setup.exe` and run it. it installs for the current user only, with no admin prompt, into `%LOCALAPPDATA%\Programs\eyepiece`, and adds a Start menu entry. uninstall it from Windows Settings > Apps. it adds eyepiece to Explorer's **Open with** for mov, mp4, m4v, mkv and webm files, and makes it the default for none of them: to do that, settings > general > **make eyepiece the default for videos** opens eyepiece's page in Windows' Default apps, where you choose. it updates itself: a newer release shows an **update** button, which says what changed and installs it. it needs 64-bit Windows 11 and a GPU with Direct3D 11.
 
 **macOS:** download `eyepiece-<version>-macos.dmg`, open it and drag eyepiece to Applications. it is signed with an Apple Developer ID and notarized by Apple, and needs a Mac with Apple silicon and macOS 13 or later. Finder lists it under **Open With** for mov, mp4, m4v, mkv and webm files and leaves the default as it is: to make eyepiece the default for a kind of video, select one in Finder, choose **Get Info**, pick eyepiece under **Open with** and press **Change All**. it does not update itself yet: its **update** button opens the new release, downloaded the same way. this is the first macOS release, and it has been tried on macOS 26 only.
@@ -387,7 +389,7 @@ in the browser, letters select names instead of running commands:
 needs Windows, Rust (stable, msvc target) and the Visual Studio C++ build tools. the tests need a GPU with a video decoder.
 
 ```powershell
-# once: downloads the LGPL FFmpeg shared build and libclang into third_party
+# once: downloads our LGPL FFmpeg build (scripts/ffmpeg-win.sh made it), its source and libclang into third_party
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup.ps1
 
 cargo build --release
@@ -405,7 +407,9 @@ every copy and derivative must show, in its user interface each time it runs, th
 
 "eyepiece", "tridant", "a tridant system" and the tridant mark are trademarks of Tridant, Inc., which the license does not cover: see [TRADEMARKS.md](TRADEMARKS.md).
 
-third-party notices ship with the program: FFmpeg under the LGPL, as separate libraries you may replace; the Rust crates, each with its license; and the typefaces IBM Plex Mono and Archivo under the SIL Open Font License.
+third-party notices ship with the program: FFmpeg under the LGPLv2.1, as separate libraries you may replace, built by us from source with no outside codec library, with the permissive parts built into it; the Rust crates, each with its license; and the typefaces IBM Plex Mono and Archivo under the SIL Open Font License. eyepiece does not own FFmpeg: its owners are the FFmpeg developers.
+
+Apple ProRes and ProRes are trademarks of Apple Inc. on Windows, and on macOS where the system's decoder does not take a file, eyepiece plays ProRes with FFmpeg's own decoder, which Apple has not certified.
 
 ## credits
 

@@ -3,7 +3,8 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\notices.ps1          writes dist\eyepiece\THIRD-PARTY-NOTICES.txt
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\notices.ps1 -Check   fails, naming the crate, on a license off the allow list
 #   ... -Target aarch64-apple-darwin -Ffmpeg <folder> -Out <file>   for the mac: <folder> holds a copy of the mac's
-#   libavutil dylib and source.txt, as spike/mac/setup.sh leaves them (scripts/package-mac.sh fetches them)
+#   libavutil dylib and its *source.txt and *-LICENSE.txt, as spike/mac/setup.sh leaves them (scripts/package-mac.sh
+#   fetches them)
 # the texts come from each crate's own source in the local cargo registry, so the crates must have been fetched (any
 # cargo build does that). scripts\package.ps1 runs it.
 param([string]$Out, [string]$Ffmpeg, [string]$Target = 'x86_64-pc-windows-msvc', [switch]$Check)
@@ -179,25 +180,22 @@ Add-Text 'IBM Plex Mono' 'OFL-1.1' (Join-Path $fonts 'IBM-Plex-LICENSE.txt')
 Add-Text 'Archivo' 'OFL-1.1' (Join-Path $fonts 'Archivo-OFL.txt')
 
 # ffmpeg, as the libraries themselves say: one build, its license and its configuration. by default the one the build
-# links against: FFMPEG_DIR, else what scripts\setup.ps1 fetched.
+# links against: FFMPEG_DIR, else what scripts\setup.ps1 fetched. both systems' builds are ours, from one pinned commit
+# (adr 0005): spike/mac/setup.sh and scripts/ffmpeg-win.sh, which leave a source.txt and, for each part built in, a
+# <part>-source.txt and <part>-LICENSE.txt beside the libraries.
 if (-not $Ffmpeg) { $Ffmpeg = if ($env:FFMPEG_DIR) { $env:FFMPEG_DIR } else { Join-Path $repo 'third_party\ffmpeg' } }
-if ($mac) {
-    $avutil = Get-Item (Join-Path $Ffmpeg 'libavutil.*.dylib')
-    if (@($avutil).Count -ne 1) { throw "want one libavutil dylib in $Ffmpeg" }
-    # "ffmpeg source <commit> <day> <branch>", as setup.sh wrote it
-    $source = (Get-Content -LiteralPath (Join-Path $Ffmpeg 'source.txt') -TotalCount 1) -split ' '
-    $ffVersion = "$($source[4]) at commit $($source[2]) ($($source[3]))"
-    $revision = "commit $($source[2])"
-    $release = $source[4] -replace '^release/', ''
-    $copyright = "Copyright (c) 2000-$($source[3].Substring(0, 4)) the FFmpeg developers"
-} else {
-if (-not (Test-Path (Join-Path $Ffmpeg 'bin\avutil-*.dll'))) { throw "no ffmpeg in $Ffmpeg`: run scripts\setup.ps1 first" }
-$versions = @(Get-ChildItem (Join-Path $Ffmpeg 'bin') -Filter '*.dll' | ForEach-Object { $_.VersionInfo.ProductVersion } | Select-Object -Unique)
-if ($versions.Count -ne 1) { throw "the ffmpeg libraries are not one build: $($versions -join ', ')" }
-$ffVersion = $versions[0]
-$avutil = Get-Item (Join-Path $Ffmpeg 'bin\avutil-*.dll')
-$copyright = $avutil.VersionInfo.LegalCopyright
-}
+$avutil = Get-Item (Join-Path $Ffmpeg $(if ($mac) { 'libavutil.*.dylib' } else { 'bin\avutil-*.dll' }))
+if (@($avutil).Count -ne 1) { throw "want one avutil library in $Ffmpeg`: run scripts\setup.ps1 first" }
+# "ffmpeg source <commit> <day> <branch>"
+$sourceTxt = Join-Path $Ffmpeg 'source.txt'
+if (-not (Test-Path -LiteralPath $sourceTxt)) { throw "no source.txt in $Ffmpeg`: this ffmpeg is not one of our builds (adr 0005)" }
+$source = (Get-Content -LiteralPath $sourceTxt -TotalCount 1) -split ' '
+$ffVersion = "$($source[4]) at commit $($source[2]) ($($source[3]))"
+$revision = "commit $($source[2])"
+$release = $source[4] -replace '^release/', ''
+$copyright = "Copyright (c) 2000-$($source[3].Substring(0, 4)) the FFmpeg developers"
+# the archive every release carries (scripts\release.ps1): the source of ffmpeg and of all that is built into it
+$archive = "eyepiece-ffmpeg-$($source[2])-source.tar.xz"
 $raw = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($avutil.FullName))
 $ffLicense = [regex]::Match($raw, '(L?GPL version [\d.]+ or later|nonfree and unredistributable)').Value
 if ($ffLicense -notlike 'LGPL *') { throw "this ffmpeg is '$ffLicense', not lgpl, and must not ship (adr 0005)" }
@@ -205,22 +203,29 @@ $at = $raw.IndexOf('--enable-shared')
 if ($at -lt 0) { throw 'this ffmpeg was not built as shared libraries, and must not ship (adr 0005)' }
 $from = $raw.LastIndexOf([char]0, $at) + 1
 $config = $raw.Substring($from, $raw.IndexOf([char]0, $at) - $from)
-# the mac's libavcodec has google's snappy built in, for hap (spike/mac/setup.sh): its license text, and what it was
-# built from ("snappy source <commit> <day> <release>")
-$snappy = $null
-if ($mac -and $config -match '--enable-libsnappy') {
-    $snappyText = Join-Path $Ffmpeg 'snappy-LICENSE.txt'
-    if (-not (Test-Path -LiteralPath $snappyText)) { throw "this ffmpeg has snappy built in: want its snappy-LICENSE.txt and snappy-source.txt in $Ffmpeg" }
-    $snappy = (Get-Content -LiteralPath (Join-Path $Ffmpeg 'snappy-source.txt') -TotalCount 1) -split ' '
-    Add-Text "snappy $($snappy[4])" 'BSD-3-Clause' $snappyText
+# what may be built into ffmpeg, each permissive and from pinned source: its license, where it lives, what it is for
+$known = [ordered]@{
+    'zlib' = 'Zlib', 'https://github.com/madler/zlib', 'png and exr'
+    'snappy' = 'BSD-3-Clause', 'https://github.com/google/snappy', "hap's encoder"
+    'nv-codec-headers' = 'MIT', 'https://github.com/FFmpeg/nv-codec-headers', "nvidia nvenc's encoders"
+    'amf' = 'MIT', 'https://github.com/GPUOpen-LibrariesAndSDKs/AMF', "amd amf's encoders"
 }
-if (-not $mac) {
-$download = [regex]::Match([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'setup.ps1')), 'https://github\.com/BtbN/FFmpeg-Builds/[^''"\s]+').Value
-if (-not $download) { throw 'scripts\setup.ps1 no longer says where ffmpeg comes from' }
-$revision = if ($ffVersion -match '-g([0-9a-f]+)') { "commit $($Matches[1])" } else { "tag $ffVersion" }
-if ($ffVersion -notmatch '^n?(\d+\.\d+)') { throw "cannot read ffmpeg's release from its version '$ffVersion'" }
-$release = $Matches[1]
-}
+$parts = @(foreach ($f in Get-ChildItem -LiteralPath $Ffmpeg -Filter '*-source.txt' | Sort-Object Name) {
+    $name = $f.Name -replace '-source\.txt$', ''
+    if (-not $known.Contains($name)) { throw "$name is built into this ffmpeg: notices.ps1 needs to learn its license" }
+    $text = Join-Path $Ffmpeg "$name-LICENSE.txt"
+    if (-not (Test-Path -LiteralPath $text)) { throw "no $name-LICENSE.txt in $Ffmpeg" }
+    # "<part> source <commit> <day> <tag>"
+    $line = (Get-Content -LiteralPath $f.FullName -TotalCount 1) -split ' '
+    $license, $url, $for = $known[$name]
+    Add-Text "$name $($line[4])" $license $text
+    [pscustomobject]@{ Name = $name; Tag = $line[4]; Commit = $line[2]; License = $license; Url = $url; For = $for }
+})
+# windows' build has gcc's mingw-w64 runtime and winpthreads linked into each library (scripts/ffmpeg-win.sh)
+$runtime = @(foreach ($name in 'mingw-w64-runtime', 'winpthreads') {
+    $text = Join-Path $Ffmpeg "$name-LICENSE.txt"
+    if (Test-Path -LiteralPath $text) { Add-Text $name "the $name license" $text; $name }
+})
 
 $rule = '=' * 100
 $doc = New-Object 'System.Collections.Generic.List[string]'
@@ -234,32 +239,29 @@ Add-Line "third-party notices: eyepiece $($program.version) for $(if ($mac) { 'm
     'it covers.', ''
 
 Add-Line $rule, '1. ffmpeg', '',
-    "eyepiece reads and decodes video with ffmpeg (https://ffmpeg.org). $copyright.",
-    "license: $ffLicense, as the build itself says. the text is ffmpeg-LICENSE.txt beside this file."
-if ($mac) {
-    Add-Line "version: $ffVersion, built from source for macos 13 and later by spike/mac/setup.sh in",
-        "https://github.com/tridant-io/eyepiece. source: https://git.ffmpeg.org/ffmpeg.git at $revision.", '',
-        "ffmpeg is not part of $exe. it is the separate libav*.dylib and libsw*.dylib files in eyepiece.app/Contents/Frameworks,",
-        'which eyepiece loads when it starts, and its program, eyepiece.app/Contents/MacOS/ffmpeg, which it runs to export.',
-        "you may replace them with ffmpeg built your own way, changed or not: build release $release, or a later one whose",
-        'libraries keep the same major versions (the number in each file name), as shared libraries with its program, and put',
-        'your files in place of these. eyepiece needs nothing else to use them. a changed app no longer',
-        "carries tridant's signature: sign it again with your own, or ad hoc (codesign --force --deep --sign - eyepiece.app).", ''
-    if ($snappy) {
-        Add-Line "libavcodec has google's snappy $($snappy[4]) built in, which hap's encoder needs: https://github.com/google/snappy",
-            "at commit $($snappy[2]), under the BSD-3-Clause license, whose text is in section 4.", ''
-    }
-} else {
-    Add-Line "version: $ffVersion, the windows build made by https://github.com/BtbN/FFmpeg-Builds,",
-        "downloaded from $download",
-        "source: https://git.ffmpeg.org/ffmpeg.git at $revision. the scripts that made the build are at",
-        'https://github.com/BtbN/FFmpeg-Builds.', '',
-        'ffmpeg is not part of eyepiece.exe. it is the separate files av*.dll and sw*.dll beside it, which eyepiece loads',
-        'from its own folder when it starts, and ffmpeg.exe, which it runs to export. you may replace them with ffmpeg built',
-        "your own way, changed or not: build release $release, or a later one whose libraries keep the same major versions (the",
-        'number in each file name), as shared libraries with its program, and put your files in place of these. eyepiece',
-        'needs nothing else to use them.', ''
+    "eyepiece uses libraries from the FFmpeg project (https://ffmpeg.org) under the $ffLicense. $copyright.",
+    "the license text is ffmpeg-LICENSE.txt beside this file. eyepiece does not own FFmpeg: its owners are the FFmpeg",
+    'developers, listed at https://ffmpeg.org.', '',
+    "version: $ffVersion, built from source by $(if ($mac) { 'spike/mac/setup.sh, for macos 13 and later' } else { 'scripts/ffmpeg-win.sh' }) in",
+    'https://github.com/tridant-io/eyepiece, with no outside codec library.',
+    "source: $archive, attached to this release at https://github.com/tridant-io/eyepiece/releases/tag/v$($program.version),",
+    "holds ffmpeg's source and the source of every part built into it, with the scripts that built them. ffmpeg alone is",
+    "also at https://git.ffmpeg.org/ffmpeg.git, $revision.", ''
+if ($parts.Count) {
+    Add-Line 'built into the libraries from pinned source, each under its own license, whose text is in section 4:'
+    foreach ($p in $parts) { Add-Line "  $($p.Name) $($p.Tag) (commit $($p.Commit)), $($p.License), for $($p.For): $($p.Url)" }
+    if ($runtime.Count) { Add-Line "  the compiler's $($runtime -join ' and '), linked into each library, whose licenses are in section 4" }
+    Add-Line ''
 }
+Add-Line "ffmpeg is not part of $exe. it is the separate $libs: eyepiece loads the libraries",
+    'when it starts and runs the program to export. you may replace them with ffmpeg built your own way, changed or not:',
+    "build release $release, or a later one whose libraries keep the same major versions (the number in each file name), as",
+    'shared libraries with its program, and put your files in place of these. eyepiece needs nothing else to use them.'
+if ($mac) {
+    Add-Line 'a changed app no longer carries tridant''s signature: sign it again with your own, or ad hoc',
+        '(codesign --force --deep --sign - eyepiece.app).'
+}
+Add-Line ''
 Add-Line 'how this build of ffmpeg was configured:'
 $line = ''
 foreach ($word in $config -split ' ') {

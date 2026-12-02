@@ -56,7 +56,7 @@ checked by putting the window's own pixels beside the design's mock at the same 
 needs rust (stable, msvc target) and the visual studio c++ build tools. the tests need a gpu with a video decoder: one unit test and the end-to-end test check hardware decoding, and fail on a machine without it.
 
 ```powershell
-# once: fetches the pinned lgpl ffmpeg and a libclang into third_party (ignored by git)
+# once: fetches our pinned lgpl ffmpeg, its source and a libclang into third_party (ignored by git)
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup.ps1
 cargo test
 cargo run --release -- wall_v012.mov
@@ -78,6 +78,17 @@ sh scripts/mac-test.sh <user>@<host>
 the build copies ffmpeg's dlls and its program (`ffmpeg.exe`, `ffmpeg` on a mac) beside the built program and its tests, so the export tests run the program as the player does. they encode the test clips with prores_ks, png, hap and the copies on any machine, and with the graphics card's or apple's h.264 and hevc where the probe finds them; `cargo test the_probe_finds -- --nocapture` prints what the probe found here.
 
 `scripts/mac-test.sh` keeps the mac's copy in `~/src/eyepiece-player` and needs rust, apple's command line tools and the ffmpeg that `spike/mac/setup.sh` built (in `~/src/eyepiece/spike/third_party/ffmpeg`), with its program, avfilter, swscale and audiotoolbox since 2026-11-27, and google's snappy 1.2.2 built into libavcodec for hap since 2026-11-28 (setup.sh builds it from source with cmake; on that mac a rebuild took about 2 minutes on an existing tree). it builds niced, on half the cores, refuses to build with under 4 GB free, and works with the screen locked: the unit tests draw into pictures with no window.
+
+### ffmpeg
+
+both systems' ffmpeg is ours, built from one pinned commit with no outside codec library (adr 0005): `spike/mac/setup.sh` on the mac, `scripts/ffmpeg-win.sh` for windows. a new windows build is made in msys2's ucrt64 shell (tec-b4a has it in `C:\msys64`) and kept, with its source, on a github release of its own, `ffmpeg-<commit>`, made with `--latest=false` so the player's update never reads it. `scripts\setup.ps1` fetches both files from there, pinned by their sha-256, and `scripts\release.ps1` attaches the source to every release, as the notices say.
+
+```sh
+# in msys2's ucrt64 shell, once: pacman -S --needed git make diffutils tar xz mingw-w64-ucrt-x86_64-{gcc,nasm,pkgconf,cmake,ninja}
+bash scripts/ffmpeg-win.sh /c/ffmpeg-work
+# then zip the ffmpeg folder it leaves as eyepiece-ffmpeg-<commit>-win64.zip, publish it and the source archive, and
+# put their sha-256 in scripts\setup.ps1
+```
 
 ### how the tests drive the player
 
@@ -106,7 +117,10 @@ the window's swapchain has three buffers (2026-11-28). with two, play begun afte
 
 known gaps:
 
-- **play begun once the gpu has dropped to its idle clocks loses 5 to 13 refreshes, three buffers or two.** with other programs on the gpu that took a few seconds standing still (it was at nvidia's P8, its memory at 405 MHz, 4 s into a pause; when on a quiet machine is not measured). it is back at full speed only 160 to 230 ms after play starts, and meanwhile a 4K prores frame takes 20 to 52 ms to draw and a hap one 14 to 31 ms, where they take about 5 and 1 at full speed (2026-11-28; the clocks read with nvidia-smi in four runs). the driver does that.
+- **play begun once the gpu has dropped to its idle clocks loses 5 to 13 refreshes, three buffers or two.** with other programs on the gpu that took a few seconds standing still (it was at nvidia's P8, its memory at 405 MHz, 4 s into a pause; when on a quiet machine is not measured). it is back at full speed only 160 to 230 ms after play starts, and meanwhile a 4K prores frame takes 20 to 52 ms to draw and a hap one 14 to 31 ms, where they take about 5 and 1 at full speed (2026-11-28; the clocks read with nvidia-smi in four runs). the driver does that. since 2026-11-28, standing still in front with a clip up and touched within 2 minutes, the window draws every 50 ms (`AWAKE_EVERY` in `src/player.rs`):
+  - **dev pc (rtx 2080 ti):** the card was never at its idle clocks at the press. hap lost 0 to 2 refreshes in 16 runs; prores lost 0 to 41 in 15, on a machine other sessions kept busy, so prores there is not settled. it costs 30 to 38 W standing still (about 34 W idle to 63–72 W).
+  - **tec-b4a (rtx 4070 ti super):** this card plays from its idle clocks with no loss at all. after 8 s still the build before lost 0 refreshes in 12 runs of both clips, at 0.985 to 0.989 of real time. 50 ms did not keep it off P8 and cost 2 to 3 W, with 0 to 1 lost and 0.988 to 0.993 in 12 runs.
+  - every refresh in its place started play a refresh later and lost 25 in one run there, so 50 ms it is. that was 6 runs of each at an 8 s settle, one build at a time in turn, the machine otherwise idle.
 - **the late count can miss every late refresh.** it reads the display's own count of refreshes, and in some runs that count stood still for the whole of play: a run that lost 13 refreshes by the loop's own timing said 0 late (2026-11-28). what decides it was not found; it changed by itself from run to run.
 - **notchlc plays at speed, but a lone frame takes one core's whole decode.** ffmpeg decodes a notchlc frame on one core, so the player decodes up to eight at once, each worker with its own decoder, and keeps what it decoded in up to a quarter of ram. a 4K60 notchlc clip, as a benchmark of the reader alone on the dev machine while busy: 119 of 120 frames on time in the first pass, all in the second (medians of five, `plays_at_speed` in src/media/clip.rs); a frame not ready when stepped to took 113 ms. in the player itself, 4 s of play from a standing start (about 240 refreshes): 56 late refreshes before frames were read ahead while standing still (2026-11-23), and 3, 1 and 1 with the read-ahead (2026-11-24, three runs, cpu at 0 to 2% and the gpu at 2% before each). in the same three runs hap q 4K60 had 1, 1 and 1 late, hevc 10-bit 4K60 0, 0 and 1, and prores 422 hq 4K60 1, 0 and 1. an earlier batch that day, with the gpu at 17%, read 17, 2, 2 and 11. values read as 12-bit.
 - **4K sequences play at speed in the reader's benchmark, and from ram after the first pass while they fit in a quarter of it; in the window they are not measured yet.** frames decode on up to eight workers at once and stay in memory up to a quarter of ram, least recently wanted out first. 48-frame 4K sequences at 24 a second, dev machine busy, files read from the os cache: exr half zip, 10-bit dpx, 8-bit png and tga had 47 of 48 frames on time in the first pass and 48 in the second (medians of five, `plays_at_speed`). a frame not ready when stepped to takes one whole decode: 64 ms (tga) to 229 ms (png). a sequence longer than a quarter of ram decodes again every pass. reading from a disk or a network share, 16-bit png and the upload of 133 MB float frames to the gpu are not measured. exr values above 1.0 stop at white (no tone map), exr compressions other than none, rle and zip are untested, and the rate of a sequence cannot be typed in yet. for exr the pixel readout gives what the screen is sent, on a 16-bit scale, not the file's own numbers.
@@ -116,7 +130,8 @@ known gaps:
 ### start
 
 - **a cold start is near the 250 ms target: under it for hap and prores, over it for h.264 and hevc.** from the process starting to the first picture, on the dev machine, 4K clips, 2026-11-24, with the graphics device now made on a thread of its own from the first moment (it is 160 ms of the start, the driver loading, and needs no window): hap q 203 ms and h.264 269 ms (medians of twelve launches on a quiet machine; the build before, launched in the same sitting, 267 and 316 ms); prores 239 ms and hevc 279 ms (medians of six, 287 and 341 ms before). numbers from different sittings do not compare: the same build read 231 ms for hap q in the morning and 267 ms later that day. where the rest goes, by stage timers that are not in the program: about 19 ms before the program's own code runs (the system loading it and ffmpeg's libraries), 5 to 20 ms to read the file's header, 21 ms to make the window, then the wait for the device, 8 ms for its link to the window, and for h.264 and hevc 60 ms to make the hardware decoder and decode the first frame, which cannot start before the device is there. loading ffmpeg's libraries at first use, which the plan asks for so that a second launch never loads them, is not done: the linker cannot delay libraries whose import files were made by another toolchain, as the bundled ones are. `tests\launch.ps1` measures the whole.
-- the installed folder is 113 MB against a 60 MB target: ffmpeg's decoder library is 100 MB of it, built with every decoder there is. a build with only ours is later work.
+- the installed folder is 30.7 MB against a 60 MB target, and the installer 11.8 MB (0.3.7, 2026-12-02): our own ffmpeg build (adr 0005) is 22.4 MB of it. btbn's build, with every outside library there is, made it 113 MB and the installer 39 MB.
+- on windows, av1 plays only where the graphics card decodes it: our ffmpeg has no software av1 decoder (btbn's had dav1d). the 2080 ti does not decode av1. intel quick sync encoding is out too: intel's vpl dispatcher does not compile against msys2's headers (scripts/ffmpeg-win.sh), so an intel pc encodes with windows' own.
 
 ### stepping back and playing backward
 

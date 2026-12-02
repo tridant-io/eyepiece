@@ -28,6 +28,7 @@ const RELEASES: &str = "https://github.com/tridant-io/eyepiece/releases";
 const LICENSE: &str = "https://spdx.org/licenses/CPAL-1.0.html";
 /// what eyepiece is, in the owner's words (2026-11-24)
 const WHAT: &str = "a video review player for video professionals: extremely fast, lightweight, and only what you need.";
+const LEGAL: &str = "eyepiece uses libraries from the FFmpeg project under the LGPLv2.1. Apple ProRes and ProRes are trademarks of Apple Inc.";
 
 /// the program's icon on about: twice the design's 64 (the owner's word, 2026-11-24)
 const ICON: f32 = 128.0;
@@ -369,6 +370,11 @@ impl Ui {
         if sentence(ui, "about-license", "eyepiece is under the common public attribution license 1.0. ", "read it", " · its parts' own licenses are under open-source notices.") {
             actions.push(Action::OpenUrl(license()));
         }
+        // what ffmpeg's license asks of an about box (ffmpeg.org/legal.html), and apple's mark, in their owners' spelling
+        ui.add_space(6.0);
+        let legal = painter.layout_job(wrapped(LEGAL, font(SANS, 12.0), DIM, width, 1.35));
+        let (at, _) = ui.allocate_exact_size(legal.size(), Sense::hover());
+        painter.galley(at.min, legal, DIM);
         // the wordmark alone at the foot, apart from the line that names tridant, and the copyright at the right
         let used = ui.min_rect().height();
         ui.add_space((room - used - 12.0 - 12.0).max(12.0));

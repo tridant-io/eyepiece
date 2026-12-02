@@ -1,6 +1,8 @@
 # Encodes use the hardware's and the system's own encoders
 
-Export re-encodes h.264 and hevc only through an encoder someone else licenses. That means the graphics card's (nvidia nvenc, intel quick sync, amd amf), apple's videotoolbox, or, on a pc with none of those, windows' own media foundation encoder. Sound is aac from windows' media foundation or apple's audiotoolbox, or it is copied or written uncompressed. Our lgpl ffmpeg build (adr 0005) has no x264 or x265, and software h.264, hevc and aac encoding carries patent exposure that the os and gpu makers have already licensed.
+Export re-encodes h.264 and hevc only through the graphics card's encoder (nvidia nvenc, amd amf), apple's videotoolbox, or, on a pc with neither, windows' own media foundation encoder. Sound is aac from windows' media foundation or apple's audiotoolbox, or it is copied or written uncompressed. Our lgpl ffmpeg build (adr 0005) has no software h.264 or hevc encoder of its own (no x264, x265, openh264 or kvazaar), and the hardware is the fast path anyway.
+
+The reason first given here, that the os and gpu makers had already licensed these encoders' patents, was wrong (checked 2026-12-02): nvidia's, amd's and intel's licenses leave codec patents to the application, and windows' and macos' cover only a consumer's personal use. How eyepiece stands on those patents is in adr 0005.
 
 ProRes is encoded by apple's videotoolbox where the chip has a prores engine. Elsewhere it uses ffmpeg's encoder, labeled "ffmpeg prores", because apple calls that encoder unauthorized.
 

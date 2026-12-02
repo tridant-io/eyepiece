@@ -9,9 +9,11 @@ set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 prefix="$here/third_party/ffmpeg"
 min=${MACOSX_DEPLOYMENT_TARGET:-13.0}
+# one pinned commit for both systems (adr 0005): windows' is built from it too (scripts/ffmpeg-win.sh)
+commit=4d831360c9353b7499398ff6ee2430341502bbf4   # release/9.0, 2026-11-24, "Update for 9.0.3"
+branch=release/9.0
 # a tree of its own for each minimum: make does not rebuild what was compiled for another
 src=/private/tmp/eyepiece-ffmpeg-src-$min
-branch=release/9.0
 mkdir -p "$here/third_party"
 # hap's encoder needs google's snappy (bsd-3): a pinned release, built from source as a static library into the
 # prefix and linked into libavcodec, so the app ships no library more. needs cmake
@@ -24,8 +26,13 @@ cmake -S "$snappy_src" -B "$snappy_src/build" -DCMAKE_BUILD_TYPE=Release -DBUILD
   -DCMAKE_INSTALL_PREFIX="$prefix" > "$snappy_src/cmake.out" 2>&1
 nice -n 10 cmake --build "$snappy_src/build" -j4 > "$snappy_src/build.out" 2>&1
 cmake --install "$snappy_src/build" > "$snappy_src/install.out" 2>&1
-[ -d "$src" ] || git clone --quiet --depth 1 --branch $branch https://github.com/FFmpeg/FFmpeg.git "$src"
+if [ ! -d "$src" ]; then
+  git init --quiet "$src"
+  git -C "$src" fetch --quiet --depth 1 https://github.com/FFmpeg/FFmpeg.git $commit
+  git -C "$src" -c advice.detachedHead=false checkout --quiet FETCH_HEAD
+fi
 cd "$src"
+[ "$(git rev-parse HEAD)" = "$commit" ] || { echo "$src is not at $commit: move it aside" >&2; exit 1; }
 git log -1 --format='ffmpeg source %h %cs'
 # snappy is c++, whose runtime on a mac is libc++: ffmpeg's check asks for libstdc++, which apple no longer ships
 sed -i '' 's/-lsnappy -lstdc++/-lsnappy -lc++/' configure
