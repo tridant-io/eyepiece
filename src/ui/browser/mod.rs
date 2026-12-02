@@ -254,6 +254,16 @@ impl Browser {
         self.state().click(Click::Go(folder.to_path_buf()));
     }
 
+    /// goes to `file`'s folder with the file selected in it, as a press on its row selects it: a tab's "show in browser".
+    pub fn show(&mut self, file: &Path) {
+        let Some(folder) = file.parent() else { return };
+        let state = self.state();
+        // as a place in the sidebar is gone to: never opened, whatever the folder is called
+        state.click(Click::Place(folder.to_path_buf()));
+        let at = state.nav.path.len() - 1;
+        state.click(Click::Row(at, file.to_path_buf(), false));
+    }
+
     /// reads the folders on screen again.
     pub fn refresh(&mut self) {
         self.state().click(Click::Refresh);
@@ -2510,6 +2520,24 @@ mod tests {
             std::thread::sleep(Duration::from_millis(25));
         }
         panic!("the folder was not listed");
+    }
+
+    /// a tab's "show in browser" (the owner's ask, 2026-12-02): the browser goes to the clip's folder, wherever it was,
+    /// with the clip selected there as a press on its row selects it, and opens nothing.
+    #[cfg(windows)]
+    #[test]
+    fn a_clip_shown_in_the_browser_is_selected_in_its_folder() {
+        let mut made = Scratch(Vec::new());
+        let top = made.folder(std::env::temp_dir().join(format!("eyepiece-show-{}", std::process::id())));
+        let shots = made.folder(top.join("shots"));
+        made.file(shots.join("a_v001.mov"));
+        made.file(shots.join("b_v002.mov"));
+        let mut browser = Browser::new(Some(top.clone()), None);
+        browser.show(&shots.join("b_v002.mov"));
+        let state = browser.state.as_ref().expect("shown");
+        assert_eq!(state.nav.main().folder, shots);
+        assert_eq!(state.nav.main().selected.as_deref(), Some(shots.join("b_v002.mov").as_path()));
+        assert!(state.chosen.is_none(), "it opened nothing");
     }
 
     /// what is typed into the address is gone to: a folder's name alone goes into that folder, a path to a video is

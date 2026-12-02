@@ -568,18 +568,19 @@ Click-At 109 16; Assert-Title 'the mark on the tab that is up closes it' '^eyepi
 Stop-Player
 
 # ---- a tab's right-click menu (the owner's ask, 2026-11-27): its corner under the pointer, its rows 24 high from 13
-# under it (reload, reveal, copy path), then a rule of 9 and close, close others. the clip's tab is 123 wide from the
-# left. reload keeps the frame; with a new tab up, close others on the clip's tab leaves the clip, alone; copy path
-# puts its path on the clipboard, which is put back after as above. reveal is never pressed here: it would bring
-# explorer up in front of whoever is using the machine
-function Get-TabRow([int]$n) { 16 + 13 + 24 * ($n + 0.5) + $(if ($n -ge 3) { 9 } else { 0 }) }
+# under it (reload, show in browser, reveal, copy path), then a rule of 9 and close, close others. the clip's tab is 123
+# wide from the left. reload keeps the frame; with a new tab up, close others on the clip's tab leaves the clip, alone;
+# copy path puts its path on the clipboard, which is put back after as above; show in browser (the owner's ask,
+# 2026-12-02) lays the browser over the clip in the clip's folder, which the settings keep. reveal is never pressed
+# here: it would bring explorer up in front of whoever is using the machine
+function Get-TabRow([int]$n) { 16 + 13 + 24 * ($n + 0.5) + $(if ($n -ge 4) { 9 } else { 0 }) }
 $clip = Join-Path $media 'h264_320.mp4'
 Start-Player $clip
 Send-Key 0x47; Assert-Frame 'the clip is on frame 1, for its tab''s menu' 1 24
 RightClick-At 60 16; Click-At 150 (Get-TabRow 0); Start-Sleep -Milliseconds 500
 Assert-Frame 'reload, in the tab''s menu, keeps the frame' 1 24
 Send-Key 0x4E; Assert-Title 'N opens a new tab, which is up' '^eyepiece$'
-RightClick-At 60 16; Click-At 150 (Get-TabRow 4)
+RightClick-At 60 16; Click-At 150 (Get-TabRow 5)
 Assert-Frame 'close others, in the clip''s tab''s menu, closes the new tab and leaves the clip up' 1 24
 Send-Key 0xDD; Start-Sleep -Milliseconds 500
 Confirm-That 'and the clip''s is the only tab: ] stays on it' ((Get-Title) -match '^h264_320\.mp4 . 1 / 24 ') "the title is '$(Get-Title)'"
@@ -588,12 +589,16 @@ $held = [System.Windows.Forms.Clipboard]::GetDataObject()
 $more = if ($held) { @($held.GetFormats() | Where-Object { $_ -notin 'System.String', 'UnicodeText', 'Text', 'OEMText', 'Locale' }) } else { @() }
 if ($more.Count -eq 0) {
     $was = Get-Clipboard -Raw
-    RightClick-At 60 16; Click-At 150 (Get-TabRow 2); Start-Sleep -Milliseconds 400
+    RightClick-At 60 16; Click-At 150 (Get-TabRow 3); Start-Sleep -Milliseconds 400
     $copied = Get-Clipboard -Raw
     if ($was) { Set-Clipboard -Value $was } else { [System.Windows.Forms.Clipboard]::Clear() }
     Confirm-That 'copy path, in a tab''s menu, copies its file''s path' ($copied -eq $clip) "the clipboard held '$copied'"
 } else { Write-Host 'skip  copy path in a tab''s menu: the clipboard holds more than plain text, which this test would not put back' }
+RightClick-At 60 16; Click-At 150 (Get-TabRow 1)
+Assert-Title 'show in browser, in the tab''s menu, lays the browser over the clip' ' . browser$'
 Stop-Player
+$kept = Get-Content -LiteralPath (Join-Path $env:APPDATA 'eyepiece\settings.txt')
+Confirm-That 'and the browser is in the clip''s folder' ($kept -contains "browser_folder = $media") "the settings say: $($kept -match 'browser_folder')"
 
 # ---- 10-bit hevc in hardware: its key frames have pictures that are shown before them
 Start-Player (Join-Path $media 'hevc10_320.mp4')
@@ -970,15 +975,18 @@ Set-Content -LiteralPath (Join-Path $tree 'y_broken.mov') -Value 'not a clip eit
 (Get-Item -LiteralPath (Join-Path $tree 'z_away.mov')).Attributes = 'Offline'
 # the browser starts in the folder it was last in, which the settings name
 Set-Content -LiteralPath (Join-Path $env:APPDATA 'eyepiece\settings.txt') -Value "browser_folder = $tree", 'mute = on', 'play_on_open = off'
+# the cards on screen get their posters, kept in the cache: one file more for each clip that is on the disk (the
+# cache already holds those of folders the browser showed before, as the tab menu's show in browser)
+function Get-Kept { @(Get-ChildItem -LiteralPath $previews -Filter *.previews -ErrorAction SilentlyContinue) }
+$keptBefore = (Get-Kept).Count
 Start-Player
 Assert-Title 'started with no file, the browser is up' '^eyepiece$'
 # folders are listed off the drawing thread: each gets a moment to arrive before the keys move in it
 Start-Sleep -Milliseconds 1000
-# the cards on screen get their posters, kept in the cache: one file for each clip that is on the disk
-function Get-Kept { @(Get-ChildItem -LiteralPath $previews -Filter *.previews -ErrorAction SilentlyContinue) }
-foreach ($i in 1..100) { if ((Get-Kept).Count -ge 3) { break }; Start-Sleep -Milliseconds 100 }
+foreach ($i in 1..100) { if ((Get-Kept).Count - $keptBefore -ge 3) { break }; Start-Sleep -Milliseconds 100 }
 Start-Sleep -Milliseconds 1000
-Confirm-That 'each card whose file is on the disk gets a poster, and the one marked as not on the disk is not read' ((Get-Kept).Count -eq 3) "$((Get-Kept).Count) files of pictures in the cache, for 3 clips on the disk and 1 not"
+$madeNow = (Get-Kept).Count - $keptBefore
+Confirm-That 'each card whose file is on the disk gets a poster, and the one marked as not on the disk is not read' ($madeNow -eq 3) "$madeNow files of pictures made in the cache, for 3 clips on the disk and 1 not"
 $before = Get-Cpu; Start-Sleep -Seconds 2; $used = (Get-Cpu) - $before
 Confirm-That 'the browser at rest, its folders listed and its posters made, uses no cpu' ($used -lt 0.05) "used $([math]::Round($used, 2)) s of cpu in 2 s"
 # a double click opens the card its first click hit, though that click brings in the metadata column and moves the
