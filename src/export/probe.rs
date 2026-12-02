@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 const TRIED: &[&str] = if cfg!(target_os = "macos") {
     &["h264_videotoolbox", "hevc_videotoolbox", "prores_videotoolbox", "prores_ks", "hap", "png", "aac_at", "pcm_s24le"]
 } else {
-    &["h264_nvenc", "hevc_nvenc", "h264_qsv", "hevc_qsv", "h264_amf", "hevc_amf", "h264_mf", "hevc_mf", "prores_ks", "hap", "png", "aac_mf", "pcm_s24le"]
+    &["h264_nvenc", "hevc_nvenc", "h264_amf", "hevc_amf", "h264_mf", "hevc_mf", "prores_ks", "hap", "png", "aac_mf", "pcm_s24le"]
 };
 
 /// how long one encoder may take to open and write its frame: a driver that hangs is taken not to work

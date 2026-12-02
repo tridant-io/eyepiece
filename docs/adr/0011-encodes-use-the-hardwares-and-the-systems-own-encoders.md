@@ -4,9 +4,9 @@ Export re-encodes h.264 and hevc only through the graphics card's encoder (nvidi
 
 The reason first given here, that the os and gpu makers had already licensed these encoders' patents, was wrong (checked 2026-12-02): nvidia's, amd's and intel's licenses leave codec patents to the application, and windows' and macos' cover only a consumer's personal use. How eyepiece stands on those patents is in adr 0005.
 
-ProRes is encoded by apple's videotoolbox where the chip has a prores engine. Elsewhere it uses ffmpeg's encoder, labeled "ffmpeg prores", because apple calls that encoder unauthorized.
+ProRes is encoded by apple's videotoolbox where the chip has a prores engine. Elsewhere it uses FFmpeg's encoder, labeled "ProRes (FFmpeg)", because apple calls that encoder unauthorized; "Apple ProRes" and "ProRes" are apple's trademarks, said so in about (adr 0005).
 
-The owner agreed this on 2026-11-27, with the export panel's design: the review page "Eyepiece export panel", decisions 1 to 15. Counsel reviews the whole line before export ships.
+The owner agreed this on 2026-11-27, with the export panel's design: the review page "Eyepiece export panel", decisions 1 to 15. The licensing it rests on was checked on 2026-12-02 (adr 0005): eyepiece ships without a patent pool license, as other free, open-source players do, the owner's call.
 
 ## Measured, 2026-11-27
 
@@ -33,4 +33,5 @@ So a platform's aac is the system's best: youtube asks 384 kb/s and gets 256 on 
 - Windows' own h.264 encoder gives baseline profile only (measured 2026-11-26), so it is the fallback, not the default.
 - Every platform preset's aac comes from the system. That is why export sound is not limited to copies and uncompressed audio.
 - The first export probes which encoders this machine has and caches the answer, keyed by gpu, driver and ffmpeg version.
+- No intel quick sync since 2026-12-02: our windows build leaves out intel's vpl dispatcher, which does not compile against msys2's headers, so an intel pc encodes with windows' own.
 - Encoders and figures that come later: av1 (needs an rtx 40, intel arc, amd 7000 or newer), dnxhr, and hdr to sdr, which waits until a tone-mapping filter is checked in the lgpl build.

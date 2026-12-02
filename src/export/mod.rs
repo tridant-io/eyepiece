@@ -243,7 +243,7 @@ pub struct Plan {
     pub codec: String,
     pub sound: String,
     pub engine: Engine,
-    /// the foot's words for what makes it: "nvidia h.264", "windows' own h.264", "ffmpeg prores"
+    /// the foot's words for what makes it: "nvidia h.264", "windows' own h.264", "ProRes (FFmpeg)"
     pub encoder: String,
     /// worked out, not promised: bits a second and the file's size, when they can be
     pub bit_rate: Option<u64>,
@@ -394,8 +394,8 @@ const MACHINE: &str = if cfg!(target_os = "macos") { "this mac" } else { "this p
 /// its own, so the order across systems never matters.
 fn candidates(codec: Codec) -> &'static [&'static str] {
     match codec {
-        Codec::H264 => &["h264_nvenc", "h264_qsv", "h264_amf", "h264_videotoolbox", "h264_mf"],
-        Codec::Hevc => &["hevc_nvenc", "hevc_qsv", "hevc_amf", "hevc_videotoolbox", "hevc_mf"],
+        Codec::H264 => &["h264_nvenc", "h264_amf", "h264_videotoolbox", "h264_mf"],
+        Codec::Hevc => &["hevc_nvenc", "hevc_amf", "hevc_videotoolbox", "hevc_mf"],
         Codec::ProRes => &["prores_videotoolbox", "prores_ks"],
         Codec::Hap => &["hap"],
         Codec::Png => &["png"],
@@ -423,19 +423,17 @@ fn encoder_words(name: &str) -> &'static str {
     match name {
         "h264_nvenc" => "nvidia h.264",
         "hevc_nvenc" => "nvidia hevc",
-        "h264_qsv" => "intel h.264",
-        "hevc_qsv" => "intel hevc",
         "h264_amf" => "amd h.264",
         "hevc_amf" => "amd hevc",
         "h264_videotoolbox" => "apple h.264",
         "hevc_videotoolbox" => "apple hevc",
         "h264_mf" => "windows' own h.264, baseline only",
         "hevc_mf" => "windows' own hevc",
-        "prores_videotoolbox" => "apple prores",
-        "prores_ks" => "ffmpeg prores",
-        "hap" => "ffmpeg hap",
-        "png" => "ffmpeg png",
-        _ => "ffmpeg",
+        "prores_videotoolbox" => "Apple ProRes",
+        "prores_ks" => "ProRes (FFmpeg)",
+        "hap" => "FFmpeg hap",
+        "png" => "FFmpeg png",
+        _ => "FFmpeg",
     }
 }
 
@@ -458,7 +456,7 @@ fn codec_words(codec: Codec, r: &Recipe) -> String {
 fn engine_of(preset: Preset, codec: Option<Codec>, encoder: Option<&str>) -> Engine {
     match (preset.group(), codec, encoder) {
         (Group::Copy, ..) => Engine::Copy,
-        (_, _, Some(name)) if ["_nvenc", "_qsv", "_amf", "_videotoolbox"].iter().any(|end| name.ends_with(end)) => Engine::Gpu,
+        (_, _, Some(name)) if ["_nvenc", "_amf", "_videotoolbox"].iter().any(|end| name.ends_with(end)) => Engine::Gpu,
         (_, _, Some(_)) => Engine::Cpu,
         (_, Some(Codec::H264 | Codec::Hevc), None) => Engine::Gpu,
         (_, Some(Codec::ProRes), None) if cfg!(target_os = "macos") => Engine::Gpu,
@@ -878,9 +876,9 @@ pub(crate) mod tests {
             (Preset::RemoveAudio, "wall_nosound.mov", (3840, 2160), "prores 422 hq", "no audio", "copied, not re-encoded", Engine::Copy),
             (Preset::SoundAlone, "wall_sound.wav", (3840, 2160), "no picture", "pcm 24-bit", "decoded by eyepiece", Engine::Copy),
             (Preset::Review, "wall_review.mp4", (1920, 1080), "h.264", "aac 256 kb/s", "nvidia h.264", Engine::Gpu),
-            (Preset::ProRes, "wall_prores.mov", (3840, 2160), "prores 422 hq", "pcm 24-bit", "ffmpeg prores", Engine::Cpu),
-            (Preset::HapQ, "wall_hapq.mov", (3840, 2160), "hap q", "pcm 24-bit", "ffmpeg hap", Engine::Cpu),
-            (Preset::ImageSequence, "wall_png", (3840, 2160), "png 16-bit", "no audio", "ffmpeg png", Engine::Cpu),
+            (Preset::ProRes, "wall_prores.mov", (3840, 2160), "prores 422 hq", "pcm 24-bit", "ProRes (FFmpeg)", Engine::Cpu),
+            (Preset::HapQ, "wall_hapq.mov", (3840, 2160), "hap q", "pcm 24-bit", "FFmpeg hap", Engine::Cpu),
+            (Preset::ImageSequence, "wall_png", (3840, 2160), "png 16-bit", "no audio", "FFmpeg png", Engine::Cpu),
             (Preset::YouTube, "wall_youtube.mp4", (3840, 2160), "h.264", "aac 256 kb/s · 384 asked", "nvidia h.264", Engine::Gpu),
             (Preset::Vertical, "wall_vertical.mp4", (1080, 1920), "h.264", "aac 256 kb/s", "nvidia h.264", Engine::Gpu),
             (Preset::FrameRate, "wall_framerate.mp4", (3840, 2160), "h.264", "aac 256 kb/s", "nvidia h.264", Engine::Gpu),
@@ -901,8 +899,8 @@ pub(crate) mod tests {
         };
         assert_eq!(words(Preset::Review), ("apple h.264".into(), "aac 256 kb/s".into(), Engine::Gpu, None));
         assert_eq!(words(Preset::YouTube), ("apple h.264".into(), "aac 320 kb/s · 384 asked".into(), Engine::Gpu, None));
-        assert_eq!(words(Preset::ProRes), ("apple prores".into(), "pcm 24-bit".into(), Engine::Gpu, None));
-        assert_eq!(words(Preset::HapQ), ("ffmpeg hap".into(), "pcm 24-bit".into(), Engine::Cpu, None));
+        assert_eq!(words(Preset::ProRes), ("Apple ProRes".into(), "pcm 24-bit".into(), Engine::Gpu, None));
+        assert_eq!(words(Preset::HapQ), ("FFmpeg hap".into(), "pcm 24-bit".into(), Engine::Cpu, None));
     }
 
     /// the platforms' bit rates are their own figures at the middle stop: youtube's at 4k 25 fps 40 Mb/s with 256 kb/s
@@ -937,7 +935,7 @@ pub(crate) mod tests {
         assert_eq!(each("hevc_nvenc", false), [30, 27, 23, 20, 17].map(Quality::Cq));
         assert_eq!(each("h264_videotoolbox", true), [45, 55, 65, 75, 85].map(Quality::Q));
         // an intel mac's takes a bit rate, as windows' own and the other cards' do
-        for encoder in ["h264_videotoolbox", "h264_mf", "h264_qsv", "hevc_amf"] {
+        for encoder in ["h264_videotoolbox", "h264_mf", "h264_amf", "hevc_amf"] {
             assert_eq!(each(encoder, false), [4_000_000, 6_000_000, 8_000_000, 12_000_000, 16_000_000].map(Quality::Bits), "{encoder}");
         }
         assert_eq!(each("prores_ks", false), ["lt", "standard", "hq", "4444", "xq"].map(Quality::Profile));
