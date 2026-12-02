@@ -56,7 +56,7 @@ checked by putting the window's own pixels beside the design's mock at the same 
 needs rust (stable, msvc target) and the visual studio c++ build tools. the tests need a gpu with a video decoder: one unit test and the end-to-end test check hardware decoding, and fail on a machine without it.
 
 ```powershell
-# once: fetches the pinned lgpl ffmpeg and a libclang into third_party (ignored by git)
+# once: fetches our pinned lgpl ffmpeg, its source and a libclang into third_party (ignored by git)
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup.ps1
 cargo test
 cargo run --release -- wall_v012.mov
@@ -76,6 +76,17 @@ sh scripts/mac-test.sh <user>@<host>
 ```
 
 `scripts/mac-test.sh` keeps the mac's copy in `~/src/eyepiece-player` and needs rust, apple's command line tools and the ffmpeg that `spike/mac/setup.sh` built (in `~/src/eyepiece/spike/third_party/ffmpeg`). it builds niced, on half the cores, refuses to build with under 4 GB free, and works with the screen locked: the unit tests draw into pictures with no window.
+
+### ffmpeg
+
+both systems' ffmpeg is ours, built from one pinned commit with no outside codec library (adr 0005): `spike/mac/setup.sh` on the mac, `scripts/ffmpeg-win.sh` for windows. a new windows build is made in msys2's ucrt64 shell (tec-b4a has it in `C:\msys64`) and kept, with its source, on a github release of its own, `ffmpeg-<commit>`, made with `--latest=false` so the player's update never reads it. `scripts\setup.ps1` fetches both files from there, pinned by their sha-256, and `scripts\release.ps1` attaches the source to every release, as the notices say.
+
+```sh
+# in msys2's ucrt64 shell, once: pacman -S --needed git make diffutils tar xz mingw-w64-ucrt-x86_64-{gcc,nasm,pkgconf,cmake,ninja}
+bash scripts/ffmpeg-win.sh /c/ffmpeg-work
+# then zip the ffmpeg folder it leaves as eyepiece-ffmpeg-<commit>-win64.zip, publish it and the source archive, and
+# put their sha-256 in scripts\setup.ps1
+```
 
 ### how the tests drive the player
 

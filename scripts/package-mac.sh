@@ -19,6 +19,11 @@ mac() { ssh -o BatchMode=yes "$host" zsh -lc "'$1'"; }
 echo "[package-mac] the mac's ffmpeg, for the notices"
 mac 'cat ~/src/eyepiece/spike/third_party/ffmpeg/lib/libavutil.61.dylib' > dist/mac/ffmpeg/libavutil.61.dylib
 mac 'cat ~/src/eyepiece/spike/third_party/ffmpeg/source.txt' > dist/mac/ffmpeg/source.txt
+# what is built into its libraries (snappy, for hap), with its license
+for part in $(mac 'cd ~/src/eyepiece/spike/third_party/ffmpeg && ls *-source.txt' | sed 's/-source\.txt$//'); do
+  mac "cat ~/src/eyepiece/spike/third_party/ffmpeg/$part-source.txt" > "dist/mac/ffmpeg/$part-source.txt"
+  mac "cat ~/src/eyepiece/spike/third_party/ffmpeg/$part-LICENSE.txt" > "dist/mac/ffmpeg/$part-LICENSE.txt"
+done
 cargo fetch --quiet --target aarch64-apple-darwin
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/notices.ps1 -Target aarch64-apple-darwin -Ffmpeg dist/mac/ffmpeg -Out dist/mac/THIRD-PARTY-NOTICES.txt
 
