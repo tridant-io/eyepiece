@@ -32,11 +32,15 @@ pub fn encoders() -> Encoders {
     last.get_or_insert_with(|| cache_file().and_then(|file| read(&file)).map(|(_, found)| found).unwrap_or_default()).clone()
 }
 
-/// ffmpeg's program, beside eyepiece's own: the build puts it beside the player and its tests, the installer and the
-/// app bundle beside the installed program
+/// ffmpeg's program, beside eyepiece's own: the build puts it beside the player, the installer and the app bundle
+/// beside the installed program
 pub(crate) fn program() -> Option<PathBuf> {
-    let at = std::env::current_exe().ok()?.parent()?.join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" });
-    at.is_file().then_some(at)
+    let exe = std::env::current_exe().ok()?;
+    // from cargo 1.100 a test runs from target/<profile>/build/<pkg>/<hash>/out, a folder the build cannot know: the
+    // build puts the program in the profile's folder, above it (build.rs)
+    let profile = exe.ancestors().find(|dir| dir.file_name().is_some_and(|name| name == "build")).and_then(Path::parent).filter(|_| cfg!(test));
+    let mut places = [exe.parent(), profile].into_iter().flatten().map(|dir| dir.join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" }));
+    places.find(|at| at.is_file())
 }
 
 /// ffmpeg's program as a process of its own, behind the player: idle priority with no console window on windows, the
