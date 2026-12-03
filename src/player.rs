@@ -600,7 +600,7 @@ impl View {
             Action::Zoom(zoom) => self.framing.set_zoom(*zoom, None, window),
             Action::Pan(by) => self.framing.pan(*by, window),
             Action::Look(look) => self.set_look(*look),
-            Action::Key(..) | Action::GoClip(_) | Action::NewTab | Action::SelectTab(_) | Action::CloseTab(_) | Action::Reload(_) | Action::Open(_) | Action::OpenIn(..) | Action::Reveal(_) | Action::PlayFolder(_) | Action::PlayTree(..) | Action::PlayFiles(_) | Action::BrowsePlayed | Action::Loop(_) | Action::Browse(_) | Action::Shot(_) | Action::Copy(_) | Action::Volume(_) | Action::Mute | Action::Guides(_) | Action::Fullscreen | Action::MoveWindow | Action::Minimize | Action::ToggleMaximize | Action::Close | Action::Settings(_) | Action::OpenUrl(_) | Action::ChooseExportFolder => {}
+            Action::Key(..) | Action::GoClip(_) | Action::NewTab | Action::SelectTab(_) | Action::CloseTab(_) | Action::Reload(_) | Action::Open(_) | Action::OpenIn(..) | Action::Reveal(_) | Action::PlayFolder(_) | Action::PlayTree(..) | Action::PlayFiles(_) | Action::BrowsePlayed | Action::ShowInBrowser(_) | Action::Loop(_) | Action::Browse(_) | Action::Shot(_) | Action::Copy(_) | Action::Volume(_) | Action::Mute | Action::Guides(_) | Action::Fullscreen | Action::MoveWindow | Action::Minimize | Action::ToggleMaximize | Action::Close | Action::Settings(_) | Action::OpenUrl(_) | Action::ChooseExportFolder => {}
             Action::Extras(_) | Action::Mark(..) | Action::Marks(..) | Action::ClearMarks | Action::Change(..) | Action::Range(..) | Action::OwnRange(..) | Action::CheckUpdates | Action::StartUpdate | Action::StopUpdate | Action::Save { .. } | Action::StopSaving | Action::CopyNotes(_) | Action::Export(..) | Action::CancelExport(_) | Action::RemoveExport(_) | Action::CancelAllExports | Action::ClearExports => {}
         }
     }
@@ -2698,6 +2698,15 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                         if let Some(v) = &mut tab.view {
                             v.set_playing(false);
                         }
+                    }
+                }
+                // as O does, on the tab's file, selected in its folder (the tab menu's "show in browser")
+                Action::ShowInBrowser(file) => {
+                    ui.show_in_browser(file);
+                    let tab = tabs.tab();
+                    tab.browsing = true;
+                    if let Some(v) = &mut tab.view {
+                        v.set_playing(false);
                     }
                 }
                 Action::PlayFiles(files) => tabs.play_files(&gpu, files, &wake),

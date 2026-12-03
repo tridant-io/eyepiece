@@ -397,6 +397,8 @@ pub enum Action {
     Browse(bool),
     /// lay the browser over the clip, on the folder the tab plays
     BrowsePlayed,
+    /// lay the browser over the clip, on this file's folder with the file selected
+    ShowInBrowser(PathBuf),
     Shot(Shot),
     /// a copy of the clip: of its trim or the whole of it, with its sound or without, beside it or in its place
     Save { trim: bool, sound: bool, replace: bool },
@@ -754,6 +756,11 @@ impl Ui {
     /// the browser on `folder`, as if its path were typed in the address
     pub fn browse_to(&mut self, folder: &Path) {
         self.browser.go(folder);
+    }
+
+    /// the browser on `file`'s folder, with the file selected
+    pub fn show_in_browser(&mut self, file: &Path) {
+        self.browser.show(file);
     }
 
     pub fn browser_folder(&self) -> &Path {
@@ -1752,6 +1759,13 @@ impl Ui {
         self.tab_menu = None;
         match choice {
             TabChoice::Reload => actions.push(Action::Reload(i)),
+            // on that tab: put up first, as a press on it would
+            TabChoice::Show(file) => {
+                if i != screen.current {
+                    actions.push(Action::SelectTab(i));
+                }
+                actions.push(Action::ShowInBrowser(file.to_path_buf()));
+            }
             TabChoice::Reveal(file) => actions.push(Action::Reveal(file.to_path_buf())),
             // as the browser's copy path is: the window puts it on the system's clipboard
             TabChoice::CopyPath(file) => ui.ctx().copy_text(file.to_string_lossy().into_owned()),
@@ -2365,6 +2379,7 @@ fn tab_scroll(scroll: f32, widths: &[f32], up: usize, room: f32, came_up: bool) 
 /// what a row of a tab's right-click menu does
 enum TabChoice<'a> {
     Reload,
+    Show(&'a Path),
     Reveal(&'a Path),
     CopyPath(&'a Path),
     Close,
@@ -2377,14 +2392,15 @@ fn lone(screen: &Screen) -> bool {
 }
 
 /// what tab `i`'s right-click menu offers, a row each with its words and its key: a tab with a file, opened or not,
-/// has it read again, revealed (on a network volume too: it is asked for, the owner's word, 2026-11-27) and its path
-/// copied; then
+/// has it read again, shown in the browser (the owner's ask, 2026-12-02), revealed (on a network volume too: it is
+/// asked for, the owner's word, 2026-11-27) and its path copied; then
 /// every tab closes but the lone one with nothing in it, the one up with control + W, and one of several closes the
 /// others.
 fn tab_rows<'a>(screen: &Screen<'a>, i: usize) -> Vec<(&'static str, &'static str, TabChoice<'a>)> {
     let mut rows = Vec::new();
     if let Some(file) = screen.files.get(i).copied().flatten() {
         rows.push(("reload", "", TabChoice::Reload));
+        rows.push(("show in browser", "", TabChoice::Show(file)));
         rows.push((REVEAL, "", TabChoice::Reveal(file)));
         rows.push(("copy path", "", TabChoice::CopyPath(file)));
     }
@@ -4162,7 +4178,7 @@ pub(super) mod tests {
     }
 
     /// what a tab's right-click menu offers (the owner's ask, 2026-11-27): a tab with a file, opened or not, has it read
-    /// again, revealed and its path copied; every tab closes but the lone one with nothing in it, the one up with
+    /// again, shown in the browser (the owner's ask, 2026-12-02), revealed and its path copied; every tab closes but the lone one with nothing in it, the one up with
     /// control + W, and one of several closes the others. a file on a network volume is revealed too, as asked for (the
     /// owner, 2026-11-27)
     #[test]
@@ -4171,7 +4187,7 @@ pub(super) mod tests {
         let (a, b, share) = (at("a.mov"), at("b.mov"), Path::new(r"\\server\share\c.mov"));
         let screen = |tabs: Vec<&'static str>, files, clip, error| Screen { tabs, current: 0, places: Vec::new(), files, clip, error, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS };
         let rows = |screen: &Screen, i| tab_rows(screen, i).into_iter().map(|(words, key, _)| (words, key)).collect::<Vec<_>>();
-        let and = |more: &[(&'static str, &'static str)]| [&[("reload", ""), (REVEAL, ""), ("copy path", "")], more].concat();
+        let and = |more: &[(&'static str, &'static str)]| [&[("reload", ""), ("show in browser", ""), (REVEAL, ""), ("copy path", "")], more].concat();
         let two = screen(vec!["a.mov", "b.mov"], vec![Some(a), Some(b)], Some(model()), None);
         assert_eq!(rows(&two, 0), and(&[("close", "ctrl W"), ("close others", "")]), "the tab up");
         assert_eq!(rows(&two, 1), and(&[("close", ""), ("close others", "")]), "the other");
@@ -4184,10 +4200,10 @@ pub(super) mod tests {
 
     /// a right click on a tab opens its menu with its corner under the pointer, as the browser's opens, and selects no
     /// tab and opens no other menu. a row chosen does what it says to that tab and closes the menu: its file read again,
-    /// revealed, its path handed over for the clipboard (as the browser's copy path is), the tab closed, or the others,
+    /// shown in the browser (its tab put up first), revealed, its path handed over for the clipboard (as the browser's copy path is), the tab closed, or the others,
     /// from the last so their places hold. esc closes it, and a press outside it does nothing else. the tabs here are
     /// "a.mov", "b.mov" and "c.mov", each 74.5 wide (5 of the type's 6.9-wide letters, and 40), and the menu's rows are
-    /// 24 high from 13 under its corner, with a rule of 9 before close
+    /// 24 high from 13 under its corner, with a rule of 9 before close, the fifth
     #[test]
     fn a_tabs_menu_does_what_its_rows_say_to_that_tab() {
         let at = |name: &str| -> &'static Path { Box::leak(std::env::temp_dir().join(name).into_boxed_path()) };
@@ -4196,7 +4212,7 @@ pub(super) mod tests {
         let two = screen(vec!["a.mov", "b.mov"], vec![Some(a), Some(b)]);
         // on b's tab, and the middle of row n of its menu
         let on = (110.0, 16.0);
-        let row = |n: usize| (on.0 + 60.0, on.1 + 13.0 + 24.0 * n as f32 + 12.0 + if n >= 3 { 9.0 } else { 0.0 });
+        let row = |n: usize| (on.0 + 60.0, on.1 + 13.0 + 24.0 * n as f32 + 12.0 + if n >= 4 { 9.0 } else { 0.0 });
         // a right click on the tab, then a click on row n: what that asked for, and what it handed over for the clipboard
         let choose = |ui: &mut Ui, screen: &Screen, n: usize| {
             let opened = drive_on(ui, screen, &right_click(on.0, on.1));
@@ -4220,19 +4236,23 @@ pub(super) mod tests {
         };
         let mut ui = Ui::new((900, 360), 1.0, false, None, None);
         assert_eq!(choose(&mut ui, &two, 0), (vec![Action::Reload(1)], None));
-        assert_eq!(choose(&mut ui, &two, 1), (vec![Action::Reveal(b.to_path_buf())], None));
-        assert_eq!(choose(&mut ui, &two, 2), (vec![], Some(b.to_string_lossy().into_owned())));
-        assert_eq!(choose(&mut ui, &two, 3), (vec![Action::CloseTab(1)], None));
-        assert_eq!(choose(&mut ui, &two, 4), (vec![Action::CloseTab(0)], None));
+        assert_eq!(choose(&mut ui, &two, 1), (vec![Action::SelectTab(1), Action::ShowInBrowser(b.to_path_buf())], None));
+        assert_eq!(choose(&mut ui, &two, 2), (vec![Action::Reveal(b.to_path_buf())], None));
+        assert_eq!(choose(&mut ui, &two, 3), (vec![], Some(b.to_string_lossy().into_owned())));
+        assert_eq!(choose(&mut ui, &two, 4), (vec![Action::CloseTab(1)], None));
+        assert_eq!(choose(&mut ui, &two, 5), (vec![Action::CloseTab(0)], None));
         let three = screen(vec!["a.mov", "b.mov", "c.mov"], vec![Some(a), Some(b), Some(c)]);
-        assert_eq!(choose(&mut ui, &three, 4), (vec![Action::CloseTab(2), Action::CloseTab(0)], None));
+        assert_eq!(choose(&mut ui, &three, 5), (vec![Action::CloseTab(2), Action::CloseTab(0)], None));
         // under settings a right click on a tab only puts settings away, as any press outside a panel does; the next
         // opens the tab's menu
         ui.toggle_settings();
         drive_on(&mut ui, &two, &right_click(on.0, on.1));
         assert!(!ui.panel_up() && ui.tab_menu.is_none(), "the right click only closed settings");
         std::thread::sleep(Duration::from_millis(350));
-        assert_eq!(choose(&mut ui, &two, 3), (vec![Action::CloseTab(1)], None));
+        assert_eq!(choose(&mut ui, &two, 4), (vec![Action::CloseTab(1)], None));
+        // the tab up is shown in the browser without being put up again
+        let b_up = Screen { current: 1, ..screen(vec!["a.mov", "b.mov"], vec![Some(a), Some(b)]) };
+        assert_eq!(choose(&mut ui, &b_up, 1), (vec![Action::ShowInBrowser(b.to_path_buf())], None));
         // esc closes it; and a press on the picture outside it closes it and does nothing else, which the next does
         drive_on(&mut ui, &two, &right_click(on.0, on.1));
         assert!(ui.escape() && ui.tab_menu.is_none());
