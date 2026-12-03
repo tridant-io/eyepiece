@@ -23,9 +23,13 @@ fn main() {
     println!("cargo:rerun-if-changed={}", icon.display());
     println!("cargo:rustc-link-arg-bins={}", icon.display());
     let Ok(ffmpeg) = std::env::var("FFMPEG_DIR") else { return };
-    // OUT_DIR is target/<profile>/build/<pkg>-<hash>/out: the program lands three levels up, its tests in deps beside it
+    // OUT_DIR is under target/<profile>/build (build/<pkg>-<hash>/out, or build/<pkg>/<hash>/out from cargo 1.100): the
+    // program lands in the profile's folder, its tests in deps beside it
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    let Some(profile) = out.ancestors().nth(3) else { return };
+    let Some(profile) = out.ancestors().find(|dir| dir.file_name().is_some_and(|name| name == "build")).and_then(|build| build.parent()) else { return };
+    // from cargo 1.100 a test runs from a folder of its own: cargo puts a search path under target on the path of what
+    // it runs, so the tests find the dlls by this
+    println!("cargo:rustc-link-search=native={}", profile.display());
     let Ok(dlls) = std::fs::read_dir(PathBuf::from(ffmpeg).join("bin")) else { return };
     for dll in dlls.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "dll")) {
         for dir in [profile.to_path_buf(), profile.join("deps")] {
