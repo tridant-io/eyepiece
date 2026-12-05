@@ -588,6 +588,8 @@ impl View {
     /// does what the controls asked of the clip. the tabs' and the window's own are not for it.
     fn act(&mut self, action: &Action, window: (f32, f32), settings: &mut Settings) {
         match action {
+            // a sound has no picture to zoom, pan or turn, and its loop analysis would be silent
+            Action::Zoom(_) | Action::Pan(_) | Action::Look(_) | Action::Seam(_) if self.clip.is_sound() => {}
             Action::TogglePlay => {
                 self.before_toggle = Some((self.playing(), self.transport.frame()));
                 self.set_playing(!self.playing());
@@ -976,7 +978,11 @@ fn seed(view: &mut View, why: Why, place: Option<(usize, Framing, Look)>, old: O
         }
         (why, Some(old)) => {
             view.transport.set_speed(old.transport.speed());
-            view.set_look(old.look);
+            // a sound has no picture to turn, and its loop analysis would be silent: neither comes to one
+            let sound = view.clip.is_sound();
+            if !sound {
+                view.set_look(old.look);
+            }
             let same = (view.clip.upright() == old.clip.upright(), view.clip.timeline.frames() == old.clip.timeline.frames());
             if again {
                 // a sequence keeps the rate it had, set or assumed, as it keeps its trim
@@ -991,7 +997,7 @@ fn seed(view: &mut View, why: Why, place: Option<(usize, Framing, Look)>, old: O
                 view.framing = old.framing.clone();
             }
             // (a still has no end and start for loop analysis to play into each other)
-            if let Some(seconds) = old.transport.seam().filter(|_| view.clip.timeline.frames() > 1) {
+            if let Some(seconds) = old.transport.seam().filter(|_| view.clip.timeline.frames() > 1 && !sound) {
                 view.transport.set_seam(Some(seconds));
             }
         }
@@ -3267,9 +3273,27 @@ mod tests {
         v.transport.go(24);
         v.set_exact_samples(24000, 48000);
         assert_eq!((v.clip.timeline.frames(), v.transport.frame()), (13, 12));
-        // the bar has no screenshot, zoom or view for it, and its rate can be chosen
-        let model = v.model((64.0, 64.0), None, &Settings::default(), Facts::Reading, "", (settings::Loop::One, false));
+        // what the controls ask of a picture is not done to it either
+        let mut gridded = Settings { grid: true, ..Settings::default() };
+        for action in [Action::Zoom(Some(2.0)), Action::Look(Look { mirror: true, ..Look::default() }), Action::Seam(Some(1.0))] {
+            v.act(&action, (64.0, 64.0), &mut gridded);
+        }
+        assert!(!v.framing.zoomed() && v.look == Look::default() && v.transport.seam().is_none());
+        let model = v.model((64.0, 64.0), None, &gridded, Facts::Reading, "", (settings::Loop::One, false));
         assert!(model.sound_only && !model.sequence && !model.guides.grid);
+    }
+
+    /// a sound that comes after a clip in a played folder takes its speed, and neither its look nor its loop
+    /// analysis: it has no picture to turn, and its analysis would be silent
+    #[test]
+    fn a_sound_after_a_clip_takes_its_speed_alone() {
+        let (_gpu, mut old) = view("hap_64.mov");
+        old.transport.set_speed(2.0);
+        old.set_look(Look { mirror: true, ..Look::default() });
+        old.transport.set_seam(Some(0.5));
+        let (_gpu, mut next) = view("tone48_mono.wav");
+        seed(&mut next, Why::Stepped, None, Some(&old));
+        assert_eq!((next.transport.speed(), next.look, next.transport.seam()), (2.0, Look::default(), None));
     }
 
     /// a test clip with its first frame in the painter, with no window. needs a gpu.

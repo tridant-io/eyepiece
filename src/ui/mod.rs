@@ -1886,7 +1886,7 @@ impl Ui {
         let (slots, readout_at, right) = bar_row(&painter, bar, model, out);
         // a menu whose button has given way, or is not for this clip, goes with it
         let on_row = |menu: Menu| slots.iter().any(|(slot, _)| matches!(slot, Slot::Text(on, _) if *on == menu));
-        if self.menu.is_some_and(|menu| matches!(menu, Menu::Zoom | Menu::Speed | Menu::Rate | Menu::Loop | Menu::Trim) && !on_row(menu)) {
+        if self.menu.is_some_and(|menu| (matches!(menu, Menu::Zoom | Menu::Speed | Menu::Rate | Menu::Loop | Menu::Trim) && !on_row(menu)) || (model.sound_only && matches!(menu, Menu::Shot | Menu::View))) {
             self.menu = None;
         }
         for (slot, rect) in slots {
@@ -3605,27 +3605,42 @@ pub(super) mod tests {
         }
         // (the switch is clicked on the way too, so the sound goes either way)
         assert!(asked.iter().any(|a| matches!(a, Action::Save { trim: true, replace: false, .. })) && asked.iter().all(|a| !matches!(a, Action::Save { replace: true, .. })), "{asked:?}");
-        // a sequence has the button, left of its rate's, and its menu saves nothing yet
-        let sequence = || Model { sequence: true, rate_from: RateFrom::Assumed, ..trimmed(None) };
-        let mut ui = Ui::new((640, 360), 1.0, false, None, None);
-        let on: Vec<f32> = (200..640).step_by(4).map(|x| x as f32).filter(|&x| {
-            drive_with(&mut ui, sequence(), &click(x, 333.0));
-            ui.menu.take() == Some(Menu::Trim)
-        }).collect();
-        let button = (on[0] + on[on.len() - 1]) / 2.0;
-        drive_with(&mut ui, sequence(), &click(button, 333.0));
-        drive_with(&mut ui, sequence(), &[(button, 333.0, None)]);
-        assert!(ui.menu == Some(Menu::Trim));
-        let menu = ui.menu_rect;
-        let mut asked = Vec::new();
-        for x in (menu.left() as i32 + 8..menu.right() as i32 - 8).step_by(12) {
-            for y in (menu.top() as i32 + 8..menu.bottom() as i32 - 8).step_by(6) {
-                asked.extend(drive_with(&mut ui, sequence(), &click(x as f32, y as f32)));
-                ui.menu = Some(Menu::Trim);
+        // a sequence has the button, left of its rate's, and its menu saves nothing yet; nor does a sound's
+        for sound in [false, true] {
+            let sequence = || Model { sequence: !sound, sound_only: sound, rate_from: RateFrom::Assumed, ..trimmed(None) };
+            let mut ui = Ui::new((640, 360), 1.0, false, None, None);
+            let on: Vec<f32> = (200..640).step_by(4).map(|x| x as f32).filter(|&x| {
+                drive_with(&mut ui, sequence(), &click(x, 333.0));
+                ui.menu.take() == Some(Menu::Trim)
+            }).collect();
+            let button = (on[0] + on[on.len() - 1]) / 2.0;
+            drive_with(&mut ui, sequence(), &click(button, 333.0));
+            drive_with(&mut ui, sequence(), &[(button, 333.0, None)]);
+            assert!(ui.menu == Some(Menu::Trim));
+            let menu = ui.menu_rect;
+            let mut asked = Vec::new();
+            for x in (menu.left() as i32 + 8..menu.right() as i32 - 8).step_by(12) {
+                for y in (menu.top() as i32 + 8..menu.bottom() as i32 - 8).step_by(6) {
+                    asked.extend(drive_with(&mut ui, sequence(), &click(x as f32, y as f32)));
+                    ui.menu = Some(Menu::Trim);
+                }
             }
+            // only clear
+            assert!(!asked.is_empty() && asked.iter().all(|a| *a == Action::Key(Key::Backspace, keys::SHIFT)), "sound {sound}: {asked:?}");
         }
-        // only clear
-        assert!(!asked.is_empty() && asked.iter().all(|a| *a == Action::Key(Key::Backspace, keys::SHIFT)), "{asked:?}");
+    }
+
+    /// a sound's bar has nothing that looks at a picture (the owner, 2026-12-04): no screenshot, view or zoom. its rate
+    /// can be chosen, as a sequence's can, and it plays at a speed and loops as a clip does. a video's bar has them all
+    /// but the rate, where the same clicks find them
+    #[test]
+    fn a_sounds_bar_has_nothing_that_looks_at_a_picture() {
+        let opened = |model: &dyn Fn() -> Model<'static>| menus_along(900, 333.0, model).into_iter().map(|(_, menu)| menu).collect::<Vec<_>>();
+        let sound = opened(&|| Model { frames: 24, sound_only: true, rate: Some((24, 1)), clock: Some(Timecode::counted(24)), rate_from: RateFrom::Assumed, ..model() });
+        assert!([Menu::Rate, Menu::Speed, Menu::Loop].iter().all(|menu| sound.contains(menu)));
+        assert!(!sound.iter().any(|menu| matches!(menu, Menu::Shot | Menu::View | Menu::Zoom)));
+        let video = opened(&|| Model { frames: 24, ..model() });
+        assert!([Menu::Shot, Menu::View, Menu::Zoom].iter().all(|menu| video.contains(menu)) && !video.contains(&Menu::Rate));
     }
 
     /// the trim's menu has a clear (the owner's ask, 2026-11-27): it clears the trim as shift backspace does, at the

@@ -151,6 +151,10 @@ impl Transport {
     /// screen and the trim keep their times (an out frame keeps its end), counted at the new rate, and play goes on
     /// from there.
     pub fn set_frames(&mut self, frames: usize, fps: f64) {
+        // nothing changes: no new run, which would start the sound again
+        if (frames.max(1), fps) == (self.frames, self.fps) {
+            return;
+        }
         // the frame a frame's start falls in at the new rate, and the last that starts before its end. the nudges keep
         // a time on a frame's edge from landing a frame off
         let scale = fps / self.fps;
@@ -725,8 +729,12 @@ mod tests {
         t.set_trim(Some(24), Some(71));
         t.set_frames(100, 25.0);
         assert_eq!((t.frame(), t.trim()), (50, (Some(25), Some(74))));
+        // the same count again is no new run: a sound playing is not started again
+        t.set_playing(true);
+        let run = t.run();
         t.set_frames(100, 25.0);
-        assert_eq!((t.frame(), t.trim()), (50, (Some(25), Some(74))));
+        assert_eq!((t.frame(), t.trim(), t.run()), (50, (Some(25), Some(74)), run));
+        t.set_playing(false);
         // counted again shorter: what is past the end comes to it
         t.set_frames(60, 25.0);
         assert_eq!((t.frame(), t.trim()), (50, (Some(25), Some(59))));
