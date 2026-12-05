@@ -2459,6 +2459,12 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                     v.set_exact_samples(length, rate);
                 }
             }
+            // the peak is the waveform's: it joins the metadata panel once both are read
+            if let (Some(Loaded::Ready(meta)), Some(peak)) = (&mut tab.facts, v.wave.as_ref().and_then(Waveform::peak)) {
+                if heard_changed || !meta.groups.iter().flatten().any(|row| row.label == "peak") {
+                    meta.set_peak(peak);
+                }
+            }
             if listening {
                 // standing still, what was shown falls away, whatever the device is handed
                 listen.update(speaker.scope().filter(|_| v.transport.playing()), path);

@@ -23,7 +23,7 @@ const NUMBERS: [&str; 16] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", 
 /// it, the length it counted and its rate; or why there is none
 pub enum Waveform {
     Reading(Receiver<Result<Option<Peaks>, String>>, Arc<AtomicU32>, Arc<AtomicBool>),
-    Ready { lanes: Vec<Vec<(f32, f32)>>, clipped: Vec<bool>, length: u64, rate: u32 },
+    Ready { lanes: Vec<Vec<(f32, f32)>>, clipped: Vec<bool>, length: u64, rate: u32, peak: Vec<f32> },
     Not(String),
 }
 
@@ -81,7 +81,17 @@ impl Waveform {
     fn ready(peaks: &Peaks) -> Waveform {
         let lanes = peaks.columns(COLUMNS);
         let clipped = (0..COLUMNS).map(|i| lanes.iter().any(|lane| lane.get(i).is_some_and(|&(low, high)| low <= -CLIP || high >= CLIP))).collect();
-        Waveform::Ready { lanes, clipped, length: peaks.length, rate: peaks.rate }
+        Waveform::Ready { lanes, clipped, length: peaks.length, rate: peaks.rate, peak: peaks.peak() }
+    }
+
+    /// what the metadata panel says of the file's peak: read with the waveform, or why it is not there. None while it
+    /// is read.
+    pub fn peak(&self) -> Option<Result<&[f32], &str>> {
+        match self {
+            Waveform::Reading(..) => None,
+            Waveform::Ready { peak, .. } => Some(Ok(peak)),
+            Waveform::Not(_) => Some(Err("read with the waveform, on a local disk only")),
+        }
     }
 
     /// what is drawn: the waveform, or what stands in its place.
@@ -202,7 +212,7 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         let _ = std::fs::remove_dir(&dir);
         let wave = Waveform::ready(&peaks);
-        let Waveform::Ready { lanes, clipped, length, rate: read_at } = &wave else { panic!() };
+        let Waveform::Ready { lanes, clipped, length, rate: read_at, .. } = &wave else { panic!() };
         assert_eq!((lanes.len(), *length, *read_at), (2, 8000, 8000));
         let marked: Vec<usize> = clipped.iter().enumerate().filter(|(_, &c)| c).map(|(i, _)| i).collect();
         assert!(!marked.is_empty() && marked.iter().all(|&i| (490..=525).contains(&i)), "{marked:?}");

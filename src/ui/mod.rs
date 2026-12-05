@@ -2808,6 +2808,10 @@ fn readout(model: &Model, timecode: bool, total: bool) -> LayoutJob {
     if let Some(total) = total {
         job.append(&format!(" / {total}"), 0.0, text(11.5, DIM, 11.5 * 0.02));
     }
+    // a sound file counts in frames of a rate it does not have: the time it has played stands beside them (adr 0012)
+    if let (true, false, Some((n, d))) = (model.sound_only, timecode, model.rate) {
+        job.append(&format!(" · {}", clock_of(model.frame as f64 * d as f64 / n as f64)), 0.0, text(11.5, DIM, 11.5 * 0.02));
+    }
     job
 }
 
@@ -2935,6 +2939,15 @@ pub(super) mod tests {
         // the readout: where the clip is by its own clock, and how long it is
         let job = readout(&Model { frame: 30, frames: 60, clock: own, ..model() }, true, true);
         assert_eq!(job.text, "TC01:00:01;00 / 00:00:02;00");
+    }
+
+    /// a sound file's frames are at a rate it does not have: the readout puts the time it has played beside them, and
+    /// the timecode alone when that is chosen, as it is a time already
+    #[test]
+    fn a_sound_has_its_time_beside_its_frames() {
+        let sound = Model { frame: 60, frames: 240, rate: Some((24, 1)), sound_only: true, ..model() };
+        assert_eq!(readout(&sound, false, false).text, "F000060 · 0:02.5");
+        assert!(!readout(&Model { clock: Some(Timecode::counted(24)), ..sound }, true, false).text.contains('·'));
     }
 
     /// thirty tabs at their least width in room for five: the strip scrolls to the tab that comes up, and stays

@@ -201,6 +201,23 @@ impl Meta {
         self.groups.iter().map(|g| g.iter().map(|r| format!("{}: {}\n", r.label, r.value)).collect::<String>()).collect::<Vec<_>>().join("\n")
     }
 
+    /// a sound file's peak, once its waveform has been read (each channel's highest sample, in dBFS), or why it was not:
+    /// a row of its own after the sound's others, in place of the one before. a channel that clips is a fault in the
+    /// file.
+    pub fn set_peak(&mut self, peak: Result<&[f32], &str>) {
+        let said = match peak {
+            Ok(peak) => {
+                let clips = peak.iter().any(|&db| db >= crate::sound::db(crate::sound::CLIP));
+                let each: Vec<String> = peak.iter().map(|db| format!("{db:.1}")).collect();
+                row("peak", format!("{} dBFS{}", each.join(" · "), if clips { " · clips" } else { "" }), if clips { Tone::Fault } else { Tone::Plain })
+            }
+            Err(why) => row("peak", why, Tone::Assumed),
+        };
+        let Some(group) = self.groups.last_mut() else { return };
+        group.retain(|row| row.label != "peak");
+        group.push(said);
+    }
+
     pub fn faults(&self) -> usize {
         self.groups.iter().flatten().filter(|r| r.tone == Tone::Fault).count()
     }
@@ -695,6 +712,21 @@ mod tests {
 
     /// the bit rate is worked out from what the file stores, to three figures. a clip whose frames have no one
     /// length has none to take it over, and says so.
+    /// the peak joins the sound's rows once the waveform is read, takes the place of what stood before, and a channel
+    /// that clips is a fault in the file
+    #[test]
+    fn a_sound_files_peak_is_one_row_and_a_clip_is_a_fault() {
+        let mut meta = Meta { groups: vec![Vec::new(), vec![row("codec", "pcm · 16-bit signed", Tone::Plain)]] };
+        meta.set_peak(Err("read with the waveform, on a local disk only"));
+        meta.set_peak(Ok(&[-0.34, -1.25]));
+        let peak: Vec<_> = meta.groups[1].iter().filter(|row| row.label == "peak").map(|row| (row.value.as_str(), row.tone)).collect();
+        assert_eq!(peak, [("-0.3 · -1.2 dBFS", Tone::Plain)]);
+        assert_eq!(meta.faults(), 0);
+        meta.set_peak(Ok(&[0.0, -6.0]));
+        assert_eq!(meta.faults(), 1);
+        assert!(meta.groups[1].iter().any(|row| row.value == "0.0 · -6.0 dBFS · clips"));
+    }
+
     #[test]
     fn the_bit_rate_is_the_stored_bytes_over_the_length() {
         assert_eq!([bit_rate(125_000, 1.0), bit_rate(1_250_000, 0.5), bit_rate(999, 8.0), bit_rate(23_000_000_000, 10.0)], ["1.00 Mb/s", "20.0 Mb/s", "999 b/s", "18.4 Gb/s"]);
