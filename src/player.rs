@@ -73,6 +73,8 @@ pub(crate) struct View {
     /// a sound file's waveform, once looked for, and how far its read had got when last drawn
     wave: Option<Waveform>,
     wave_seen: u32,
+    /// the samples a sound's waveform counted and their rate, where its header did not state its length
+    counted: Option<(u64, u32)>,
 }
 
 /// how far back a scrub's pace is measured: a few refreshes, as a pace between whole frames lands on them unevenly
@@ -140,7 +142,7 @@ impl View {
         // a sequence opened by one of its files opens on that file's frame
         transport.go(clip.first_frame as i64);
         let framing = Framing::new(clip.upright());
-        Ok(View { clip, transport, paint, shown: None, fault: None, late: 0, unshowable: 0, framing, look: Look::default(), probe: None, sound: None, sounding: None, resynced: 0, before_toggle: None, seam_asked: false, seam_change: None, hold: None, pace: Pace::new(hz), wave: None, wave_seen: 0 })
+        Ok(View { clip, transport, paint, shown: None, fault: None, late: 0, unshowable: 0, framing, look: Look::default(), probe: None, sound: None, sounding: None, resynced: 0, before_toggle: None, seam_asked: false, seam_change: None, hold: None, pace: Pace::new(hz), wave: None, wave_seen: 0, counted: None })
     }
 
     /// an image sequence at another rate: the clip's timeline and clock and play's pace together, the frame kept. a
@@ -2457,12 +2459,16 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
             if let Some(Waveform::Ready { length, rate, .. }) = v.wave {
                 if heard_changed && v.clip.sound().is_some_and(|sound| !sound.exact) {
                     v.set_exact_samples(length, rate);
+                    v.counted = Some((length, rate));
                 }
             }
-            // the peak is the waveform's: it joins the metadata panel once both are read
+            // the peak is the waveform's, and so is a length counted: they join the metadata panel once both are read
             if let (Some(Loaded::Ready(meta)), Some(peak)) = (&mut tab.facts, v.wave.as_ref().and_then(Waveform::peak)) {
                 if heard_changed || !meta.groups.iter().flatten().any(|row| row.label == "peak") {
                     meta.set_peak(peak);
+                    if let Some((samples, rate)) = v.counted {
+                        meta.set_counted(samples, rate);
+                    }
                 }
             }
             if listening {

@@ -14,8 +14,9 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::time::Instant;
 
-/// columns the waveform is drawn in, whatever the window's width: about one a pixel in a window at its usual size
-const COLUMNS: usize = 1024;
+/// columns the waveform is read into, at least one a pixel of a window across a 4k display: drawn, they are gathered
+/// into the window's pixels
+const COLUMNS: usize = 4096;
 /// lanes past two are numbered: a file says which channel is which only in its layout, which the waveform does not read
 const NUMBERS: [&str; 16] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16"];
 
@@ -215,6 +216,6 @@ mod tests {
         let Waveform::Ready { lanes, clipped, length, rate: read_at, .. } = &wave else { panic!() };
         assert_eq!((lanes.len(), *length, *read_at), (2, 8000, 8000));
         let marked: Vec<usize> = clipped.iter().enumerate().filter(|(_, &c)| c).map(|(i, _)| i).collect();
-        assert!(!marked.is_empty() && marked.iter().all(|&i| (490..=525).contains(&i)), "{marked:?}");
+        assert!(!marked.is_empty() && marked.iter().all(|&i| (1960..=2100).contains(&i)), "{marked:?}");
     }
 }

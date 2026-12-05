@@ -218,6 +218,15 @@ impl Meta {
         group.push(said);
     }
 
+    /// a sound file whose header does not state its length, or states one its sound does not have, once its waveform
+    /// has counted its samples: the duration is the count, said as counted.
+    pub fn set_counted(&mut self, samples: u64, rate: u32) {
+        let said = format!("{} · {} samples, counted", clock((samples as f64 * 1000.0 / rate.max(1) as f64).round() as i128), grouped(samples));
+        if let Some(row) = self.groups.iter_mut().flatten().find(|row| row.label == "duration") {
+            (row.value, row.tone) = (said, Tone::Plain);
+        }
+    }
+
     pub fn faults(&self) -> usize {
         self.groups.iter().flatten().filter(|r| r.tone == Tone::Fault).count()
     }
@@ -717,6 +726,10 @@ mod tests {
         assert_eq!(meta.faults(), 0);
         meta.set_peak(Ok(&[0.0, -6.0]));
         assert_eq!(meta.faults(), 1);
+        // a length the header did not state is said as counted
+        meta.groups[1].push(row("duration", "about 0:00:01, from the bit rate", Tone::Assumed));
+        meta.set_counted(50_159, 48_000);
+        assert!(meta.groups[1].iter().any(|row| (row.value.as_str(), row.tone) == ("0:00:01.045 · 50,159 samples, counted", Tone::Plain)));
         assert!(meta.groups[1].iter().any(|row| row.value == "0.0 · -6.0 dBFS · clips"));
     }
 
@@ -1063,6 +1076,68 @@ mod tests {
         // a movie with sound and no picture is told by its streams
         let m = Meta::read_known(&s.made_by(&ffmpeg, "mix.wav", &["-c:a", "pcm_s24le"], "mix.mov")).unwrap();
         assert_eq!((get(&m, "container").0, get(&m, "codec").0, get(&m, "duration").0), ("quicktime · .mov", "pcm · 24-bit signed", "0:00:01.000 · 48,000 samples"));
+    }
+
+    /// every row of the formats table opens as a sound file, has its waveform read and its facts said: made here by the
+    /// build's own ffmpeg from a second of stereo at 48 kHz, each counted to its second's frames give or take a codec's
+    /// padding
+    #[test]
+    fn every_kind_of_sound_file_opens_reads_and_says_its_facts() {
+        let Some(ffmpeg) = ffmpeg() else { return };
+        let mut s = Scratch::new("sound-kinds");
+        s.write("mix.wav", &wav(48_000, 2, 16, 48_000, None));
+        let kinds: [(&str, &[&str]); 18] = [
+            ("pcm24.wav", &["-c:a", "pcm_s24le"]),
+            ("mix.w64", &["-c:a", "pcm_s16le", "-f", "w64"]),
+            ("mix.aif", &["-c:a", "pcm_s16be", "-f", "aiff"]),
+            ("mix.aiff", &["-c:a", "pcm_s24be", "-f", "aiff"]),
+            ("mix.caf", &["-c:a", "pcm_s16le", "-f", "caf"]),
+            ("mix.mp3", &["-c:a", "mp3_mf"]),
+            ("mix.flac", &["-c:a", "flac"]),
+            ("aac.m4a", &["-c:a", "aac"]),
+            ("alac.m4a", &["-c:a", "alac"]),
+            ("mix.aac", &["-c:a", "aac", "-f", "adts"]),
+            ("mix.ogg", &["-c:a", "vorbis", "-strict", "-2"]),
+            ("mix.opus", &["-c:a", "opus", "-strict", "-2"]),
+            ("mix.wma", &["-c:a", "wmav2"]),
+            ("mix.ac3", &["-c:a", "ac3"]),
+            ("mix.eac3", &["-c:a", "eac3"]),
+            ("mix.dts", &["-c:a", "dca", "-strict", "-2"]),
+            ("sound.mkv", &["-c:a", "flac"]),
+            ("sound.mp4", &["-c:a", "aac"]),
+        ];
+        let mut wrong = Vec::new();
+        for (name, args) in kinds {
+            let path = s.made_by(&ffmpeg, "mix.wav", args, name);
+            let mut clip = match crate::media::clip::Clip::open(&path) {
+                Ok(clip) => clip,
+                Err(why) => {
+                    wrong.push(format!("{name}: does not open: {why}"));
+                    continue;
+                }
+            };
+            let peaks = crate::sound::read(&path, &AtomicBool::new(false), |_| {});
+            let said = Meta::read_known(&path).map(|m| (get(&m, "codec").0.to_string(), get(&m, "duration").0.to_string()));
+            let exact = clip.sound().map(|sound| sound.exact);
+            eprintln!("{name}: {} frames, exact {exact:?}, peaks {:?}, {said:?}", clip.timeline.frames(), peaks.as_ref().map(|p| p.as_ref().map(|p| (p.length, p.rate, p.channels()))));
+            // a length not stated exactly is corrected by the waveform's count (the player's `set_exact_samples`): the
+            // windows encoder's mp3 states 0.312 s of its 1.045
+            let stated = clip.timeline.frames();
+            if let (Some(false), Ok(Some(p))) = (exact, &peaks) {
+                clip.set_exact_samples(p.length, p.rate);
+            }
+            if !clip.is_sound() || !(23..=27).contains(&clip.timeline.frames()) {
+                wrong.push(format!("{name}: sound {} with {stated} frames, counted {}", clip.is_sound(), clip.timeline.frames()));
+            }
+            match peaks {
+                Ok(Some(p)) if p.channels() == 2 && p.rate == 48_000 && (45_000..=52_000).contains(&p.length) => {}
+                other => wrong.push(format!("{name}: peaks {:?}", other.map(|p| p.map(|p| (p.length, p.rate, p.channels()))))),
+            }
+            if let Err(why) = said {
+                wrong.push(format!("{name}: facts: {why}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     /// a pcm codec's bits and kind are in its name; another codec gives its profile, a lossless one its depth

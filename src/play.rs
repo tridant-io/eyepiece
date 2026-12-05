@@ -164,7 +164,12 @@ impl Transport {
         self.frames = frames.max(1);
         self.frame = frame.min(self.frames - 1);
         self.fps = fps;
-        self.set_trim(mark_in, mark_out.map(|out| out.min(self.frames - 1)));
+        // a trim that stays as it was is no new run either: a sound counted to its end while it plays (one whose file
+        // does not state its length) plays on without a break
+        let trim = (mark_in, mark_out.map(|out| out.min(self.frames - 1)));
+        if trim != self.trim {
+            self.set_trim(trim.0, trim.1);
+        }
     }
 
     /// the trim's in frame and its out frame, each set or not.
@@ -734,6 +739,12 @@ mod tests {
         let run = t.run();
         t.set_frames(100, 25.0);
         assert_eq!((t.frame(), t.trim(), t.run()), (50, (Some(25), Some(74)), run));
+        // counted to its end while it plays, with no trim: it plays on, in the same run
+        let mut counted = Transport::new(96, 24.0, 60.0);
+        counted.set_playing(true);
+        let run = counted.run();
+        counted.set_frames(98, 24.0);
+        assert_eq!((counted.frames, counted.run(), counted.playing()), (98, run, true));
         t.set_playing(false);
         // counted again shorter: what is past the end comes to it
         t.set_frames(60, 25.0);

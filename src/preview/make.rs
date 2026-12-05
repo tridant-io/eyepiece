@@ -118,7 +118,7 @@ fn size(w: u32, h: u32) -> (u32, u32) {
 /// a sound file's one picture, as `small` makes a frame's: its cover, else its waveform, whose peaks are read once
 /// and kept for the player too. a waveform reads the whole file, so it is read on a local disk only, previews asked
 /// for or not (adr 0012). None when it has neither.
-fn sound_card(path: &Path, cache: Option<&Cache>) -> Option<((u32, u32), Vec<u8>)> {
+fn sound_card(path: &Path, cache: Option<&Cache>, stop: &AtomicBool, mut check: impl FnMut()) -> Option<((u32, u32), Vec<u8>)> {
     let file = path.to_str()?;
     if let Some((w, h, big)) = sound::cover(file, BOX.0, BOX.1) {
         return Some(((w, h), shrink(&big, w, h, 1)));
@@ -131,7 +131,7 @@ fn sound_card(path: &Path, cache: Option<&Cache>) -> Option<((u32, u32), Vec<u8>
     let peaks = match kept {
         Some(peaks) => peaks,
         None => {
-            let peaks = sound::read(file, &AtomicBool::new(false), |_| {}).ok()??;
+            let peaks = sound::read(file, stop, |_| check()).ok()??;
             if let (Some(cache), Some(key)) = (cache, &key) {
                 let _ = cache.put_peaks(key, &peaks);
             }
@@ -236,7 +236,18 @@ fn make<R: Reader>(want: &Want, cache: Option<&Cache>, got: &Sender<Got>, playin
     }
     // a sound file's card has one picture: the cover it carries, else its waveform (adr 0012)
     if browse::is_sound(&want.path.to_string_lossy()) {
-        if let Some((small, picture)) = sound_card(&want.path, cache) {
+        // a long file's waveform is a long read: it stops as a picture would, at a clip played or the card gone, and is
+        // read again when next wanted
+        let stop = AtomicBool::new(false);
+        let card = sound_card(&want.path, cache, &stop, || {
+            if playing.load(Ordering::Relaxed) || !wanted() {
+                stop.store(true, Ordering::Relaxed);
+            }
+        });
+        if stop.load(Ordering::Relaxed) {
+            return false;
+        }
+        if let Some((small, picture)) = card {
             if let Some(cache) = cache {
                 let previews = Previews { width: small.0, height: small.1, clip_frames: 1, frames: vec![0], pixels: picture.clone() };
                 if let Err(why) = cache.put(&key, &previews) {

@@ -110,13 +110,13 @@ fn waveform(painter: &Painter, area: Rect, wave: &Wave, at: f32) {
     for (c, lane) in wave.lanes.iter().enumerate() {
         let top = area.min.y + lane_high * c as f32;
         let middle = top + lane_high / 2.0;
-        let wide = area.width() / lane.len().max(1) as f32;
-        for (i, &(low, high)) in lane.iter().enumerate() {
-            let x = area.min.x + wide * i as f32;
-            let color = if wave.clipped.get(i).copied().unwrap_or(false) { AMBER } else if x < cut { PLAYED } else { UNPLAYED };
+        // a bar a pixel of the screen, each the reach of the columns that fall in it: columns drawn at their own pitch
+        // ran between pixels and striped
+        for (x, (low, high), clipped) in pixels(lane, wave.clipped, area.min.x, area.width(), painter.pixels_per_point()) {
+            let color = if clipped { AMBER } else if x < cut { PLAYED } else { UNPLAYED };
             // a quiet column still shows as a hairline, as silence reads in an editor
             let (y0, y1) = (middle - high.max(0.0) * lane_high * 0.45, middle - low.min(0.0) * lane_high * 0.45);
-            painter.rect_filled(Rect::from_min_max(Pos2::new(x, y0.min(middle - 0.5)), Pos2::new(x + (wide * 0.8).max(1.0), y1.max(middle + 0.5))), 0.0, color);
+            painter.rect_filled(Rect::from_min_max(Pos2::new(x, y0.min(middle - 0.5)), Pos2::new(x + 1.0 / painter.pixels_per_point(), y1.max(middle + 0.5))), 0.0, color);
         }
         if c > 0 {
             painter.line_segment([Pos2::new(area.min.x, top), Pos2::new(area.max.x, top)], (1.0, RULE));
@@ -126,6 +126,17 @@ fn waveform(painter: &Painter, area: Rect, wave: &Wave, at: f32) {
         }
     }
     painter.line_segment([Pos2::new(cut, area.min.y), Pos2::new(cut, area.max.y)], (1.2, Color32::WHITE));
+}
+
+/// a lane's columns gathered into the screen's pixels from `left` across `wide` points: each pixel's left edge, the
+/// lowest and highest of the columns in it, and whether one of them clips
+fn pixels<'a>(lane: &'a [(f32, f32)], clipped: &'a [bool], left: f32, wide: f32, ppp: f32) -> impl Iterator<Item = (f32, (f32, f32), bool)> + 'a {
+    let (n, count) = (lane.len(), (wide * ppp).round().max(1.0) as usize);
+    (0..count).filter(move |_| n > 0).map(move |p| {
+        let (from, to) = (p * n / count, ((p + 1) * n / count).max(p * n / count + 1).min(n));
+        let reach = lane[from..to].iter().fold((0.0f32, 0.0f32), |(low, high), &(a, b)| (low.min(a), high.max(b)));
+        (left + p as f32 / ppp, reach, clipped.get(from..to).is_some_and(|c| c.iter().any(|&c| c)))
+    })
 }
 
 fn spectrum(painter: &Painter, area: Rect, bands: &[Level]) {
@@ -210,6 +221,17 @@ mod tests {
             let said: f32 = if let Some(k) = name.strip_suffix('k') { k.parse::<f32>().unwrap() * 1000.0 } else { name.parse().unwrap() };
             assert!((hz / said - 1.0).abs() < 0.04, "band {k} is {hz} Hz, named {name}");
         }
+    }
+
+    #[test]
+    fn the_waveform_is_a_bar_a_pixel_of_the_columns_in_it() {
+        // four columns on two pixels: each pixel the reach of its two, and the clip in the second marks it
+        let lane = [(-0.1, 0.2), (-0.5, 0.1), (0.0, 0.3), (-0.2, 1.0)];
+        let drawn: Vec<_> = pixels(&lane, &[false, false, false, true], 10.0, 2.0, 1.0).collect();
+        assert_eq!(drawn, [(10.0, (-0.5, 0.2), false), (11.0, (-0.2, 1.0), true)]);
+        // more pixels than columns: each column stands on the pixels it covers, every pixel drawn
+        let drawn: Vec<_> = pixels(&lane[..2], &[false, false], 0.0, 2.0, 2.0).map(|(x, reach, _)| (x, reach)).collect();
+        assert_eq!(drawn, [(0.0, (-0.1, 0.2)), (0.5, (-0.1, 0.2)), (1.0, (-0.5, 0.1)), (1.5, (-0.5, 0.1))]);
     }
 
     #[test]

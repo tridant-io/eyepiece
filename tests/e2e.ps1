@@ -642,6 +642,25 @@ Start-Player (Join-Path $media 'still_half.exr')
 Assert-Title 'an exr opens' '^still_half\.exr . 0 / 1 . 16 . 16 . exr . still$'
 Stop-Player
 
+# ---- sound files (adr 0012): a tab of their own, counted in frames at the rate for sequences. a cover picture does
+# not make an mp3 a video
+Start-Player (Join-Path $media 'tone48_stereo.mp3')
+Assert-Title 'an mp3 opens as a sound file, in frames at the rate for sequences' '^tone48_stereo\.mp3 . 0 / \d+ . 48 kHz . 2 ch . mp3( . length estimated)? . 24 fps assumed'
+Send-Key 0x47; Assert-Title 'G steps it a frame' '^tone48_stereo\.mp3 . 1 / \d+ . '
+Stop-Player
+Start-Player (Join-Path $media 'tone48_cover.mp3')
+Assert-Title 'an mp3 with a cover picture is a sound file all the same' '^tone48_cover\.mp3 . 0 / \d+ . 48 kHz . '
+Stop-Player
+Start-Player (Join-Path $media 'tone48_mono.wav')
+Assert-Title 'a wav states its length exactly: 24 frames at 24' '^tone48_mono\.wav . 0 / 24 . 48 kHz . 1 ch . pcm . 24 fps assumed$'
+Stop-Player
+# the master meters over a video with sound: their switch is the bar's icon just left of fullscreen, and it is kept
+Start-Player (Join-Path $media 'av_tc_64.mov')
+Click-At -55 -32
+Stop-Player
+Confirm-That 'the meters'' switch on the bar turns them on, and is kept' ((Get-Content -LiteralPath $settings) -contains 'meters = on') "settings: $((Get-Content -LiteralPath $settings | Select-String 'meters') -join ', ')"
+(Get-Content -LiteralPath $settings) -replace '^meters = on$', 'meters = off' | Set-Content -LiteralPath $settings
+
 # ---- screenshots: S saves the file's own frame, shift + S the view as shown, in the folder the settings name.
 # the tests name a folder of their own, so nothing lands in the owner's pictures
 $shots = Join-Path $env:APPDATA 'shots'
