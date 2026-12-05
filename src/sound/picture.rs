@@ -122,8 +122,7 @@ unsafe fn fit(f: &ffi::AVFrame, w: u32, h: u32) -> Option<(u32, u32, Vec<u16>)> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sound::wav::Wav;
-    use std::path::PathBuf;
+    use crate::sound::testfile::TestFile;
     use std::sync::atomic::AtomicBool;
 
     fn px(pixels: &[u16], w: usize, x: usize, y: usize) -> [u16; 4] {
@@ -137,7 +136,7 @@ mod tests {
         samples.extend((0..1000).flat_map(|i| [0.0, if i % 2 == 0 { 0.5 } else { -0.5 }]));
         samples.extend((0..1000).flat_map(|i| [if i % 2 == 0 { 1.0 } else { -1.0 }, 0.0]));
         samples.extend(vec![0.0; 2 * 1000]);
-        let wav = Wav::new("poster", 48_000, 2, true, &samples);
+        let wav = TestFile::wav("poster", 48_000, 2, true, &samples);
         let peaks = super::super::read(wav.path(), &AtomicBool::new(false), |_| {}).unwrap().unwrap();
         let (w, h) = (8, 20);
         let pixels = poster(&peaks, w as u32, h as u32);
@@ -151,36 +150,6 @@ mod tests {
         assert_eq!(px(&pixels, w, 7, 10), WAVE);
     }
 
-    /// a flac file of no sound whose only other block is a picture: `png`, a png file's bytes
-    fn flac_with_cover(png: &[u8]) -> PathBuf {
-        let mut flac = b"fLaC".to_vec();
-        // streaminfo: blocks of 4096 frames, frame sizes not known, 44.1 khz, 2 channels, 16 bits, no frames, no md5
-        flac.extend([0x00, 0, 0, 34, 0x10, 0x00, 0x10, 0x00, 0, 0, 0, 0, 0, 0]);
-        flac.extend(((44_100u64 << 44) | (1 << 41) | (15 << 36)).to_be_bytes());
-        flac.extend([0; 16]);
-        // the last block: a front cover
-        let mime = b"image/png";
-        let fields: [&[u8]; 10] = [
-            &3u32.to_be_bytes(),
-            &(mime.len() as u32).to_be_bytes(),
-            mime,
-            &0u32.to_be_bytes(),
-            &40u32.to_be_bytes(),
-            &20u32.to_be_bytes(),
-            &24u32.to_be_bytes(),
-            &0u32.to_be_bytes(),
-            &(png.len() as u32).to_be_bytes(),
-            png,
-        ];
-        let picture = fields.concat();
-        flac.push(0x86);
-        flac.extend(&(picture.len() as u32).to_be_bytes()[1..]);
-        flac.extend(picture);
-        let path = std::env::temp_dir().join(format!("eyepiece-sound-cover-{}.flac", std::process::id()));
-        std::fs::write(&path, flac).unwrap();
-        path
-    }
-
     #[test]
     fn the_cover_a_file_carries_is_made_to_fit() {
         // 40 x 20: the left half red, the right half blue
@@ -190,15 +159,14 @@ mod tests {
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
         encoder.write_header().unwrap().write_image_data(&rgb).unwrap();
-        let path = flac_with_cover(&png);
-        let (fitted, whole) = (cover(path.to_str().unwrap(), 10, 10), cover(path.to_str().unwrap(), 400, 400));
-        std::fs::remove_file(&path).unwrap();
+        let flac = TestFile::flac("cover", &png);
+        let (fitted, whole) = (cover(flac.path(), 10, 10), cover(flac.path(), 400, 400));
         let (w, h, pixels) = fitted.expect("a cover");
         assert_eq!((w, h, pixels.len()), (10, 5, 10 * 5 * 4));
         assert_eq!((px(&pixels, 10, 0, 0), px(&pixels, 10, 9, 4)), ([65_535, 0, 0, 65_535], [0, 0, 65_535, 65_535]));
         // never larger than it is
         assert_eq!(whole.map(|(w, h, _)| (w, h)), Some((40, 20)));
         // a file with no cover has none
-        assert!(cover(Wav::new("no-cover", 48_000, 1, false, &[0.0; 10]).path(), 10, 10).is_none());
+        assert!(cover(TestFile::wav("no-cover", 48_000, 1, false, &[0.0; 10]).path(), 10, 10).is_none());
     }
 }

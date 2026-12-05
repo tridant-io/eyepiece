@@ -10,7 +10,7 @@ mod peaks;
 mod picture;
 mod spectrum;
 #[cfg(test)]
-mod wav;
+mod testfile;
 
 pub use meters::Meters;
 pub use peaks::{read, Peaks};

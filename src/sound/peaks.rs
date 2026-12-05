@@ -175,14 +175,14 @@ impl Peaks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::sound::wav::Wav;
+    use crate::sound::testfile::TestFile;
     use crate::sound::FLOOR;
 
     fn sine(frames: usize, rate: u32, hz: f32, amplitude: f32) -> impl Iterator<Item = f32> {
         (0..frames).map(move |n| amplitude * (std::f32::consts::TAU * hz * n as f32 / rate as f32).sin())
     }
 
-    fn peaks_of(wav: &Wav) -> Peaks {
+    fn peaks_of(wav: &TestFile) -> Peaks {
         read(wav.path(), &AtomicBool::new(false), |_| {}).unwrap().expect("sound")
     }
 
@@ -192,7 +192,7 @@ mod tests {
         let left: Vec<f32> = sine(100_003, 44_100, 440.0, 0.5).collect();
         let right: Vec<f32> = sine(100_003, 44_100, 660.0, 0.25).collect();
         let samples: Vec<f32> = left.iter().zip(&right).flat_map(|(l, r)| [*l, *r]).collect();
-        let wav = Wav::new("exact", 44_100, 2, false, &samples);
+        let wav = TestFile::wav("exact", 44_100, 2, false, &samples);
         let (mut last, stop) = (0.0, AtomicBool::new(false));
         let peaks = read(wav.path(), &stop, |p| last = p).unwrap().unwrap();
         assert_eq!((peaks.length, peaks.rate, peaks.channels()), (100_003, 44_100, 2));
@@ -215,7 +215,7 @@ mod tests {
         samples.extend([0.0; 1500]);
         samples.extend([1.0; 10]);
         samples.extend([0.5; 990]);
-        let wav = Wav::new("square", 48_000, 1, true, &samples);
+        let wav = TestFile::wav("square", 48_000, 1, true, &samples);
         let peaks = peaks_of(&wav);
         assert_eq!((peaks.length, peaks.clips.clone(), peaks.peak()), (4000, vec![(1000, 1500), (3000, 3010)], vec![0.0]));
         // the columns that hold them reach full scale, up or down; the rest do not
@@ -227,7 +227,7 @@ mod tests {
     /// a 16-bit file cannot store 1.0 on the plus side: its top, 32767, clips too
     #[test]
     fn sixteen_bit_clips_at_its_top() {
-        let wav = Wav::new("top16", 48_000, 1, false, &[0.0, 1.0, 1.0, 0.0, -1.0]);
+        let wav = TestFile::wav("top16", 48_000, 1, false, &[0.0, 1.0, 1.0, 0.0, -1.0]);
         let peaks = peaks_of(&wav);
         assert_eq!(peaks.clips, [(1, 3), (4, 5)]);
     }
@@ -235,14 +235,14 @@ mod tests {
     #[test]
     fn a_square_that_clips_all_through_lists_only_so_many_runs() {
         let samples: Vec<f32> = (0..4 * RUNS).map(|i| if i % 2 == 0 { 1.0 } else { 0.0 }).collect();
-        let peaks = peaks_of(&Wav::new("runs", 48_000, 1, true, &samples));
+        let peaks = peaks_of(&TestFile::wav("runs", 48_000, 1, true, &samples));
         assert_eq!((peaks.clips.len(), peaks.clips[RUNS - 1], peaks.more_clips), (RUNS, (2 * RUNS as u64 - 2, 2 * RUNS as u64 - 1), true));
     }
 
     #[test]
     fn a_stop_ends_the_pass() {
         let samples: Vec<f32> = sine(480_000, 48_000, 100.0, 0.5).collect();
-        let wav = Wav::new("stop", 48_000, 1, false, &samples);
+        let wav = TestFile::wav("stop", 48_000, 1, false, &samples);
         let (stop, mut heard) = (AtomicBool::new(false), 0);
         let got = read(wav.path(), &stop, |_| {
             heard += 1;
@@ -262,12 +262,20 @@ mod tests {
         assert_eq!(read(&silent, &AtomicBool::new(false), |_| {}), Ok(None));
     }
 
+    /// flac says its rate and channels only in a header its decoder reads, not on the stream
+    #[test]
+    fn flac_reads_at_the_rate_and_channels_its_header_gives() {
+        let flac = TestFile::flac("flac", &[]);
+        let (_, info) = Decoder::open(flac.path()).unwrap().unwrap();
+        assert_eq!((info.codec.as_str(), info.sample_rate, info.channels), ("flac", 44_100, 2));
+    }
+
     #[test]
     fn columns_spread_a_short_file_and_an_empty_one_is_flat() {
-        let wav = Wav::new("short", 48_000, 1, true, &[0.5, -0.25, 0.0]);
+        let wav = TestFile::wav("short", 48_000, 1, true, &[0.5, -0.25, 0.0]);
         let peaks = peaks_of(&wav);
         assert_eq!(peaks.columns(6), [vec![(0.5, 0.5), (0.5, 0.5), (-0.25, -0.25), (-0.25, -0.25), (0.0, 0.0), (0.0, 0.0)]]);
-        let empty = peaks_of(&Wav::new("empty", 48_000, 2, false, &[]));
+        let empty = peaks_of(&TestFile::wav("empty", 48_000, 2, false, &[]));
         assert_eq!((empty.length, empty.columns(3), empty.peak()), (0, vec![vec![(0.0, 0.0); 3]; 2], vec![FLOOR, FLOOR]));
     }
 
@@ -275,7 +283,7 @@ mod tests {
     fn bytes_round_trip_and_damaged_bytes_read_as_none() {
         let mut samples: Vec<f32> = sine(40_000, 48_000, 300.0, 0.9).flat_map(|s| [s, -s]).collect();
         samples[1001] = 1.0;
-        let peaks = peaks_of(&Wav::new("bytes", 48_000, 2, true, &samples));
+        let peaks = peaks_of(&TestFile::wav("bytes", 48_000, 2, true, &samples));
         let good = peaks.to_bytes();
         assert_eq!(Peaks::from_bytes(&good), Some(peaks));
         let set = |at: usize, value: &[u8]| {

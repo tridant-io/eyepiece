@@ -56,15 +56,10 @@ impl Decoder {
             }
             let st = *streams.add(stream);
             let par = (*st).codecpar;
-            let codec = CStr::from_ptr(ffi::avcodec_get_name((*par).codec_id)).to_string_lossy().into_owned();
-            let info = Info {
-                codec,
-                channels: (*par).ch_layout.nb_channels.max(0) as u16,
-                sample_rate: (*par).sample_rate.max(0) as u32,
-            };
+            let name = CStr::from_ptr(ffi::avcodec_get_name((*par).codec_id)).to_string_lossy().into_owned();
             let codec = ffi::avcodec_find_decoder((*par).codec_id);
             if codec.is_null() {
-                return Err(format!("{path}: ffmpeg has no decoder for its sound ({})", info.codec));
+                return Err(format!("{path}: ffmpeg has no decoder for its sound ({name})"));
             }
             let mut ctx = ffi::avcodec_alloc_context3(codec);
             let mut r = ffi::avcodec_parameters_to_context(ctx, par);
@@ -76,6 +71,8 @@ impl Decoder {
                 ffi::avcodec_free_context(&mut ctx);
                 return Err(format!("{path}: sound: {}", err(r)));
             }
+            // from the opened decoder: flac's header says its rate and channels only to the decoder, not the stream
+            let info = Info { codec: name, channels: (*ctx).ch_layout.nb_channels.max(0) as u16, sample_rate: (*ctx).sample_rate.max(0) as u32 };
             let time_base = (*st).time_base.num as f64 / (*st).time_base.den as f64;
             let first = input.first_time(stream);
             let size = ffi::avio_size((*input.ctx).pb) as f64;
