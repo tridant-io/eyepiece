@@ -71,6 +71,9 @@ const NOTCH: f32 = 3.0 * ROW;
 const SLIDE: f64 = 0.18;
 /// how long the selection rests on a card before its file is read, in seconds
 const REST: f64 = 0.15;
+/// seconds the pointer rests on a sound file's card before it is heard: longer than a picture's, so a pointer crossing
+/// the cards plays nothing
+const HEAR_REST: f64 = 0.4;
 /// while an answer is awaited, the browser looks again this often: nothing else wakes the window for it
 const POLL: Duration = Duration::from_millis(40);
 /// how many recent folders the sidebar keeps
@@ -134,12 +137,26 @@ impl Browser {
         }
     }
 
-    /// the browser is not on screen: no pictures are wanted, its menu goes, and a walk on its way is dropped.
+    /// the browser is not on screen: no pictures are wanted, nothing is heard, its menu goes, and a walk on its way
+    /// is dropped.
     pub fn away(&mut self) {
         if let Some(state) = &mut self.state {
             state.want(Vec::new());
+            (state.heard, state.hear_rest) = (None, None);
             state.menu = None;
             state.walks.keep_only(|_| false);
+        }
+    }
+
+    /// the sound file whose card the pointer rests on, to be heard from how far across the card it is (0 to 1)
+    pub fn heard(&self) -> Option<(&Path, f32)> {
+        self.state.as_ref()?.heard.as_ref().map(|(path, at)| (path.as_path(), *at))
+    }
+
+    /// how long the file being heard is, in seconds, once the player knows
+    pub fn set_heard_length(&mut self, length: Option<(PathBuf, f64)>) {
+        if let Some(state) = &mut self.state {
+            state.heard_length = length;
         }
     }
 
@@ -325,6 +342,12 @@ struct State {
     cards: HashMap<PathBuf, Card>,
     /// the card the pointer is on, and since when: resting there asks for all of its previews
     hover: Option<(PathBuf, f64)>,
+    /// the sound file's card the pointer is on, and since when: resting there, it is heard
+    hear_rest: Option<(PathBuf, f64)>,
+    /// the sound file to hear, from how far across its card the pointer is (0 to 1)
+    heard: Option<(PathBuf, f32)>,
+    /// the length in seconds of the sound file being heard, for its card to say where the pointer is in it
+    heard_length: Option<(PathBuf, f64)>,
     /// wheel notches not yet applied; how far the sidebar, the grid and the metadata column are scrolled, and how
     /// tall the sidebar's and the metadata column's contents were when last drawn
     wheel: i32,
@@ -608,6 +631,9 @@ impl State {
             wanted: Vec::new(),
             cards: HashMap::new(),
             hover: None,
+            hear_rest: None,
+            heard: None,
+            heard_length: None,
             wheel: 0,
             columns_at: 0.0,
             bring: Some(Bring::End),
@@ -1434,7 +1460,7 @@ impl State {
         // a selection only passing over a card (an arrow held down) reads nothing: the read starts where it rests.
         // a file asked for by name is read at once
         let file = file.filter(|f| !self.read.contains_key(f) && !self.metas.waiting(f))?;
-        let wait = if self.asked.contains(&file) { 0.0 } else { rest(&mut self.resting, &file, now) };
+        let wait = if self.asked.contains(&file) { 0.0 } else { rest(&mut self.resting, &file, now, REST) };
         if wait > 0.0 {
             return Some(wait);
         }
@@ -1747,6 +1773,7 @@ impl State {
         // the cards on screen ask for their posters, and the one the pointer rests on for all of its previews first
         let now = ui.input(|i| i.time);
         let (mut wants, mut hovered) = (Vec::new(), false);
+        let (mut heard, mut on_sound) = (None, false);
         for (i, card) in cards.iter().enumerate() {
             // on a network volume, whether the previews of the card's own folder were asked for
             let asked = card.path.parent().is_some_and(|folder| self.previews.contains(folder));
@@ -1764,7 +1791,9 @@ impl State {
                 (true, true) => (2.0, FG),
                 (true, false) => (2.0, CARD_PATH),
             };
-            draw_card(&painter, area, thumb, card, outline, pictures, scrub);
+            let sound = browse::is_sound(&card.name);
+            let length = sound.then(|| self.heard_length.as_ref().filter(|(path, _)| path == &card.path).map(|(_, length)| *length));
+            draw_card(&painter, area, thumb, card, outline, pictures, scrub, length);
             if response.secondary_clicked() {
                 right_click(ui, &self.picked, Some(Click::Card(card.path.clone())), On::File(card.path.clone()), clicks);
             }
@@ -1776,11 +1805,22 @@ impl State {
             if !nav::makes_pictures(self.nav.volume, card, asked) {
                 continue;
             }
+            // a sound file's card the pointer rests on is heard from where the pointer is across it: opened, as its
+            // pictures are, on a local disk or once a network folder's previews are asked for
+            if let (true, Some(at)) = (sound, scrub) {
+                on_sound = true;
+                let wait = rest(&mut self.hear_rest, &card.path, now, HEAR_REST);
+                if wait > 0.0 {
+                    ui.ctx().request_repaint_after(Duration::from_secs_f64(wait));
+                } else {
+                    heard = Some((card.path.clone(), at));
+                }
+            }
             let want = |all| Want { path: card.path.clone(), size: stamp(card).0, modified: stamp(card).1, all, asked };
             if scrub.is_some() && !pictures.is_some_and(|c| c.all) {
                 hovered = true;
                 // a pointer only crossing the card reads nothing more than its poster
-                let wait = rest(&mut self.hover, &card.path, now);
+                let wait = rest(&mut self.hover, &card.path, now, REST);
                 if wait > 0.0 {
                     ui.ctx().request_repaint_after(Duration::from_secs_f64(wait));
                 } else {
@@ -1795,6 +1835,10 @@ impl State {
         if !hovered {
             self.hover = None;
         }
+        if !on_sound {
+            self.hear_rest = None;
+        }
+        self.heard = heard;
         // the pictures of a folder no longer shown are let go
         self.cards.retain(|path, _| cards.iter().any(|c| &c.path == path));
         if !wants.is_empty() {
@@ -2071,12 +2115,12 @@ fn typed(text: &str) -> Option<PathBuf> {
     (!path.is_empty()).then(|| PathBuf::from(path))
 }
 
-fn rest(resting: &mut Option<(PathBuf, f64)>, file: &Path, now: f64) -> f64 {
+fn rest(resting: &mut Option<(PathBuf, f64)>, file: &Path, now: f64, wanted: f64) -> f64 {
     match resting {
-        Some((on, since)) if on.as_path() == file => (REST - (now - *since)).max(0.0),
+        Some((on, since)) if on.as_path() == file => (wanted - (now - *since)).max(0.0),
         _ => {
             *resting = Some((file.to_path_buf(), now));
-            REST
+            wanted
         }
     }
 }
@@ -2150,7 +2194,9 @@ fn draw_picture(painter: &Painter, rect: Rect, picture: &egui::TextureHandle) {
 /// a card: its picture, or until there is one the file's type in the middle of a plain one (the design's plain
 /// card), with `outline` round it; a sequence's marks at the top right; then the name and what the listing says of
 /// the file. while the pointer scrubs it (`scrub`, 0 to 1 across), a line marks the place and the frame shown is named.
-fn draw_card(painter: &Painter, area: Rect, thumb: f32, entry: &Entry, outline: (f32, Color32), pictures: Option<&Card>, scrub: Option<f32>) {
+/// `length`: for a sound file's card, its length in seconds while it is heard, for the place under the pointer to be
+/// said as a time
+fn draw_card(painter: &Painter, area: Rect, thumb: f32, entry: &Entry, outline: (f32, Color32), pictures: Option<&Card>, scrub: Option<f32>, length: Option<Option<f64>>) {
     let picture = Rect::from_min_size(area.min, Vec2::new(area.width(), thumb));
     match pictures.and_then(|c| c.shown(scrub)) {
         Some((frame, shown)) => {
@@ -2158,10 +2204,17 @@ fn draw_card(painter: &Painter, area: Rect, thumb: f32, entry: &Entry, outline: 
             if let Some(at) = scrub {
                 let x = picture.left() + at * (picture.width() - 1.0);
                 painter.rect_filled(Rect::from_min_max(Pos2::new(x, picture.top()), Pos2::new(x + 1.0, picture.bottom())), 0.0, Color32::WHITE);
-                let galley = painter.layout_no_wrap(format!("{frame:06}"), font(MONO_MEDIUM, 10.0), FG);
-                let label = Rect::from_min_size(Pos2::new(picture.left() + 4.0, picture.bottom() - 4.0 - 16.0), Vec2::new(galley.size().x + 8.0, 16.0));
-                painter.rect_filled(label, 0.0, BADGE_BACK);
-                painter.galley(Pos2::new(label.left() + 4.0, top_of(painter, &galley, label.center().y)), galley, FG);
+                // a sound file's one picture has no frames to count: the place is its time, once its length is known
+                let said = match length {
+                    None => Some(format!("{frame:06}")),
+                    Some(length) => length.map(|length| super::clock_of(at as f64 * length)),
+                };
+                if let Some(said) = said {
+                    let galley = painter.layout_no_wrap(said, font(MONO_MEDIUM, 10.0), FG);
+                    let label = Rect::from_min_size(Pos2::new(picture.left() + 4.0, picture.bottom() - 4.0 - 16.0), Vec2::new(galley.size().x + 8.0, 16.0));
+                    painter.rect_filled(label, 0.0, BADGE_BACK);
+                    painter.galley(Pos2::new(label.left() + 4.0, top_of(painter, &galley, label.center().y)), galley, FG);
+                }
             }
         }
         None => {
@@ -2354,11 +2407,11 @@ mod tests {
     fn a_file_is_read_once_the_selection_rests_on_it() {
         let mut resting = None;
         let (a, b) = (Path::new("a.mov"), Path::new("b.mov"));
-        assert_eq!(rest(&mut resting, a, 10.0), REST);
+        assert_eq!(rest(&mut resting, a, 10.0, REST), REST);
         // passing on to the next card starts over, so an arrow held down reads none of the cards it passes
-        assert_eq!(rest(&mut resting, b, 10.1), REST);
-        assert!(rest(&mut resting, b, 10.1 + REST / 2.0) > 0.0);
-        assert_eq!(rest(&mut resting, b, 11.0), 0.0);
+        assert_eq!(rest(&mut resting, b, 10.1, REST), REST);
+        assert!(rest(&mut resting, b, 10.1 + REST / 2.0, REST) > 0.0);
+        assert_eq!(rest(&mut resting, b, 11.0, REST), 0.0);
     }
 
     /// the address names every folder from the top of the drive or share down to the one shown, and each goes to
@@ -3665,6 +3718,33 @@ mod tests {
             let line = texts.iter().find(|(_, at)| at.y > main.top() && at.y < main.top() + PATH_LINE).map_or(String::new(), |(said, _)| said.clone());
             (texts.into_iter().filter(|(said, at)| at.y > main.top() + PATH_LINE && said.ends_with(".mov")).map(|(said, _)| said).collect(), line)
         }
+    }
+
+    /// a sound file's card is heard where the pointer rests on it, from how far across the card it is: not while the
+    /// pointer only crosses it, not for a video's card, and no longer once the pointer leaves
+    #[cfg(windows)]
+    #[test]
+    fn a_sound_files_card_is_heard_where_the_pointer_rests() {
+        let mut made = Scratch(Vec::new());
+        let top = made.folder(std::env::temp_dir().join(format!("eyepiece-hear-{}", std::process::id())));
+        made.file(top.join("mix.wav"));
+        made.file(top.join("shot.mov"));
+        let mut real = Real::new(&top, None);
+        let out = real.rest();
+        // the card's name, the farthest right of the places the name is written
+        let card = |name: &str| drawn(&out, name).into_iter().map(|(_, seen)| seen.center()).max_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
+        let (sound, video) = (card("mix.wav"), card("shot.mov"));
+        real.pass(vec![egui::Event::PointerMoved(sound)]);
+        assert_eq!(real.browser.heard(), None, "a pointer crossing the card hears nothing");
+        (0..30).for_each(|_| drop(real.pass(Vec::new())));
+        let (path, at) = real.browser.heard().expect("heard once the pointer rests");
+        assert_eq!(path, top.join("mix.wav"));
+        assert!((0.0..=1.0).contains(&at));
+        real.pass(vec![egui::Event::PointerMoved(video)]);
+        (0..30).for_each(|_| drop(real.pass(Vec::new())));
+        assert_eq!(real.browser.heard(), None, "a video's card is not heard");
+        real.pass(vec![egui::Event::PointerGone]);
+        assert_eq!(real.browser.heard(), None);
     }
 
     /// folders reel_a to reel_e in a folder with a video of its own: two videos in the first, one each in the

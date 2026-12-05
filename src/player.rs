@@ -82,6 +82,9 @@ pub(crate) struct View {
 const PACED: Duration = Duration::from_millis(100);
 /// the most frames `along` lists ahead, as many as a reader is ever asked for (`play::Transport::ahead`)
 const ALONG: usize = 32;
+/// what a sound tab's notes are drawn on, in place of a picture: fitted to the window as a picture is, so it lies over
+/// the waveform and the bars, which are about twice as wide as high in a window of any usual shape
+const SOUND_CANVAS: (usize, usize) = (2000, 1000);
 
 /// the frames the transport stood on in the last `PACED`, and when it came to each
 struct Pace {
@@ -141,7 +144,7 @@ impl View {
         let mut transport = Transport::new(clip.timeline.frames(), clip.timeline.fps(), hz).with_starts(clip.timeline.starts());
         // a sequence opened by one of its files opens on that file's frame
         transport.go(clip.first_frame as i64);
-        let framing = Framing::new(clip.upright());
+        let framing = Framing::new(if clip.is_sound() { SOUND_CANVAS } else { clip.upright() });
         Ok(View { clip, transport, paint, shown: None, fault: None, late: 0, unshowable: 0, framing, look: Look::default(), probe: None, sound: None, sounding: None, resynced: 0, before_toggle: None, seam_asked: false, seam_change: None, hold: None, pace: Pace::new(hz), wave: None, wave_seen: 0, counted: None })
     }
 
@@ -312,8 +315,9 @@ impl View {
         self.fault.is_none() && self.paint.as_ref().is_some_and(Paint::ready)
     }
 
+    /// the file's picture's size; a sound's is the canvas its notes are drawn on
     fn size(&self) -> (usize, usize) {
-        (self.clip.width, self.clip.height)
+        if self.clip.is_sound() { SOUND_CANVAS } else { (self.clip.width, self.clip.height) }
     }
 
     /// how the picture is turned for the screen: as the file asks, then as the look has it.
@@ -1123,6 +1127,51 @@ fn opening_mode(folder: bool, settings: &Settings) -> settings::Loop {
     }
 }
 
+/// a sound file heard from its card in the browser: its sound, its length when its file says it, and the place on
+/// the card it was last played from and when
+struct Audition {
+    path: PathBuf,
+    audio: Option<Audio>,
+    length: Option<f64>,
+    at: f32,
+    played: Instant,
+}
+
+/// a scrub across a heard card plays again from the new place this often at most, and only for a move this long
+const HEARD_EVERY: Duration = Duration::from_millis(120);
+const HEARD_MOVE: f64 = 0.25;
+
+/// what is heard from the browser now: the card the pointer rests on, from where it is across it. another card opens
+/// its file; a move along the same card plays from the new place; none ends it.
+fn hear(audition: Option<Audition>, wanted: Option<(&Path, f32)>, speaker: &mut Speaker) -> Option<Audition> {
+    let (path, at) = wanted?;
+    let mut a = match audition.filter(|a| a.path == path) {
+        Some(mut a) => {
+            let moved = a.length.map_or(0.0, |length| (at - a.at).abs() as f64 * length);
+            if moved < HEARD_MOVE || a.played.elapsed() < HEARD_EVERY {
+                return Some(a);
+            }
+            a.at = at;
+            a
+        }
+        None => {
+            let file = path.to_string_lossy();
+            // mp3 and raw aac state their length only to a probe
+            let length = crate::media::ff::Input::open(&file).ok().and_then(|mut input| {
+                let _ = input.probe();
+                input.file_length()
+            });
+            let length = length.map(|(seconds, _)| seconds);
+            Audition { path: path.to_path_buf(), audio: Audio::open(&file).ok().flatten(), length, at, played: Instant::now() }
+        }
+    };
+    if let Some(audio) = &mut a.audio {
+        audio.play(speaker, a.length.map_or(0.0, |length| at as f64 * length), 1.0, None);
+    }
+    a.played = Instant::now();
+    Some(a)
+}
+
 /// the speaker as loud as the settings say.
 fn loudness(speaker: &mut Speaker, settings: &Settings) {
     speaker.set_volume(settings.volume);
@@ -1302,10 +1351,10 @@ impl Tabs {
         Some((tab.view.as_ref().filter(|v| !tab.browsing() && !v.clip.is_sound())?, self.marks(tab)))
     }
 
-    /// the marks of the clip on screen, to draw on or take off, and the clip. a sound has no picture to mark.
+    /// the marks of the clip on screen, to draw on or take off, and the clip. a sound's are drawn over what it shows.
     fn marking(&mut self) -> Option<(&mut Marks, &View)> {
         let tab = &self.all[self.up];
-        let view = tab.view.as_ref().filter(|v| !tab.browsing() && !v.clip.is_sound())?;
+        let view = tab.view.as_ref().filter(|_| !tab.browsing())?;
         Some((&mut self.noted.get_mut(tab.notes.as_ref()?)?.marks, view))
     }
 
@@ -1999,6 +2048,7 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
     let mut speaker_open = false;
     // what plays now, for the spectrum and the meters
     let mut listen = Listen::new();
+    let mut audition: Option<Audition> = None;
     // the clips play last asked about on a network folder, and until when asking for them again plays them
     let mut asked_folder: Option<(Vec<std::path::PathBuf>, Instant)> = None;
     // a second reader of the clip on screen, for loop analysis
@@ -2291,9 +2341,9 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                             shoot(v, marks, &gpu, if mods.shift { Shot::View } else { Shot::Frame }, settings, scale, &wake);
                         }
                     }
-                    // markup mode, over a clip with a picture: play stops for it
+                    // markup mode: play stops for it
                     Key::E => {
-                        if let Some(v) = tabs.view().filter(|v| !v.clip.is_sound()) {
+                        if let Some(v) = tabs.view() {
                             if !ui.markup() {
                                 v.set_playing(false);
                             }
@@ -2443,10 +2493,6 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
             };
         }
         let saving_line = saving.as_ref().map(|s| format!("saving {} · {}%", s.name, (s.part() * 100.0).floor()));
-        // markup mode draws on a picture: a sound coming up ends it
-        if ui.markup() && tabs.view().is_some_and(|v| v.clip.is_sound()) {
-            ui.toggle_markup();
-        }
         // what a sound shows, while it is drawn: a sound file's waveform as its read goes, and what plays now. a file
         // whose header does not state its length takes the one its waveform counted
         let mut heard_changed = false;
@@ -2544,6 +2590,8 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
             ui.run(&screen)
         };
         settings.timecode = ui.timecode();
+        audition = hear(audition, ui.heard().filter(|_| tabs.tab().browsing()), &mut speaker);
+        ui.set_heard_length(audition.as_ref().and_then(|a| Some((a.path.clone(), a.length?))));
         if settings.browser_folder.as_deref() != Some(ui.browser_folder()) {
             settings.browser_folder = Some(ui.browser_folder().to_path_buf());
         }
@@ -3200,6 +3248,22 @@ mod tests {
         until_read(&mut tabs);
         assert_eq!(tabs.noted[&clip].marks.groups(), both);
         assert!(!tabs.noted[&clip].marks.earlier);
+        drop(tabs);
+        tidy(&root);
+    }
+
+    /// a sound tab takes notes as a clip with a picture does: on a canvas fitted to the window as a picture is, over
+    /// the waveform and the bars
+    #[test]
+    fn a_sound_tab_takes_notes_on_a_canvas_over_what_it_shows() {
+        let (root, _, mut tabs) = noting("sound");
+        let gpu = Gpu::offscreen().expect("a graphics device");
+        let clip = Clip::open(&format!("{}/tests/media/tone48_mono.wav", env!("CARGO_MANIFEST_DIR"))).expect("open");
+        tabs.all[0].view = Some(View::new(&gpu, clip, 60.0).expect("view"));
+        tabs.read_notes();
+        until_read(&mut tabs);
+        let (_, view) = tabs.marking().expect("a sound's notes can be marked");
+        assert_eq!((view.size(), view.framing.rect((1280.0, 640.0))), (SOUND_CANVAS, (0.0, 0.0, 1280.0, 640.0)));
         drop(tabs);
         tidy(&root);
     }

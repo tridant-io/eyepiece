@@ -4,13 +4,13 @@ The design said an audio-only file is not opened: "this is a picture tool" (plan
 
 What a sound tab shows: the whole file's waveform, one lane per channel, with the played part bright and any clip (a sample at full scale) in amber, eyepiece's color for a fault in a file; under it, 31 third-octave bars of what is playing; at the right, the master meters (what goes to the output). The waveform is read once, in the background, on a local disk only. On a network volume the file is read only as it plays (adr 0004), so the tab shows the bars and meters without it.
 
-A sound file is decided by its streams: no picture, or only an attached picture (cover art), is sound. It counts in frames at the settings' rate for image sequences, shown as assumed and settable on the bar, so the trim, loop one and stepping work as they do for clips. Time is shown beside the frames. Notes and a saved trim do not work on a sound file yet: markup draws on a picture, and a copy is cut at a picture's key frames.
+A sound file is decided by its streams: no picture, or only an attached picture (cover art), is sound. It counts in frames at the settings' rate for image sequences, shown as assumed and settable on the bar, so the trim, loop one and stepping work as they do for clips. Time is shown beside the frames. A sound file takes notes (the owner, 2026-12-05): markup draws on a canvas of 2000 by 1000 fitted to the window as a picture is, so it lies over the waveform and the bars, and its groups are ranges of frames as a clip's are. A saved trim does not work on a sound file yet: a copy is cut at a picture's key frames.
 
 The owner also asked for the master meters over videos with sound, behind a switch on the bar that is remembered (off until turned on).
 
 ## Consequences
 
-- Picture-only tools (screenshot, markup, zoom, guides, look) do nothing on a sound tab, and their buttons are not shown.
+- Picture-only tools (screenshot, zoom, guides, look) do nothing on a sound tab, and their buttons are not shown. Markup works (E), without its save image.
 - Changing the rate moves a sound file's trim to the frames that keep its times.
 - A variable-bit-rate mp3 that states no length is labeled "about" until the waveform's read gives its exact length.
-- In the browser a sound file's card shows its waveform, or the cover art an mp3 or m4a carries.
+- In the browser a sound file's card shows its waveform, or the cover art an mp3 or m4a carries. Resting the pointer on it plays the file from the place under the pointer, and a move across it scrubs (the owner, 2026-12-05); on a network volume only once its folder's previews are asked for, as its pictures are.

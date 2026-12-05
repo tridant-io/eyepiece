@@ -758,9 +758,9 @@ impl Markup {
     }
 
     /// the row of tools at the top middle of the picture while markup mode is on (`.pl-mk`): select and the four tools,
-    /// the inks, undo, redo and clear, then save image and done; and under it text's styles, while they have a use.
-    /// `top` is its top edge.
-    pub(super) fn tools(&mut self, ui: &mut egui::Ui, middle: f32, top: f32, actions: &mut Vec<Action>) {
+    /// the inks, undo, redo and clear, then save image (not over a sound, which has no picture to save) and done; and
+    /// under it text's styles, while they have a use. `top` is its top edge.
+    pub(super) fn tools(&mut self, ui: &mut egui::Ui, middle: f32, top: f32, sound: bool, actions: &mut Vec<Action>) {
         enum Item {
             Pick(Tool, Icon),
             Ink(usize),
@@ -773,7 +773,7 @@ impl Markup {
         use Item::*;
         let tools = [Pick(Tool::Select, Icon::Select), Pick(Tool::Rectangle, Icon::Rectangle), Pick(Tool::Circle, Icon::Circle), Pick(Tool::Pen, Icon::Pen), Pick(Tool::Text, Icon::Text), Rule];
         let rest = [Rule, Undo, Redo, Clear, Rule, Words("save image"), Words("done")];
-        let items: Vec<Item> = tools.into_iter().chain((0..INKS.len()).map(Ink)).chain(rest).collect();
+        let items: Vec<Item> = tools.into_iter().chain((0..INKS.len()).map(Ink)).chain(rest).filter(|item| !(sound && matches!(item, Words("save image")))).collect();
         let painter = ui.painter().clone();
         let words = |text: &str| painter.layout_no_wrap(text.to_string(), font(SANS, 12.0), FG);
         let wide = |item: &Item| match item {

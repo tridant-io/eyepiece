@@ -1108,6 +1108,10 @@ mod tests {
         ];
         let mut wrong = Vec::new();
         for (name, args) in kinds {
+            // the mac's ffmpeg has no mp3 encoder (windows lends its own): mp3 is read there from the tests' own files
+            if args.contains(&"mp3_mf") && !cfg!(windows) {
+                continue;
+            }
             let path = s.made_by(&ffmpeg, "mix.wav", args, name);
             let mut clip = match crate::media::clip::Clip::open(&path) {
                 Ok(clip) => clip,

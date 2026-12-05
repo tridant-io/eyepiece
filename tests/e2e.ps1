@@ -933,6 +933,16 @@ Send-Key 0x57 1 4; Assert-Title 'control + W closes the tab' '^eyepiece$'
 Send-Key 0x54 1 5; Assert-Title 'the tab brought back has both marks' '^h264_320\.mp4 . 0 / 24 .* fps . 2 marks'
 Send-Key 0x47 2; Assert-Title 'and they keep their group''s range: none two frames on' '^h264_320\.mp4 . 2 / 24 .* fps( . markup)?$'
 Stop-Player
+# a sound file takes notes as a clip does (the owner, 2026-12-05): marks over its waveform, kept in the same file
+$heardNoted = Join-Path $notes 'tone48_mono.wav'
+Copy-Item -LiteralPath (Join-Path $media 'tone48_mono.wav') -Destination $heardNoted
+Start-Player $heardNoted
+Assert-Title 'a sound file is open' '^tone48_mono\.wav . 0 / 24 . '
+Send-Key 0x45; Drag-On 200 120 300 200
+Assert-Title 'E and a drag draw a mark over a sound file' ' assumed . 1 mark . markup$'
+Stop-Player
+$written = if (Wait-File $yaml) { Get-Content -LiteralPath $yaml -Raw } else { '' }
+Confirm-That 'the sound file''s mark is saved in the folder''s eyepiece.yaml, under its name' ($written -match '(?m)^  tone48_mono\.wav:?$') "the file says: $written"
 $written = Get-Content -LiteralPath $yaml -Raw
 Confirm-That 'both marks are in the file, and the version it replaced is kept beside it' (([regex]::Matches($written, '\{ rect: \[')).Count -eq 2 -and (Test-Path -LiteralPath "$yaml.previous")) "the file says: $written"
 foreach ($made in $yaml, "$yaml.previous", $noted, $notes) {

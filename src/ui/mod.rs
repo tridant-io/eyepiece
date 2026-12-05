@@ -1073,6 +1073,16 @@ impl Ui {
         self.timecode
     }
 
+    /// the sound file the pointer rests on in the browser, to be heard from how far across its card it is (0 to 1)
+    pub fn heard(&self) -> Option<(&Path, f32)> {
+        self.browser.heard()
+    }
+
+    /// how long the sound file being heard is, in seconds, for its card to say the time under the pointer
+    pub fn set_heard_length(&mut self, length: Option<(PathBuf, f64)>) {
+        self.browser.set_heard_length(length);
+    }
+
     /// one pass: takes what the window reported since the last one, lays out and draws the controls.
     pub fn run(&mut self, screen: &Screen) -> Output {
         let now = self.started.elapsed().as_secs_f64();
@@ -1345,7 +1355,7 @@ impl Ui {
         // place whether the strip is up or not: a row that moved down as the strip came up ran from the pointer on its
         // way to it
         if self.markup.on {
-            self.markup.tools(ui, full.center().x, full.top() + 10.0 + STRIP, actions);
+            self.markup.tools(ui, full.center().x, full.top() + 10.0 + STRIP, model.sound_only, actions);
             self.markup.field(ui, full, actions);
             self.markup.mark_menu(ui, full, model, self.scale, actions);
         }
