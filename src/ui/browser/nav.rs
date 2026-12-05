@@ -45,12 +45,13 @@ pub enum Focus {
     Grid,
 }
 
-/// a clip or a sequence: what gets a card
+/// a clip, a sound file or a sequence: what gets a card
 pub fn is_card(entry: &Entry) -> bool {
     matches!(entry.kind, Kind::Clip | Kind::Sequence { .. })
 }
 
-/// a file whose metadata can be read: a clip that is not a still (stills and sequences have no reader yet)
+/// a file whose metadata can be read: a clip or a sound file that is not a still (stills and sequences have no reader
+/// yet)
 pub fn readable(entry: &Entry) -> bool {
     entry.kind == Kind::Clip && !browse::is_still(&entry.name)
 }
@@ -63,9 +64,10 @@ pub fn reads_metadata(volume: Volume, entry: &Entry, asked: bool) -> bool {
 
 /// a card gets a poster and hover previews when its file's data is on the disk, and on a network volume only once the
 /// previews of its folder were asked for (`asked`, adr 0004). making them reads the file, so no file that would have
-/// to be downloaded first gets them, asked or not. asking for a file's metadata does not ask for its pictures.
+/// to be downloaded first gets them, asked or not. asking for a file's metadata does not ask for its pictures. a sound
+/// file has no picture to make them from: its card stays plain.
 pub fn makes_pictures(volume: Volume, entry: &Entry, asked: bool) -> bool {
-    (volume != Volume::Network || asked) && !entry.away && is_card(entry)
+    (volume != Volume::Network || asked) && !entry.away && is_card(entry) && !browse::is_sound(&entry.name)
 }
 
 /// how many files making a card's pictures reads at most: a clip's are all in its one file, a sequence's 24 previews
@@ -795,6 +797,9 @@ mod tests {
         assert!(!makes_pictures(Volume::Network, &cloud, true) && !makes_pictures(Volume::Local, &cloud, true));
         // nor of what gets no card
         assert!(!makes_pictures(Volume::Local, &entry(dir, "notes.txt", Kind::Other), true) && !makes_pictures(Volume::Local, &entry(dir, "sub", Kind::Folder), true));
+        // nor of a sound file, which has a card and its metadata but no picture to decode
+        let sound = entry(dir, "mix.wav", Kind::Clip);
+        assert!(is_card(&sound) && readable(&sound) && !makes_pictures(Volume::Local, &sound, false) && !makes_pictures(Volume::Network, &sound, true));
         // what making them reads: one file for a clip, a file a preview for a sequence
         let long = entry(dir, "l.[0001-0240].exr", Kind::Sequence { first: 1, last: 240, missing: vec![], pad: 4 });
         assert_eq!((files_read(&here), files_read(&run), files_read(&long)), (1, 3, 24));

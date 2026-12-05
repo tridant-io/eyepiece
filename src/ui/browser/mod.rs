@@ -657,6 +657,14 @@ impl State {
                 let clips = self.picked_clips(&folder);
                 Chosen::PlayTree(folder, Ok(clips))
             }
+            // played from a sound file, the folder shown plays its sound files, in name order as a played folder
+            // plays. from a video, or from the folder itself, it plays its videos (`folder::listed`), or its sound
+            // files where it has no video
+            Chosen::PlayFolder(folder) if folder == self.nav.main().folder && self.nav.card().is_some_and(|card| browse::is_sound(&card.name)) => {
+                let (mut items, left_out) = folder::sounds(self.nav.entries(&folder));
+                items.sort_by(|a, b| browse::natural_cmp(&browse::name_of(a), &browse::name_of(b)));
+                Chosen::PlayTree(folder, Ok(Clips { items, left_out, deep: false, cut: false, stills: false }))
+            }
             chosen => chosen,
         };
         match &chosen {
@@ -691,16 +699,27 @@ impl State {
             return counted;
         }
         let mut folders = self.nav.shown_in_main().to_vec();
-        // not `deep`: the player's ask then names play folder, which is what is there to press again, and a walk
-        // of the folder kept from before is told from these
-        let mut clips = Clips { items: Vec::new(), left_out: 0, deep: false, cut: false, stills: self.stills };
         let by_name = |a: &PathBuf, b: &PathBuf| browse::natural_cmp(&browse::name_of(a), &browse::name_of(b));
         folders.sort_by(by_name);
-        for folder in &folders {
-            let (mut items, away) = folder::items(self.nav.entries(folder), self.stills);
-            items.sort_by(by_name);
-            clips.items.extend(items);
-            clips.left_out += away;
+        // their videos, or their sound files where none of them has a video
+        let gather = |sounds: bool| {
+            // not `deep`: the player's ask then names play folder, which is what is there to press again, and a walk
+            // of the folder kept from before is told from these
+            let mut clips = Clips { items: Vec::new(), left_out: 0, deep: false, cut: false, stills: self.stills };
+            for folder in &folders {
+                let (mut items, away) = if sounds { folder::sounds(self.nav.entries(folder)) } else { folder::items(self.nav.entries(folder), self.stills) };
+                items.sort_by(by_name);
+                clips.items.extend(items);
+                clips.left_out += away;
+            }
+            clips
+        };
+        let mut clips = gather(false);
+        if clips.items.is_empty() {
+            let heard = gather(true);
+            if !heard.items.is_empty() {
+                clips = heard;
+            }
         }
         if self.nav.volume == Volume::Network {
             self.walked = Some((of.to_path_buf(), clips.clone(), Instant::now()));
@@ -1191,10 +1210,11 @@ impl State {
         }
         // open folder is always there, in its one place: coming and going with what each folder holds, it flashed as
         // folders were gone through (the owner's word, 2026-11-26). it is dim, and no button, where the folder shown
-        // has fewer than two videos to play one after another; while a folder's listing is on its way it stays as
-        // it was for the one before
+        // has fewer than two videos to play one after another, or two sound files where it plays those; while a
+        // folder's listing is on its way it stays as it was for the one before
         if self.nav.shown_in_main().iter().all(|folder| self.nav.listings.contains_key(folder)) {
-            self.plays = self.nav.cards().nth(1).is_some();
+            let sounds = self.nav.card().map_or_else(|| self.nav.cards().all(|card| browse::is_sound(&card.name)), |card| browse::is_sound(&card.name));
+            self.plays = self.nav.cards().filter(|card| browse::is_sound(&card.name) == sounds).nth(1).is_some();
         }
         let label = painter.layout_no_wrap("open folder".to_string(), font(SANS, 12.0), if self.plays { FG } else { ROW_DIM });
         let keys = painter.layout_no_wrap("shift + enter".to_string(), font(MONO_MEDIUM, 9.5), DIM);
@@ -1891,7 +1911,7 @@ impl State {
                     rows.push((if self.new_tab { "open in this tab" } else { "open in a new tab" }, "", Click::OpenIn(file.clone(), !self.new_tab), None));
                 }
                 if many {
-                    rows.push(("play the picked videos", "enter", Click::OpenPicked, None));
+                    rows.push((picked_words(&self.picked), "enter", Click::OpenPicked, None));
                 }
                 if local && !entry.away {
                     rows.push((reveal, "", Click::Reveal(file.clone()), None));
@@ -2185,15 +2205,30 @@ fn spec(entry: &Entry) -> (String, bool) {
     (parts.join(" · "), fault)
 }
 
-/// what a folder holds, as the path line says it: "4 folders · 3 videos · 1 sequence"
+/// what a folder holds, as the path line says it: "4 folders · 3 videos · 1 sequence · 2 sound files"
 fn holds<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> String {
-    let kinds: Vec<&Kind> = entries.into_iter().map(|e| &e.kind).collect();
-    if kinds.is_empty() {
+    let entries: Vec<&Entry> = entries.into_iter().collect();
+    if entries.is_empty() {
         return "empty".to_string();
     }
-    let count = |kind: fn(&Kind) -> bool| kinds.iter().filter(|k| kind(k)).count();
-    let counts = [(count(|k| *k == Kind::Folder), "folder"), (count(|k| *k == Kind::Clip), "video"), (count(|k| matches!(k, Kind::Sequence { .. })), "sequence")];
+    let count = |kind: fn(&Entry) -> bool| entries.iter().filter(|e| kind(e)).count();
+    let counts = [
+        (count(|e| e.kind == Kind::Folder), "folder"),
+        (count(|e| e.kind == Kind::Clip && !browse::is_sound(&e.name)), "video"),
+        (count(|e| matches!(e.kind, Kind::Sequence { .. })), "sequence"),
+        (count(|e| e.kind == Kind::Clip && browse::is_sound(&e.name)), "sound file"),
+    ];
     counts.iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}{}", if *n == 1 { "" } else { "s" })).collect::<Vec<_>>().join(" · ")
+}
+
+/// the menu's words for playing the files picked together: videos, sound files, or both
+fn picked_words(picked: &[PathBuf]) -> &'static str {
+    let sounds = picked.iter().filter(|file| browse::is_sound(&file.to_string_lossy())).count();
+    match sounds {
+        0 => "play the picked videos",
+        n if n == picked.len() => "play the picked sound files",
+        _ => "play the picked files",
+    }
 }
 
 /// what the note on a network folder says, in bold and then plain: whether its previews were asked for, and whether
@@ -2355,6 +2390,12 @@ mod tests {
         assert_eq!(spec(&seq), ("238 of 240".to_string(), true));
         assert_eq!(listed_facts(&seq)[1].value, "238 of 240 · 2 missing");
         assert_eq!(holds(&[clip, seq]), "1 video · 1 sequence");
+        // a sound file is a card of its own kind, counted apart from the videos
+        let made = |name: &str, kind: Kind| Entry { name: name.into(), path: name.into(), kind, size: None, modified: None, created: None, added: None, away: false, link: false };
+        let named = |names: &[&str]| names.iter().map(|name| made(name, if name.contains('.') { Kind::Clip } else { Kind::Folder })).collect::<Vec<_>>();
+        assert_eq!(holds(&named(&["a.mov", "b.mp4", "c.wav", "d.MP3"])), "2 videos · 2 sound files");
+        assert_eq!(holds(&named(&["a.wav", "b.flac", "c.m4a"])), "3 sound files");
+        assert_eq!(holds(&named(&["dome", "a.mov", "c.aiff"])), "1 folder · 1 video · 1 sound file");
         assert_eq!(holds(&[]), "empty");
     }
 
@@ -2857,6 +2898,32 @@ mod tests {
         Entry { name: name.into(), path: folder.join(name), kind, size: Some(10), modified: None, created: None, added: None, away: false, link: false }
     }
 
+    /// play folder plays the kind it was started from: from a sound file, the folder's sound files in name order, a
+    /// played folder of them; from a video, or from the folder itself, its videos, which the player lists. the menu
+    /// names what is picked together.
+    #[test]
+    fn play_folder_plays_the_kind_it_was_started_from() {
+        let folder = std::env::temp_dir().join("eyepiece-no-such-mix");
+        let at = |name: &str| folder.join(name);
+        let mut state = State::new(Some(folder.clone()), Vec::new(), None);
+        // listed as the browser's sort may have them, not in name order
+        let names = ["z 10.wav", "a.mov", "z 9.WAV", "b.mov", "notes.txt"];
+        state.nav.listings.insert(folder.clone(), Ok(names.map(|name| listed_entry(&folder, name, if name.ends_with("txt") { Kind::Other } else { Kind::Clip })).into()));
+        let played = |state: &mut State, from: Option<&str>| {
+            if let Some(from) = from {
+                state.click(Click::Card(at(from)));
+            }
+            state.choose(Chosen::PlayFolder(folder.clone()));
+            state.chosen.take()
+        };
+        let Some(Chosen::PlayTree(of, Ok(clips))) = played(&mut state, Some("z 10.wav")) else { panic!("a sound file's folder is played as its sound files") };
+        assert_eq!((of, clips.items, clips.deep), (folder.clone(), vec![at("z 9.WAV"), at("z 10.wav")], false));
+        assert!(matches!(played(&mut state, Some("b.mov")), Some(Chosen::PlayFolder(of)) if of == folder), "a video's folder plays as it did");
+        assert_eq!(picked_words(&[at("a.mov"), at("b.mov")]), "play the picked videos");
+        assert_eq!(picked_words(&[at("z 9.WAV"), at("z 10.wav")]), "play the picked sound files");
+        assert_eq!(picked_words(&[at("a.mov"), at("z 10.wav")]), "play the picked files");
+    }
+
     /// the right-click menu offers what the browser does with what it is on, and only what applies there: a video, a
     /// file that is none, a folder's row, the folder shown; several videos picked; the settings' other tab; a network
     /// volume, where nothing is revealed and metadata and previews are asked for. every row fits the menu in its fonts.
@@ -2902,7 +2969,8 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.set_fonts(super::super::fonts());
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            for (words, key, view) in [&dome[..], &shown[..], &views[..], &[("play the picked videos", "enter", None), ("open in a new tab", "", None), ("open in this tab", "", None), ("read metadata", "", None)]].concat() {
+            let picked = [("play the picked videos", "enter", None), ("play the picked sound files", "enter", None), ("play the picked files", "enter", None)];
+            for (words, key, view) in [&dome[..], &shown[..], &views[..], &picked[..], &[("open in a new tab", "", None), ("open in this tab", "", None), ("read metadata", "", None)]].concat() {
                 let family = if view == Some(true) { "sans-semibold" } else { SANS };
                 assert!(ui.ctx().fonts_mut(|f| f.has_glyphs(&font(family, 12.0), words) && f.has_glyphs(&font(MONO_MEDIUM, 10.0), key)), "{words} {key}");
                 let wide = ui.painter().layout_no_wrap(words.to_string(), font(family, 12.0), FG).size().x;

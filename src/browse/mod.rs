@@ -173,6 +173,7 @@ impl Widths {
 
 const CLIPS: &[&str] = &["mov", "mp4", "m4v", "mxf", "avi", "mkv", "webm"];
 const STILLS: &[&str] = &["exr", "dpx", "png", "jpg", "jpeg", "tif", "tiff", "tga"];
+const SOUNDS: &[&str] = &["wav", "w64", "aif", "aiff", "caf", "mp3", "flac", "m4a", "aac", "ogg", "opus", "wma", "ac3", "eac3", "dts"];
 /// a numbered run wider than this is unrelated numbers (dates, timestamps), not frames. it also bounds `missing`.
 const SPAN: u64 = 1_000_000;
 
@@ -534,7 +535,13 @@ fn flags(name: &str, meta: &Metadata) -> (bool, bool, bool) {
 }
 
 pub fn is_media(name: &str) -> bool {
-    has_ext(name, CLIPS) || has_ext(name, STILLS)
+    has_ext(name, CLIPS) || has_ext(name, STILLS) || has_ext(name, SOUNDS)
+}
+
+/// a sound file by its extension: wav, aiff, mp3, flac and the like. a movie file with no picture is told by its streams
+/// once it is opened, not here
+pub fn is_sound(name: &str) -> bool {
+    has_ext(name, SOUNDS)
 }
 
 /// a still image by its extension: exr, dpx, png, jpeg, tiff, tga
@@ -925,6 +932,23 @@ pub(crate) mod tests {
     fn media_by_extension_without_case() {
         assert!(is_media("a.MOV") && is_media("b.Exr") && is_media("c.webm") && is_media("d.jpeg"));
         assert!(!is_media("e.pdf") && !is_media("mov") && !is_media(".mov"));
+        for ext in SOUNDS {
+            for name in [format!("take.{ext}"), format!("TAKE.{}", ext.to_uppercase())] {
+                assert!(is_sound(&name) && is_media(&name), "{name}");
+            }
+        }
+        assert!(is_sound("mix.Wav") && is_sound("a.b.eAc3"));
+        // a movie with sound in it is a video here, however little picture it has
+        assert!(!is_sound("a.mov") && !is_sound("b.mp4") && !is_sound("c.mkv") && !is_sound("d.png") && !is_sound("wav") && !is_sound(".wav") && !is_sound("e.wave"));
+    }
+
+    #[test]
+    fn a_sound_file_is_listed_as_a_clip() {
+        let mut s = Scratch::new("sound");
+        s.files(&["a.mov", "mix.WAV", "take.flac", "notes.txt"]);
+        assert_eq!(s.entry("mix.WAV").kind, Kind::Clip);
+        assert_eq!(s.entry("take.flac").kind, Kind::Clip);
+        assert_eq!(s.entry("notes.txt").kind, Kind::Other);
     }
 
     /// a file whose data is in the cloud and not on the disk is away, by the mark the system gives it (SF_DATALESS
