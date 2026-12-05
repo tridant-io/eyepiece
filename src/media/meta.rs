@@ -324,6 +324,7 @@ impl Heard {
     fn channels(&self) -> (String, Tone) {
         let n = self.sound.channels;
         match (&self.sound.layout, n) {
+            (_, 0) => ("not stated in file".to_string(), Tone::Assumed),
             (Some(layout), _) => (format!("{n} · {layout}"), Tone::Plain),
             (None, 1) => ("1 · mono".to_string(), Tone::Plain),
             (None, 2) => ("2 · no layout named in file. taken as stereo".to_string(), Tone::Assumed),
@@ -346,7 +347,10 @@ fn sound_facts(path: &str, file: &std::fs::Metadata, input: &mut Input) -> Resul
     let (channels, layout) = heard.channels();
     let sound = vec![
         row("codec", heard.codec(), Tone::Plain),
-        row("sample rate", format!("{} Hz", grouped(heard.sound.sample_rate as u64)), Tone::Plain),
+        match heard.sound.sample_rate {
+            0 => row("sample rate", "not stated in file", Tone::Assumed),
+            rate => row("sample rate", format!("{} Hz", grouped(rate as u64)), Tone::Plain),
+        },
         row("channels", channels, layout),
         row("duration", duration, tone),
         rate,
@@ -1048,6 +1052,8 @@ mod tests {
         assert_eq!([said("flac", 24, None), said("aac", 0, Some("he-aac")), said("mp3", 0, None), said("aac", 16, None)], ["flac · 24-bit", "aac · he-aac", "mp3", "aac"]);
         let none = Heard { sound: ff::Sound { codec_name: "mp3".into(), sample_rate: 48_000, channels: 6, layout: None, bits: 0, duration: None, time_base: (1, 14_112_000) }, stated: None, about: None, profile: None };
         assert_eq!((none.duration(), none.channels().1), (("not stated in file".to_string(), Tone::Assumed), Tone::Assumed));
+        let silent = Heard { sound: ff::Sound { channels: 0, ..none.sound.clone() }, ..none };
+        assert_eq!(silent.channels(), ("not stated in file".to_string(), Tone::Assumed));
     }
 
     #[test]
