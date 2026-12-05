@@ -16,6 +16,8 @@ pub enum Icon {
     Shot,
     Sound,
     Mute,
+    // not in the design: the master meters' switch (adr 0012), two channels' levels, each with its peak held above it
+    Meters,
     Full,
     Close,
     Pin,
@@ -133,6 +135,12 @@ pub fn draw_sized(painter: &Painter, middle: Pos2, size: f32, icon: Icon, color:
                 line(&[(10.6, 6.3), (13.8, 9.7)]);
                 line(&[(13.8, 6.3), (10.6, 9.7)]);
             }
+        }
+        Icon::Meters => {
+            fill(&[(4.0, 7.5), (7.0, 7.5), (7.0, 13.0), (4.0, 13.0)]);
+            fill(&[(9.0, 9.5), (12.0, 9.5), (12.0, 13.0), (9.0, 13.0)]);
+            line(&[(4.0, 4.5), (7.0, 4.5)]);
+            line(&[(9.0, 6.5), (12.0, 6.5)]);
         }
         Icon::Full => {
             line(&[(2.8, 6.0), (2.8, 2.8), (6.0, 2.8)]);

@@ -41,6 +41,8 @@ pub struct Settings {
     /// 0 to 1
     pub volume: f32,
     pub mute: bool,
+    /// the master meters over a video with sound (the switch on the bar); a sound file always has them (adr 0012)
+    pub meters: bool,
     /// the controls are pinned up (the pin on the bar)
     pub pin_controls: bool,
     /// the guides: a grid of tiles, and center lines with a circle
@@ -113,6 +115,7 @@ impl Default for Settings {
             loop_analysis_seconds: 3.0,
             volume: 0.8,
             mute: false,
+            meters: false,
             pin_controls: false,
             grid: false,
             center: false,
@@ -222,6 +225,7 @@ impl Settings {
             }),
             ("volume", self.volume.to_string()),
             ("mute", word(&SWITCH, self.mute)),
+            ("meters", word(&SWITCH, self.meters)),
             ("pin_controls", word(&SWITCH, self.pin_controls)),
             ("grid", word(&SWITCH, self.grid)),
             ("center", word(&SWITCH, self.center)),
@@ -274,6 +278,7 @@ impl Settings {
             "sequence_rate" => self.sequence_rate = crate::media::clip::typed_rate(v).ok()?,
             "volume" => self.volume = number(v, 0.0, 1.0)?,
             "mute" => self.mute = pick(&SWITCH, v)?,
+            "meters" => self.meters = pick(&SWITCH, v)?,
             "pin_controls" => self.pin_controls = pick(&SWITCH, v)?,
             "grid" => self.grid = pick(&SWITCH, v)?,
             "center" => self.center = pick(&SWITCH, v)?,
@@ -424,6 +429,7 @@ mod tests {
             loop_analysis_seconds: 1.5,
             volume: 0.25,
             mute: true,
+            meters: true,
             pin_controls: true,
             grid: true,
             center: true,

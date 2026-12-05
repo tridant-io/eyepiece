@@ -9,6 +9,7 @@ mod keys;
 mod markup;
 mod menus;
 mod panel;
+mod sound;
 mod update;
 mod widgets;
 
