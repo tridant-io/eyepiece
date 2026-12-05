@@ -552,7 +552,7 @@ svg.dia{width:100%;min-width:880px;height:auto;display:block;color:var(--ink)}
       <tr><td>dropping something that is not video</td><td>the drop frame reads "not a video" and nothing changes.</td></tr>
       <tr><td>more tabs than fit</td><td>tabs narrow to a minimum, then the strip scrolls. long names are cut in the middle so the version stays.</td></tr>
       <tr><td>closing the last tab</td><td>the browser. the window stays. <kbd>ctrl</kbd> + <kbd>shift</kbd> + <kbd>T</kbd> brings a closed tab back at its frame and zoom.</td></tr>
-      <tr><td>an audio-only file</td><td>not opened. this is a picture tool.</td></tr>
+      <tr><td>a sound file</td><td>opens as a tab: its waveform, bars of what plays, and the master meters fill the picture area (changed 2026-12-04, adr 0012; it was "not opened. this is a picture tool.").</td></tr>
       <tr><td>hdr and float files</td><td>shown through a stated curve, with a chip saying so (section 05).</td></tr>
       <tr><td>one channel alone, alpha over checker</td><td>that channel as a gray picture, with the same kind of chip as fig. 11.</td></tr>
       <tr><td>a file still being written</td><td>"still being written", and it opens when the writer finishes.</td></tr>
@@ -981,6 +981,7 @@ svg.dia{width:100%;min-width:880px;height:auto;display:block;color:var(--ink)}
     <tr><td>chrome color</td><td>neutral gray around the picture. no orange on the tab strip or the bar; orange only on sliders, switches and the focused field inside menus. one dark theme.</td></tr>
     <tr><td>extras</td><td>eleven in v1 (section 07). the rest wait.</td></tr>
     <tr><td>release</td><td>private repo. signed builds from the first one: windows on this machine, macos signed and notarized on tec-mba. windows, then macos, then linux.</td></tr>
+    <tr><td>sound files, 2026-12-04</td><td>opened, with the waveform, 31 bars and the master meters; frames at the settings' rate; meters over videos behind a switch on the bar (adr 0012).</td></tr>
   </table></div>
   <div class="dec">
     <div><h3>network folders: look-only until you say otherwise</h3><p>the one decision you did not answer. hover scrub and the metadata column work on local folders at once, and on a network folder only after you ask (fig. 29). proving that browsing opens nothing needs a share that logs opens: a scratch folder on your nas with logging on, or a samba share on a dev machine.</p><p class="rec">look-only by default, and a samba share on a dev machine for the test, so nothing on the nas is touched.</p></div>

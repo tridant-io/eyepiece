@@ -112,10 +112,27 @@ _Avoid_: backup, deleted, moved to trash
 settings or help, drawn inside the window over whatever is up: a sidebar of pages and the page, 760 × 500 at the design's scale. the picture behind darkens, the bar steps aside and the strip stays. esc, its close mark, its button on the strip or a press outside it closes it.
 _Avoid_: dialog, modal (the update's modal is another thing), window, preferences
 
+**sound file**:
+a file with sound and no picture (an attached cover picture does not count), opened as a tab of its own (adr 0012). it counts in frames at the settings' rate for image sequences.
+_Avoid_: audio file, track, stem (a stem is one kind of sound file)
+
+**waveform**:
+the whole of a sound file's sound drawn as its loudness over time, one lane per channel, read once in the background. it fills the top of a sound tab and is the poster of its card.
+_Avoid_: scope, oscilloscope
+
+**spectrum**:
+the 31 third-octave bands of the sound playing now, as bars with falling peaks, under a sound tab's waveform.
+_Avoid_: eq (an eq changes the sound; this only shows it), analyzer, visualizer
+
+**meters**:
+the master meters: the level of each channel going to the output, with a peak held and a clip lit in amber. on a sound tab always; over a video with sound when the switch on the bar is on.
+_Avoid_: vu (they show peaks, not vu), levels
+
 ## Flagged ambiguities
 
 - **read-only** means the app never writes to media. **look-only** means the app does not even open files on a network folder. a local folder is read-only but not look-only.
 - **strip** alone is the row of tabs at the top of the window. the design's section 06 also calls the frames made ready for the timebar a strip: that is always the **timebar strip**.
 - a **mark** is markup drawn on a clip, shown over its group's range. the two **markers** on the timebar are the trim's in point and out point, and are not marks; the thin **bars** over the track are the groups. a marker is dragged to move its point, and is still a marker: a **handle** is a corner of a selected mark's bounds.
 - a **trim** is the part of a clip that plays in loop one. a group's **range** is the frames its marks show on. shift with [ and ] set the trim's points, and a group's in and out only in markup mode with the group selected.
+- the **spectrum**'s bars are not **the bar** (the controls at the bottom) nor the group **bars** over the track: say spectrum.
 - **panel** alone is settings or help. the code and the design also say "the metadata panel" for the file's facts over the bar: that one is always named in full.
