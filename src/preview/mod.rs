@@ -1,10 +1,12 @@
 //! the cache of hover previews: the small pictures a browser card scrubs through, one file per clip, in the os cache
-//! folder. nothing here reads media: a clip is named by its path, size and modified time as the folder listing gives
-//! them. eviction removes only files this cache wrote, one at a time, and never a folder.
+//! folder; and beside them, under the same key and budget, a sound file's peaks, a file of their own. nothing here
+//! reads media: a clip is named by its path, size and modified time as the folder listing gives them. eviction
+//! removes only files this cache wrote, one at a time, and never a folder.
 
 pub mod make;
 pub mod spare;
 
+use crate::sound::Peaks;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf, Prefix};
@@ -53,6 +55,8 @@ const HEAD: usize = 44;
 const MAX_FRAMES: usize = 64;
 const MAX_WIDTH: u32 = 640;
 const MAX_HEIGHT: u32 = 360;
+/// more than a peaks file can be (64 channels of 16,384 blocks)
+const MAX_PEAKS: u64 = 16 << 20;
 
 /// counts this process's writes, so two writers of one key never share a temporary file
 static WRITES: AtomicU32 = AtomicU32::new(0);
@@ -122,10 +126,7 @@ impl Cache {
         // opened to write as well, only to mark it used
         let mut file = fs::OpenOptions::new().read(true).write(true).open(self.file(key, "previews")).ok()?;
         let previews = read(&mut file)?;
-        // eviction takes the file used longest ago: one that cannot be marked only goes sooner
-        if let Err(why) = file.set_modified(SystemTime::now()) {
-            eprintln!("eyepiece: could not mark hover previews used: {why}");
-        }
+        mark_used(&file);
         Some(previews)
     }
 
@@ -135,14 +136,34 @@ impl Cache {
         if !whole(previews) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "hover previews the cache cannot hold"));
         }
-        let bytes = encode(previews)?;
+        self.store(key, "previews", &encode(previews)?)
+    }
+
+    /// a sound file's peaks for this key, if they are there and whole. a damaged or foreign file reads as not there.
+    pub fn get_peaks(&self, key: &Key) -> Option<Peaks> {
+        let mut file = fs::OpenOptions::new().read(true).write(true).open(self.file(key, "peaks")).ok()?;
+        let mut bytes = Vec::new();
+        // no more than a peaks file can be, so a huge foreign file is not read whole
+        (&mut file).take(MAX_PEAKS).read_to_end(&mut bytes).ok()?;
+        let peaks = Peaks::from_bytes(&bytes)?;
+        mark_used(&file);
+        Some(peaks)
+    }
+
+    /// stores a sound file's peaks, then makes room as `put` does.
+    pub fn put_peaks(&self, key: &Key, peaks: &Peaks) -> io::Result<()> {
+        self.store(key, "peaks", &peaks.to_bytes())
+    }
+
+    /// writes `bytes` whole to a temporary file and swaps it in as the key's file of this kind, then makes room.
+    fn store(&self, key: &Key, extension: &str, bytes: &[u8]) -> io::Result<()> {
         fs::create_dir_all(&self.root)?;
         let tmp = self.file(key, &format!("tmp-{}{:06}", std::process::id(), WRITES.fetch_add(1, Ordering::Relaxed)));
         let mut out = File::create_new(&tmp)?;
-        out.write_all(&bytes)?;
+        out.write_all(bytes)?;
         out.sync_all()?;
         drop(out);
-        fs::rename(&tmp, self.file(key, "previews"))?;
+        fs::rename(&tmp, self.file(key, extension))?;
         self.evict_to(self.budget.unwrap_or_else(|| LIMIT.load(Ordering::Relaxed)))
     }
 
@@ -196,12 +217,20 @@ impl Cache {
     }
 }
 
-/// a name this cache writes: `<32 hex>.previews`, or `<32 hex>.tmp-<digits>` when `old`, which a crash left behind
+/// marks a cache file used now. eviction takes the file used longest ago: one that cannot be marked only goes sooner
+fn mark_used(file: &File) {
+    if let Err(why) = file.set_modified(SystemTime::now()) {
+        eprintln!("eyepiece: could not mark a cache file used: {why}");
+    }
+}
+
+/// a name this cache writes: `<32 hex>.previews` or `.peaks`, or `<32 hex>.tmp-<digits>` when `old`, which a crash
+/// left behind
 fn ours(name: &str, old: bool) -> bool {
     let Some((stem, extension)) = name.split_once('.') else { return false };
     let hex = stem.len() == 32 && stem.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
     let tmp = extension.strip_prefix("tmp-").is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-    hex && (extension == "previews" || old && tmp)
+    hex && (extension == "previews" || extension == "peaks" || old && tmp)
 }
 
 /// whether the cache may live in and evict from `root`: an absolute path at least three folders deep, so never a
@@ -529,6 +558,36 @@ mod tests {
         }
         assert_eq!(fs::metadata(&inside).unwrap().len(), 1000);
         fs::remove_file(&inside).unwrap();
+        tidy(&dir);
+    }
+
+    /// a sound file's peaks are a file of their own beside its previews, read back whole, and evicted like them
+    #[test]
+    fn peaks_are_kept_beside_the_previews_and_evicted_like_them() {
+        let dir = scratch("peaks");
+        let all = Cache::at(dir.clone(), u64::MAX).unwrap();
+        let tone = format!("{}/tests/media/tone48_stereo.mov", env!("CARGO_MANIFEST_DIR"));
+        let peaks = crate::sound::read(&tone, &std::sync::atomic::AtomicBool::new(false), |_| {}).unwrap().unwrap();
+        let (a, b) = (key("a.mov"), key("b.mov"));
+        assert!(all.get_peaks(&a).is_none());
+        all.put_peaks(&a, &peaks).unwrap();
+        all.put(&a, &previews(8, 8, 2, || 1)).unwrap();
+        assert!(all.get_peaks(&a).as_ref() == Some(&peaks));
+        assert_eq!(names(&dir), [format!("{:032x}.peaks", a.0), format!("{:032x}.previews", a.0)]);
+        // a damaged one reads as not there
+        let good = fs::read(all.file(&a, "peaks")).unwrap();
+        fs::write(all.file(&a, "peaks"), &good[..good.len() - 1]).unwrap();
+        assert!(all.get_peaks(&a).is_none());
+        fs::write(all.file(&a, "peaks"), &good).unwrap();
+        // used longest ago, a's peaks go first to make room for b's
+        used_ago(&all.file(&a, "peaks"), 2);
+        used_ago(&all.file(&a, "previews"), 1);
+        let len = |file: PathBuf| fs::metadata(file).unwrap().len();
+        let budget = len(all.file(&a, "previews")) + good.len() as u64;
+        Cache::at(dir.clone(), budget).unwrap().put_peaks(&b, &peaks).unwrap();
+        let mut left = vec![format!("{:032x}.peaks", b.0), format!("{:032x}.previews", a.0)];
+        left.sort();
+        assert_eq!(names(&dir), left);
         tidy(&dir);
     }
 
