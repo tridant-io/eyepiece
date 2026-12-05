@@ -109,6 +109,8 @@ impl Peaks {
             }
             let mut clipped = false;
             for (blocks, &s) in self.blocks.iter_mut().zip(frame) {
+                // a float file can hold what is not a number, which no block could be drawn from
+                let s = if s.is_finite() { s } else { 0.0 };
                 let last = blocks.last_mut().unwrap();
                 *last = (last.0.min(s), last.1.max(s));
                 clipped |= s.abs() >= CLIP;
@@ -270,6 +272,13 @@ mod tests {
         assert_eq!((info.codec.as_str(), info.sample_rate, info.channels), ("flac", 44_100, 2));
     }
 
+    /// mp3 says its rate and channels only in its frames
+    #[test]
+    fn mp3_reads_at_the_rate_and_channels_its_frames_give() {
+        let peaks = peaks_of(&TestFile::mp3("mp3", 40, &[]));
+        assert_eq!((peaks.rate, peaks.channels(), peaks.length, peaks.peak()), (44_100, 2, 40 * 1152, vec![FLOOR, FLOOR]));
+    }
+
     #[test]
     fn columns_spread_a_short_file_and_an_empty_one_is_flat() {
         let wav = TestFile::wav("short", 48_000, 1, true, &[0.5, -0.25, 0.0]);
@@ -277,6 +286,9 @@ mod tests {
         assert_eq!(peaks.columns(6), [vec![(0.5, 0.5), (0.5, 0.5), (-0.25, -0.25), (-0.25, -0.25), (0.0, 0.0), (0.0, 0.0)]]);
         let empty = peaks_of(&TestFile::wav("empty", 48_000, 2, false, &[]));
         assert_eq!((empty.length, empty.columns(3), empty.peak()), (0, vec![vec![(0.0, 0.0); 3]; 2], vec![FLOOR, FLOOR]));
+        // what is not a number reads as silence
+        let odd = peaks_of(&TestFile::wav("odd", 48_000, 1, true, &[f32::INFINITY, f32::NAN, -0.5]));
+        assert_eq!((odd.columns(3), odd.peak()), (vec![vec![(0.0, 0.0), (0.0, 0.0), (-0.5, -0.5)]], vec![db(0.5)]));
     }
 
     #[test]

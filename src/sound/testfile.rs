@@ -63,6 +63,25 @@ impl TestFile {
         TestFile::write(name, "flac", &flac)
     }
 
+    /// an mp3 of `frames` silent frames: mpeg-1 layer iii, 128 kb/s, 44.1 khz, stereo, 1152 samples each; after an
+    /// id3 tag whose picture is a png file's bytes when `cover` has any.
+    pub fn mp3(name: &str, frames: usize, cover: &[u8]) -> TestFile {
+        let mut mp3 = Vec::new();
+        if !cover.is_empty() {
+            // an id3v2.3 picture frame: latin-1, its type, front cover, no description, the file
+            let picture = [[0].as_slice(), b"image/png\0", &[3, 0], cover].concat();
+            let frame = [b"APIC".as_slice(), &(picture.len() as u32).to_be_bytes(), &[0, 0], &picture].concat();
+            // the tag's size goes seven bits a byte
+            let size = frame.len() as u32;
+            mp3.extend([b'I', b'D', b'3', 3, 0, 0]);
+            mp3.extend([21, 14, 7, 0].map(|shift| (size >> shift & 0x7f) as u8));
+            mp3.extend(frame);
+        }
+        let frame = [[0xff, 0xfb, 0x90, 0x00].as_slice(), &[0; 413]].concat();
+        mp3.extend(frame.repeat(frames));
+        TestFile::write(name, "mp3", &mp3)
+    }
+
     fn write(name: &str, extension: &str, bytes: &[u8]) -> TestFile {
         let path = std::env::temp_dir().join(format!("eyepiece-sound-{name}-{}.{extension}", std::process::id()));
         std::fs::write(&path, bytes).unwrap();

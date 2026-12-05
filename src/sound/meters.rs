@@ -25,7 +25,8 @@ impl Meters {
             *self = Meters { levels: vec![Level::default(); channels], clipped: vec![false; channels] };
         }
         for (c, (level, clipped)) in self.levels.iter_mut().zip(&mut self.clipped).enumerate() {
-            let peak = samples.iter().skip(c).step_by(channels).fold(0.0f32, |m, s| m.max(s.abs()));
+            // what is not a number counts as silence: an infinite level would never fall
+            let peak = samples.iter().skip(c).step_by(channels).filter(|s| s.is_finite()).fold(0.0f32, |m, s| m.max(s.abs()));
             *clipped |= peak >= CLIP;
             level.step(db(peak), dt, FALL, HOLD);
         }
@@ -70,5 +71,12 @@ mod tests {
         // 16-bit's top on the plus side counts too
         meters.update(&[CLIP], 1, 0.01);
         assert_eq!(meters.clipped, [true]);
+    }
+
+    #[test]
+    fn what_is_not_a_number_reads_as_silence() {
+        let mut meters = Meters::default();
+        meters.update(&[f32::INFINITY, f32::NAN, f32::NEG_INFINITY], 1, 0.01);
+        assert_eq!((meters.levels[0].now, meters.clipped.clone()), (FLOOR, vec![false]));
     }
 }

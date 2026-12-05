@@ -56,10 +56,15 @@ impl Decoder {
             }
             let st = *streams.add(stream);
             let par = (*st).codecpar;
-            let name = CStr::from_ptr(ffi::avcodec_get_name((*par).codec_id)).to_string_lossy().into_owned();
+            // mp3 and raw aac say their rate and channels only in their frames, which only a probe reads. one that
+            // fails leaves them unknown, which the opened decoder may still know (flac) and `Info` says otherwise
+            if (*par).sample_rate <= 0 || (*par).ch_layout.nb_channels <= 0 {
+                let _ = input.probe();
+            }
+            let mut info = Info { codec: CStr::from_ptr(ffi::avcodec_get_name((*par).codec_id)).to_string_lossy().into_owned(), channels: 0, sample_rate: 0 };
             let codec = ffi::avcodec_find_decoder((*par).codec_id);
             if codec.is_null() {
-                return Err(format!("{path}: ffmpeg has no decoder for its sound ({name})"));
+                return Err(format!("{path}: ffmpeg has no decoder for its sound ({})", info.codec));
             }
             let mut ctx = ffi::avcodec_alloc_context3(codec);
             let mut r = ffi::avcodec_parameters_to_context(ctx, par);
@@ -72,7 +77,7 @@ impl Decoder {
                 return Err(format!("{path}: sound: {}", err(r)));
             }
             // from the opened decoder: flac's header says its rate and channels only to the decoder, not the stream
-            let info = Info { codec: name, channels: (*ctx).ch_layout.nb_channels.max(0) as u16, sample_rate: (*ctx).sample_rate.max(0) as u32 };
+            (info.channels, info.sample_rate) = ((*ctx).ch_layout.nb_channels.max(0) as u16, (*ctx).sample_rate.max(0) as u32);
             let time_base = (*st).time_base.num as f64 / (*st).time_base.den as f64;
             let first = input.first_time(stream);
             let size = ffi::avio_size((*input.ctx).pb) as f64;

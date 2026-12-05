@@ -166,6 +166,9 @@ mod tests {
         assert_eq!((px(&pixels, 10, 0, 0), px(&pixels, 10, 9, 4)), ([65_535, 0, 0, 65_535], [0, 0, 65_535, 65_535]));
         // never larger than it is
         assert_eq!(whole.map(|(w, h, _)| (w, h)), Some((40, 20)));
+        // an mp3's, from its id3 tag
+        let mp3 = TestFile::mp3("cover", 10, &png);
+        assert!(cover(mp3.path(), 10, 10).is_some_and(|(w, h, pixels)| (w, h) == (10, 5) && px(&pixels, 10, 9, 4) == [0, 0, 65_535, 65_535]));
         // a file with no cover has none
         assert!(cover(TestFile::wav("no-cover", 48_000, 1, false, &[0.0; 10]).path(), 10, 10).is_none());
     }
