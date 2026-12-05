@@ -18,6 +18,7 @@ mod preview;
 mod save;
 mod settings;
 mod shot;
+mod sound;
 mod timecode;
 mod ui;
 mod update;
