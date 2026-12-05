@@ -58,6 +58,17 @@ ffmpeg -v error -y -f lavfi -i 'color=c=gray:s=64x64:r=24:d=1' -f lavfi -i 'aeva
 ffmpeg -v error -y -f lavfi -i 'color=c=gray:s=64x64:r=24:d=1' -f lavfi -i 'sine=frequency=440:sample_rate=44100:duration=1' -c:v libx264 -pix_fmt yuv420p -c:a pcm_u8 (Out-Clip 'tone44_mono.mov')
 # the stereo one in matroska, whose index has no entries for sound
 ffmpeg -v error -y -i (Out-Clip 'tone48_stereo.mov') -c copy (Out-Clip 'tone48_stereo.mkv')
+# sound files with no picture: 1 s of tone at 48 kHz. made with the player's own ffmpeg too (third_party\ffmpeg\bin),
+# which has no lavfi input: the tones come from -filter_complex. its mp3 encoder is windows' own (mp3_mf), which puts
+# out nothing for mono
+ffmpeg -v error -y -filter_complex 'sine=frequency=440:sample_rate=48000:duration=1' -c:a pcm_u8 (Out-Clip 'tone48_mono.wav')
+ffmpeg -v error -y -filter_complex 'sine=frequency=440:sample_rate=48000:duration=1' -c:a flac -sample_fmt s16 (Out-Clip 'tone48_mono.flac')
+ffmpeg -v error -y -filter_complex 'aevalsrc=0.5*sin(2*PI*440*t)|0.5*sin(2*PI*660*t):s=48000:c=stereo:d=1' -c:a aac -b:a 64k (Out-Clip 'tone48_stereo.m4a')
+ffmpeg -v error -y -filter_complex 'aevalsrc=0.5*sin(2*PI*440*t)|0.5*sin(2*PI*660*t):s=48000:c=stereo:d=1' -c:a mp3_mf -b:a 64k (Out-Clip 'tone48_stereo.mp3')
+# an mp3 with no header that states its length (no xing frame): its length is a guess from its bit rate
+ffmpeg -v error -y -filter_complex 'aevalsrc=0.5*sin(2*PI*440*t)|0.5*sin(2*PI*660*t):s=48000:c=stereo:d=1' -c:a mp3_mf -b:a 64k -write_xing 0 (Out-Clip 'tone48_bare.mp3')
+# an mp3 with cover art: a picture stream marked as an attached picture, which is no picture of the clip's
+ffmpeg -v error -y -i (Out-Clip 'still_8bit.png') -filter_complex 'aevalsrc=0.5*sin(2*PI*440*t)|0.5*sin(2*PI*660*t):s=48000:c=stereo:d=1[a]' -map '[a]' -map 0:v -c:a mp3_mf -b:a 64k -c:v copy -disposition:v attached_pic (Out-Clip 'tone48_cover.mp3')
 # stills, from patterns whose numbers the tests know. no name may end in digits unless it is a frame of a sequence:
 # the tests open stills from this folder, and numbered names that share a stem fold into one sequence.
 # 8-bit: pixel (x, y) is red 16x, green 16y, blue 128; the tga adds alpha 16x + 15
