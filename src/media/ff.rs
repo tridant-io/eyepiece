@@ -351,6 +351,40 @@ impl Input {
             .collect()
     }
 
+    /// one sound stream as far as it is described yet: before `probe` by the container alone, after it by the stream's
+    /// own headers too, and its length then perhaps guessed (`length`).
+    pub fn sound(&self, stream: usize) -> Sound {
+        unsafe {
+            let st = *(*self.ctx).streams.add(stream);
+            let par = (*st).codecpar;
+            let layout = &(*par).ch_layout;
+            // a layout that names its channels, as "stereo" or "5.1(side)"; none where the file gives only a count
+            let named = (layout.order != ffi::AVChannelOrder::AV_CHANNEL_ORDER_UNSPEC && layout.nb_channels > 0).then(|| {
+                let mut buf = [0i8; 64];
+                ffi::av_channel_layout_describe(layout, buf.as_mut_ptr(), buf.len());
+                CStr::from_ptr(buf.as_ptr()).to_string_lossy().into_owned()
+            });
+            Sound {
+                codec_name: CStr::from_ptr(ffi::avcodec_get_name((*par).codec_id)).to_string_lossy().into_owned(),
+                sample_rate: (*par).sample_rate.max(0) as u32,
+                channels: layout.nb_channels.max(0) as u32,
+                layout: named,
+                bits: (*par).bits_per_raw_sample.max(0) as u32,
+                duration: ((*st).duration != ffi::AV_NOPTS_VALUE && (*st).duration > 0).then_some((*st).duration),
+                time_base: ((*st).time_base.num as i64, (*st).time_base.den as i64),
+            }
+        }
+    }
+
+    /// after `probe`: the whole file's length in seconds as ffmpeg has it, and whether it was only worked out from the
+    /// bit rate, the file stating none.
+    pub fn length(&self) -> Option<(f64, bool)> {
+        unsafe {
+            let d = (*self.ctx).duration;
+            (d != ffi::AV_NOPTS_VALUE && d > 0).then(|| (d as f64 / ffi::AV_TIME_BASE as f64, (*self.ctx).duration_estimation_method == ffi::AVDurationEstimationMethod::AVFMT_DURATION_FROM_BITRATE))
+        }
+    }
+
     /// reads and decodes the first packets until every stream's parameters are filled in. what it fills mixes the
     /// file's own values with the decoder's defaults (adr 0003), so callers take only what they can tell apart.
     pub fn probe(&mut self) -> Result<(), String> {
@@ -392,6 +426,21 @@ pub fn rotation(mut m: [i32; 9]) -> (f64, bool) {
         (m[0], m[1]) = (-m[0], -m[1]);
     }
     ((-unsafe { ffi::av_display_rotation_get(m.as_ptr()) }).rem_euclid(360.0), mirror)
+}
+
+/// one sound stream, for a sound file's metadata (`Input::sound`)
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sound {
+    pub codec_name: String,
+    pub sample_rate: u32,
+    pub channels: u32,
+    /// ffmpeg's name for the layout, where the file names one
+    pub layout: Option<String>,
+    /// bits a sample, where the stream states them (pcm by its codec, flac by its header); 0 where it does not
+    pub bits: u32,
+    /// its length in `time_base` units, where it is stated
+    pub duration: Option<i64>,
+    pub time_base: (i64, i64),
 }
 
 /// one audio stream as the container describes it.

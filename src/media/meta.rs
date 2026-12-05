@@ -7,6 +7,7 @@ use super::ff::{self, Input, Sample};
 use super::hap::{self, Tex};
 use super::still::{self, Samples};
 use super::timeline::Timeline;
+use crate::browse;
 use crate::view::Look;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
@@ -55,7 +56,11 @@ impl Meta {
         }
         let file = std::fs::metadata(path).map_err(|e| format!("{path}: {e}"))?;
         let mut input = Input::open(path)?;
-        let video = input.first_video().ok_or_else(|| format!("{path}: no picture in this file"))?;
+        // a sound file by its name, as its cover art comes as a picture; a movie with no picture by its streams
+        let video = match input.first_video() {
+            Some(video) if !browse::is_sound(path) => video,
+            _ => return sound_facts(path, &file, &mut input),
+        };
         let tag = ff::fourcc(video.tag);
         // mkv, a fragmented mp4 and frames that vary are counted by reading the whole file (`clip::stored`)
         let (stored, shown) = clip::stored(path, &input, &video, count)?;
@@ -67,15 +72,8 @@ impl Meta {
         let container = input.color(video.index);
         let audio = input.audio();
 
-        let name = Path::new(path).file_name().map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned());
-        let ext = Path::new(path).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        let modified = file.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok());
-        let place = vec![
-            row("file", format!("{name} · {}", size(file.len())), Tone::Plain),
-            row("modified", modified.map_or_else(|| "not known".to_string(), |d| utc(d.as_secs() as i64)), Tone::Plain),
-            row("path", std::path::absolute(path).map_or_else(|_| path.to_string(), |p| p.display().to_string()), Tone::Plain),
-            row("container", container_name(&input.format_name(), &ext), Tone::Plain),
-        ];
+        let mut place = place_rows(path, &file);
+        place.push(container_row(path, &input));
 
         let n = timeline.frames();
         let mut frames = match n {
@@ -213,13 +211,7 @@ impl Meta {
 fn still_facts(path: &str) -> Result<Meta, String> {
     let file = std::fs::metadata(path).map_err(|e| format!("{path}: {e}"))?;
     let image = still::decode(path)?;
-    let name = Path::new(path).file_name().map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned());
-    let modified = file.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok());
-    let place = vec![
-        row("file", format!("{name} · {}", size(file.len())), Tone::Plain),
-        row("modified", modified.map_or_else(|| "not known".to_string(), |d| utc(d.as_secs() as i64)), Tone::Plain),
-        row("path", std::path::absolute(path).map_or_else(|_| path.to_string(), |p| p.display().to_string()), Tone::Plain),
-    ];
+    let place = place_rows(path, &file);
     let mut picture = vec![row("codec", image.codec, Tone::Plain), row("size", format!("{} × {}", image.width, image.height), Tone::Plain)];
     if let Some(run) = clip::run_of(Path::new(path)) {
         picture.push(row("sequence", format!("{} · {} frames · this file is frame {}", run.name, grouped(run.frames as u64), run.at), Tone::Plain));
@@ -249,6 +241,129 @@ fn still_facts(path: &str) -> Result<Meta, String> {
         _ => row("color", "not read from this kind of file yet. shown as stored", Tone::Assumed),
     });
     Ok(Meta { groups: vec![place, picture] })
+}
+
+/// where a file is and what the system says of it: its name and size, when it was written, its path
+fn place_rows(path: &str, file: &std::fs::Metadata) -> Vec<Row> {
+    let name = Path::new(path).file_name().map_or_else(|| path.to_string(), |n| n.to_string_lossy().into_owned());
+    let modified = file.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok());
+    vec![
+        row("file", format!("{name} · {}", size(file.len())), Tone::Plain),
+        row("modified", modified.map_or_else(|| "not known".to_string(), |d| utc(d.as_secs() as i64)), Tone::Plain),
+        row("path", std::path::absolute(path).map_or_else(|_| path.to_string(), |p| p.display().to_string()), Tone::Plain),
+    ]
+}
+
+fn container_row(path: &str, input: &Input) -> Row {
+    let ext = Path::new(path).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    row("container", container_name(&input.format_name(), &ext), Tone::Plain)
+}
+
+/// a sound file's first sound stream, as its file describes it: what the container states before the probe (its
+/// length), and what the stream's own headers say after it (an mp3's rate and channels are in its frames)
+struct Heard {
+    sound: ff::Sound,
+    /// the length the file states, in the stream's units. without it, ffmpeg's own estimate of the file's length in
+    /// seconds, and whether that came from the bit rate
+    stated: Option<i64>,
+    about: Option<(f64, bool)>,
+    profile: Option<String>,
+}
+
+fn hear(path: &str, input: &mut Input) -> Result<Heard, String> {
+    let stream = input.first_audio().ok_or_else(|| format!("{path}: no picture or sound in this file"))?;
+    let stated = input.sound(stream).duration;
+    input.probe()?;
+    Ok(Heard { sound: input.sound(stream), stated, about: input.length(), profile: input.profile(stream).0 })
+}
+
+impl Heard {
+    /// its exact length, in seconds and, where the container counts in samples, in samples
+    fn exact(&self) -> Option<(f64, Option<i64>)> {
+        let (num, den) = self.sound.time_base;
+        let units = self.stated.filter(|_| num > 0 && den > 0)?;
+        let samples = (num == 1 && den == self.sound.sample_rate as i64).then_some(units);
+        Some((units as f64 * num as f64 / den as f64, samples))
+    }
+
+    /// the duration as the panel says it: to the millisecond with its samples where the file states it, else ffmpeg's
+    /// estimate to the second, labeled
+    fn duration(&self) -> (String, Tone) {
+        match (self.exact(), self.about) {
+            (Some((seconds, Some(n))), _) => (format!("{} · {} samples", clock((seconds * 1000.0).round() as i128), grouped(n as u64)), Tone::Plain),
+            (Some((seconds, None)), _) => (clock((seconds * 1000.0).round() as i128), Tone::Plain),
+            (None, Some((seconds, from_rate))) => {
+                let about = clock((seconds.round() * 1000.0) as i128);
+                (format!("about {}{}", about.trim_end_matches(".000"), if from_rate { ", from the bit rate" } else { ": the file does not state its length" }), Tone::Assumed)
+            }
+            (None, None) => ("not stated in file".to_string(), Tone::Assumed),
+        }
+    }
+
+    /// the codec, with the bits a sample where the stream states them: pcm by its codec, a lossless codec by its header
+    fn codec(&self) -> String {
+        let name = &self.sound.codec_name;
+        if let Some(rest) = name.strip_prefix("pcm_") {
+            let bits: String = rest.chars().skip(1).take_while(char::is_ascii_digit).collect();
+            let kind = match rest.chars().next() {
+                Some('s') => "signed",
+                Some('u') => "unsigned",
+                Some('f') => "float",
+                _ => "",
+            };
+            return if bits.is_empty() || kind.is_empty() { format!("pcm · {rest}") } else { format!("pcm · {bits}-bit {kind}") };
+        }
+        match (self.profile.as_deref(), self.sound.bits) {
+            (_, bits) if bits > 0 && matches!(name.as_str(), "flac" | "alac" | "wavpack" | "tta") => format!("{name} · {bits}-bit"),
+            (Some(profile), _) => format!("{name} · {profile}"),
+            _ => name.clone(),
+        }
+    }
+
+    /// how many channels and how they are laid out, where the file names a layout
+    fn channels(&self) -> (String, Tone) {
+        let n = self.sound.channels;
+        match (&self.sound.layout, n) {
+            (Some(layout), _) => (format!("{n} · {layout}"), Tone::Plain),
+            (None, 1) => ("1 · mono".to_string(), Tone::Plain),
+            (None, 2) => ("2 · no layout named in file. taken as stereo".to_string(), Tone::Assumed),
+            (None, _) => (format!("{n} · no layout named in file. taken as discrete channels"), Tone::Assumed),
+        }
+    }
+}
+
+/// a sound file's facts, or a movie's with no picture: no picture rows, and its length labeled where the file does not
+/// state it. read from its header and first packets, as a video's codec is.
+fn sound_facts(path: &str, file: &std::fs::Metadata, input: &mut Input) -> Result<Meta, String> {
+    let heard = hear(path, input)?;
+    let mut place = place_rows(path, file);
+    place.push(container_row(path, input));
+    let rate = match heard.exact() {
+        Some((seconds, _)) if seconds > 0.0 => row("bit rate", format!("file {}", bit_rate(file.len(), seconds)), Tone::Plain),
+        _ => row("bit rate", "not worked out: the file does not state its length", Tone::Assumed),
+    };
+    let (duration, tone) = heard.duration();
+    let (channels, layout) = heard.channels();
+    let sound = vec![
+        row("codec", heard.codec(), Tone::Plain),
+        row("sample rate", format!("{} Hz", grouped(heard.sound.sample_rate as u64)), Tone::Plain),
+        row("channels", channels, layout),
+        row("duration", duration, tone),
+        rate,
+    ];
+    Ok(Meta { groups: vec![place, sound] })
+}
+
+/// what a played folder's list says of a sound file in place of a clip's size and rate: its length ("0:01:23.456", or
+/// "about 0:01:23" where the file does not state it) and its sample rate ("48 kHz"). from its header and first packets.
+pub fn heard(path: &str) -> Result<(String, String), String> {
+    let heard = hear(path, &mut Input::open(path)?)?;
+    let length = match (heard.exact(), heard.about) {
+        (Some((seconds, _)), _) => clock((seconds * 1000.0).round() as i128),
+        (None, Some((seconds, _))) => format!("about {}", clock((seconds.round() * 1000.0) as i128).trim_end_matches(".000")),
+        (None, None) => "…".to_string(),
+    };
+    Ok((length, format!("{} kHz", decimal(heard.sound.sample_rate as f64 / 1000.0, 3))))
 }
 
 fn bytes(path: &str, s: &Sample) -> Result<Vec<u8>, String> {
@@ -369,19 +484,23 @@ fn rate_row(t: &Timeline) -> Row {
 /// shown frames × the frame duration, or the rate derived. the count of frames is the row above's to give.
 pub(super) fn duration_row(t: &Timeline) -> Row {
     let n = t.frames();
-    let length = |ms: i128| format!("{}:{:02}:{:02}.{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000);
     let (value, tone) = match (t.step(), t.derived()) {
         (Some(step), _) => {
             let units = n as i128 * step as i128 * t.time_base.0 as i128;
             let den = t.time_base.1 as i128;
-            (length((units * 2000 + den) / (2 * den)), Tone::Plain)
+            (clock((units * 2000 + den) / (2 * den)), Tone::Plain)
         }
-        (None, Some(fps)) => (format!("{} · at the rate derived", length((n as f64 * 1000.0 / fps).round() as i128)), Tone::Assumed),
+        (None, Some(fps)) => (format!("{} · at the rate derived", clock((n as f64 * 1000.0 / fps).round() as i128)), Tone::Assumed),
         (None, None) if n == 0 => ("not listed up front in this kind of file".to_string(), Tone::Plain),
         (None, None) if n == 1 => ("none: a still".to_string(), Tone::Plain),
         (None, None) => ("not one length: the frames' lengths vary".to_string(), Tone::Plain),
     };
     row("duration", value, tone)
+}
+
+/// milliseconds as a length: "1:00:03.600"
+fn clock(ms: i128) -> String {
+    format!("{}:{:02}:{:02}.{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
 }
 
 /// a person's name for the container: ffmpeg's name, with the extension to tell quicktime from mp4.
@@ -774,6 +893,161 @@ mod tests {
         let m = Meta { groups: vec![vec![row("a", "1", Tone::Plain), row("b", "2", Tone::Fault)], vec![row("c", "3", Tone::Assumed)]] };
         assert_eq!(m.text(), "a: 1\nb: 2\n\nc: 3\n");
         assert_eq!(m.faults(), 1);
+    }
+
+    /// a wav of silence written by hand: `frames` samples a channel. with a channel mask it is the extensible kind,
+    /// which names its layout; without, the plain kind, which gives only a count
+    fn wav(rate: u32, channels: u16, bits: u16, frames: u32, mask: Option<u32>) -> Vec<u8> {
+        let align = channels * bits / 8;
+        let data = frames * align as u32;
+        let mut fmt = Vec::new();
+        fmt.extend(if mask.is_some() { 0xFFFEu16 } else { 1 }.to_le_bytes());
+        fmt.extend(channels.to_le_bytes());
+        fmt.extend(rate.to_le_bytes());
+        fmt.extend((rate * align as u32).to_le_bytes());
+        fmt.extend(align.to_le_bytes());
+        fmt.extend(bits.to_le_bytes());
+        if let Some(mask) = mask {
+            fmt.extend(22u16.to_le_bytes());
+            fmt.extend(bits.to_le_bytes());
+            fmt.extend(mask.to_le_bytes());
+            // the pcm subformat's guid
+            fmt.extend([1, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71]);
+        }
+        let mut out = b"RIFF".to_vec();
+        out.extend((4 + 8 + fmt.len() as u32 + 8 + data).to_le_bytes());
+        out.extend(b"WAVEfmt ");
+        out.extend((fmt.len() as u32).to_le_bytes());
+        out.extend(fmt);
+        out.extend(b"data");
+        out.extend(data.to_le_bytes());
+        out.resize(out.len() + data as usize, 0);
+        out
+    }
+
+    /// an mp3 of silence written by hand: 48 frames of mpeg-1 layer iii, 128 kb/s, 48 kHz, stereo, 1.152 s. with
+    /// `info`, a first frame with no sound that states the count, as encoders write one; without, nothing states it
+    fn mp3(info: bool) -> Vec<u8> {
+        let frame = || {
+            let mut f = vec![0u8; 384];
+            f[..4].copy_from_slice(&[0xFF, 0xFB, 0x94, 0x00]);
+            f
+        };
+        let mut out = Vec::new();
+        if info {
+            let mut tag = frame();
+            // after the header and the 32 bytes of side information: the tag, its flags (a count of frames), the count
+            tag[36..48].copy_from_slice(&[b'I', b'n', b'f', b'o', 0, 0, 0, 1, 0, 0, 0, 48]);
+            out.extend(tag);
+        }
+        (0..48).for_each(|_| out.extend(frame()));
+        out
+    }
+
+    /// ffmpeg's own program, which the build's ffmpeg comes with, to make what is not written by hand. None, and the
+    /// test says it is skipped, where it is not there.
+    fn ffmpeg() -> Option<PathBuf> {
+        let bin = option_env!("FFMPEG_DIR").map(|dir| Path::new(dir).join("bin").join(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" })).filter(|bin| bin.is_file());
+        if bin.is_none() {
+            eprintln!("skipped: no ffmpeg program beside the build's ffmpeg");
+        }
+        bin
+    }
+
+    use crate::browse::tests::Scratch;
+    use std::path::PathBuf;
+
+    impl Scratch {
+        fn write(&mut self, name: &str, bytes: &[u8]) -> String {
+            let path = self.dir.join(name);
+            std::fs::write(&path, bytes).unwrap();
+            self.made.push((path.clone(), false));
+            path.to_string_lossy().into_owned()
+        }
+
+        /// `name` made by ffmpeg's program with `args` after its input, which is `from` in this folder
+        fn made_by(&mut self, ffmpeg: &Path, from: &str, args: &[&str], name: &str) -> String {
+            let path = self.dir.join(name);
+            let out = std::process::Command::new(ffmpeg).args(["-hide_banner", "-loglevel", "error", "-i"]).arg(self.dir.join(from)).args(args).arg(&path).output().unwrap();
+            if path.exists() {
+                self.made.push((path.clone(), false));
+            }
+            assert!(out.status.success(), "{name}: {}", String::from_utf8_lossy(&out.stderr));
+            path.to_string_lossy().into_owned()
+        }
+    }
+
+    /// a sound file's facts: no picture rows, every value from the file, its exact length with its samples where the
+    /// container counts them, and an estimate labeled where nothing states it
+    #[test]
+    fn a_sound_file_says_what_its_file_says() {
+        let mut s = Scratch::new("sound-meta");
+        let plain = s.write("mix.wav", &wav(48_000, 2, 16, 48_000, None));
+        let m = Meta::read_known(&plain).unwrap();
+        assert_eq!(get(&m, "file"), ("mix.wav · 192 KB · 192,044 bytes", Tone::Plain));
+        assert_eq!(get(&m, "container"), ("wav · .wav", Tone::Plain));
+        assert_eq!(get(&m, "codec"), ("pcm · 16-bit signed", Tone::Plain));
+        assert_eq!(get(&m, "sample rate"), ("48,000 Hz", Tone::Plain));
+        // a plain wav gives a count of channels and no layout
+        assert_eq!(get(&m, "channels"), ("2 · no layout named in file. taken as stereo", Tone::Assumed));
+        assert_eq!(get(&m, "duration"), ("0:00:01.000 · 48,000 samples", Tone::Plain));
+        assert_eq!(get(&m, "bit rate"), ("file 1.54 Mb/s", Tone::Plain));
+        for picture in ["size", "aspect", "frame rate", "frames", "bit depth", "alpha", "color", "range", "audio", "timecode"] {
+            assert!(m.groups.iter().flatten().all(|r| r.label != picture), "a sound file has a {picture} row");
+        }
+        assert_eq!((m.groups.len(), m.faults()), (2, 0));
+
+        let m = Meta::read(&s.write("surround.WAV", &wav(44_100, 6, 24, 22_050, Some(0x3F)))).unwrap();
+        assert_eq!(get(&m, "codec").0, "pcm · 24-bit signed");
+        assert_eq!(get(&m, "sample rate").0, "44,100 Hz");
+        assert_eq!(get(&m, "channels"), ("6 · 5.1", Tone::Plain));
+        assert_eq!(get(&m, "duration"), ("0:00:00.500 · 22,050 samples", Tone::Plain));
+
+        // an mp3 states its length in a first frame that counts the others: exact, though not in samples
+        let m = Meta::read_known(&s.write("stated.mp3", &mp3(true))).unwrap();
+        assert_eq!((get(&m, "codec").0, get(&m, "sample rate").0, get(&m, "channels")), ("mp3", "48,000 Hz", ("2 · stereo", Tone::Plain)));
+        assert_eq!(get(&m, "duration"), ("0:00:01.152", Tone::Plain));
+        assert_eq!(get(&m, "bit rate"), ("file 131 kb/s", Tone::Plain));
+        // without that frame nothing states it: an estimate, labeled, and no bit rate worked out of it
+        let bare = s.write("bare.mp3", &mp3(false));
+        let m = Meta::read_known(&bare).unwrap();
+        assert_eq!(get(&m, "duration"), ("about 0:00:01, from the bit rate", Tone::Assumed));
+        assert_eq!(get(&m, "bit rate").1, Tone::Assumed);
+        assert_eq!(m.faults(), 0);
+
+        // what a played folder's list says in place of size and rate
+        assert_eq!(heard(&plain).unwrap(), ("0:00:01.000".to_string(), "48 kHz".to_string()));
+        assert_eq!(heard(&bare).unwrap(), ("about 0:00:01".to_string(), "48 kHz".to_string()));
+        assert!(heard(&format!("{}/tests/media/hap_64.mov", env!("CARGO_MANIFEST_DIR"))).is_err(), "a video has no sound to say");
+
+        let Some(ffmpeg) = ffmpeg() else { return };
+        let m = Meta::read_known(&s.made_by(&ffmpeg, "mix.wav", &["-c:a", "flac"], "mix.flac")).unwrap();
+        assert_eq!((get(&m, "container").0, get(&m, "codec").0, get(&m, "channels").0), ("flac · .flac", "flac · 16-bit", "2 · stereo"));
+        assert_eq!(get(&m, "duration"), ("0:00:01.000 · 48,000 samples", Tone::Plain));
+        let m = Meta::read_known(&s.made_by(&ffmpeg, "mix.wav", &["-c:a", "aac"], "mix.m4a")).unwrap();
+        assert_eq!((get(&m, "container").0, get(&m, "codec").0, get(&m, "channels").0), ("mpeg-4 · .m4a", "aac · lc", "2 · stereo"));
+        // the edit list leaves out the encoder's priming: the length is the sound's own
+        assert_eq!(get(&m, "duration"), ("0:00:01.000 · 48,000 samples", Tone::Plain));
+        // cover art comes as a picture: the file is a sound file all the same
+        let art = s.made_by(&ffmpeg, "stated.mp3", &["-i", &format!("{}/tests/media/still.jpg", env!("CARGO_MANIFEST_DIR")), "-map", "0", "-map", "1", "-c", "copy", "-disposition:v", "attached_pic"], "art.mp3");
+        assert!(Input::open(&art).unwrap().first_video().is_some(), "the cover art should be a picture stream");
+        assert_eq!(get(&Meta::read_known(&art).unwrap(), "duration"), ("0:00:01.152", Tone::Plain));
+        // a movie with sound and no picture is told by its streams
+        let m = Meta::read_known(&s.made_by(&ffmpeg, "mix.wav", &["-c:a", "pcm_s24le"], "mix.mov")).unwrap();
+        assert_eq!((get(&m, "container").0, get(&m, "codec").0, get(&m, "duration").0), ("quicktime · .mov", "pcm · 24-bit signed", "0:00:01.000 · 48,000 samples"));
+    }
+
+    /// a pcm codec's bits and kind are in its name; another codec gives its profile, a lossless one its depth
+    #[test]
+    fn a_sound_codec_says_its_bits_where_the_stream_states_them() {
+        let said = |codec: &str, bits: u32, profile: Option<&str>| {
+            let sound = ff::Sound { codec_name: codec.into(), sample_rate: 48_000, channels: 2, layout: None, bits, duration: None, time_base: (1, 48_000) };
+            Heard { sound, stated: None, about: None, profile: profile.map(String::from) }.codec()
+        };
+        assert_eq!([said("pcm_s24le", 24, None), said("pcm_f32be", 0, None), said("pcm_u8", 0, None), said("pcm_alaw", 0, None)], ["pcm · 24-bit signed", "pcm · 32-bit float", "pcm · 8-bit unsigned", "pcm · alaw"]);
+        assert_eq!([said("flac", 24, None), said("aac", 0, Some("he-aac")), said("mp3", 0, None), said("aac", 16, None)], ["flac · 24-bit", "aac · he-aac", "mp3", "aac"]);
+        let none = Heard { sound: ff::Sound { codec_name: "mp3".into(), sample_rate: 48_000, channels: 6, layout: None, bits: 0, duration: None, time_base: (1, 14_112_000) }, stated: None, about: None, profile: None };
+        assert_eq!((none.duration(), none.channels().1), (("not stated in file".to_string(), Tone::Assumed), Tone::Assumed));
     }
 
     #[test]
