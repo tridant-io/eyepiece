@@ -159,6 +159,7 @@ pub struct Sound {
 }
 
 impl Sound {
+    #[cfg(test)]
     pub fn seconds(&self) -> f64 {
         self.length.0 as f64 / self.length.1 as f64
     }
@@ -578,10 +579,11 @@ pub fn facts(path: &str) -> Result<Facts, String> {
     }
     let input = Input::open(path)?;
     let Some(video) = input.first_video() else {
-        // a sound: no size, and its frames at the rate for sequences
+        // a sound: no size, its frames at the rate for sequences, and its sample rate where a clip's frame rate is said
         let sound = Clip::open_sound(path, input, sequence_rate())?;
         let frames = sound.timeline.frames();
-        return Ok(Facts { width: 0, height: 0, frames: Some(frames), rate: Some(sound.rate_text()), fps: (frames > 1).then(|| sound.timeline.fps()) });
+        let rate = sound.sound().map(|s| super::meta::khz(s.sample_rate));
+        return Ok(Facts { width: 0, height: 0, frames: Some(frames), rate, fps: (frames > 1).then(|| sound.timeline.fps()) });
     };
     let timeline = stored(path, &input, &video, &Count::Known).ok().map(|(samples, shown)| frames(&video, samples, shown).1);
     let fps = timeline.as_ref().filter(|t| t.frames() > 1).map(Timeline::fps);

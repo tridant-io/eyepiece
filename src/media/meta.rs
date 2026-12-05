@@ -375,16 +375,9 @@ fn sound_facts(path: &str, file: &std::fs::Metadata, input: &mut Input) -> Resul
     Ok(Meta { groups: vec![place, sound] })
 }
 
-/// what a played folder's list says of a sound file in place of a clip's size and rate: its length ("0:01:23.456", or
-/// "about 0:01:23" where the file does not state it) and its sample rate ("48 kHz"). from its header and first packets.
-pub fn heard(path: &str) -> Result<(String, String), String> {
-    let heard = hear(path, &mut Input::open(path)?)?;
-    let length = match (heard.exact(), heard.about) {
-        (Some((seconds, _)), _) => clock((seconds * 1000.0).round() as i128),
-        (None, Some((seconds, _))) => format!("about {}", clock((seconds.round() * 1000.0) as i128).trim_end_matches(".000")),
-        (None, None) => "…".to_string(),
-    };
-    Ok((length, format!("{} kHz", decimal(heard.sound.sample_rate as f64 / 1000.0, 3))))
+/// a sample rate as a played folder's list says it in place of a clip's frame rate: "48 kHz", "44.1 kHz".
+pub fn khz(rate: u32) -> String {
+    format!("{} kHz", decimal(rate as f64 / 1000.0, 3))
 }
 
 fn bytes(path: &str, s: &Sample) -> Result<Vec<u8>, String> {
@@ -1052,9 +1045,7 @@ mod tests {
         assert_eq!(m.faults(), 0);
 
         // what a played folder's list says in place of size and rate
-        assert_eq!(heard(&plain).unwrap(), ("0:00:01.000".to_string(), "48 kHz".to_string()));
-        assert_eq!(heard(&bare).unwrap(), ("about 0:00:01".to_string(), "48 kHz".to_string()));
-        assert!(heard(&format!("{}/tests/media/hap_64.mov", env!("CARGO_MANIFEST_DIR"))).is_err(), "a video has no sound to say");
+        assert_eq!([khz(48_000), khz(44_100), khz(22_050)], ["48 kHz", "44.1 kHz", "22.05 kHz"]);
 
         let Some(ffmpeg) = ffmpeg() else { return };
         let m = Meta::read_known(&s.made_by(&ffmpeg, "mix.wav", &["-c:a", "flac"], "mix.flac")).unwrap();
