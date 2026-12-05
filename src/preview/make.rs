@@ -4,6 +4,7 @@
 
 use super::{Cache, Previews};
 use crate::browse::{self, Volume};
+use crate::sound;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -114,6 +115,32 @@ fn size(w: u32, h: u32) -> (u32, u32) {
     (((w as f64 * scale).round() as u32).max(1), ((h as f64 * scale).round() as u32).max(1))
 }
 
+/// a sound file's one picture, as `small` makes a frame's: its cover, else its waveform, whose peaks are read once
+/// and kept for the player too. a waveform reads the whole file, so it is read on a local disk only, previews asked
+/// for or not (adr 0012). None when it has neither.
+fn sound_card(path: &Path, cache: Option<&Cache>) -> Option<((u32, u32), Vec<u8>)> {
+    let file = path.to_str()?;
+    if let Some((w, h, big)) = sound::cover(file, BOX.0, BOX.1) {
+        return Some(((w, h), shrink(&big, w, h, 1)));
+    }
+    if browse::volume_of(path) == Volume::Network {
+        return None;
+    }
+    let key = std::fs::metadata(path).ok().and_then(|m| Some(Cache::key(path, m.len(), m.modified().ok()?)));
+    let kept = cache.zip(key.as_ref()).and_then(|(cache, key)| cache.get_peaks(key));
+    let peaks = match kept {
+        Some(peaks) => peaks,
+        None => {
+            let peaks = sound::read(file, &AtomicBool::new(false), |_| {}).ok()??;
+            if let (Some(cache), Some(key)) = (cache, &key) {
+                let _ = cache.put_peaks(key, &peaks);
+            }
+            peaks
+        }
+    };
+    Some((BOX, shrink(&sound::poster(&peaks, BOX.0, BOX.1), BOX.0, BOX.1, 1)))
+}
+
 /// a frame of a clip as a small picture: its size, and its pixels, red, green and blue, a byte each. the frame is
 /// drawn at up to `OVER` times that size each way and averaged down. None when the frame cannot be read.
 pub(crate) fn small<R: Reader>(clip: &mut R, frame: usize) -> Option<((u32, u32), Vec<u8>)> {
@@ -206,6 +233,20 @@ fn make<R: Reader>(want: &Want, cache: Option<&Cache>, got: &Sender<Got>, playin
     }
     if !go_on() {
         return false;
+    }
+    // a sound file's card has one picture: the cover it carries, else its waveform (adr 0012)
+    if browse::is_sound(&want.path.to_string_lossy()) {
+        if let Some((small, picture)) = sound_card(&want.path, cache) {
+            if let Some(cache) = cache {
+                let previews = Previews { width: small.0, height: small.1, clip_frames: 1, frames: vec![0], pixels: picture.clone() };
+                if let Err(why) = cache.put(&key, &previews) {
+                    eprintln!("eyepiece: the pictures' cache: {why}");
+                }
+            }
+            answer(1, small, vec![(0, picture)], false);
+        }
+        answer(1, BOX, Vec::new(), true);
+        return true;
     }
     let Some(mut reader) = open(&want.path) else {
         answer(0, (0, 0), Vec::new(), true);

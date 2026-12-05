@@ -10,6 +10,7 @@ use crate::audio::{Audio, Speaker};
 use crate::browse;
 use crate::event::{Event, Key, Mods};
 use crate::folder;
+use crate::listen::{Listen, Waveform};
 use crate::markup::{self, Marks, Placing};
 use crate::media::clip::{self, Clip, Lane, RateFrom};
 use crate::media::copy::{self, Cut};
@@ -69,6 +70,9 @@ pub(crate) struct View {
     hold: Option<folder::Hold>,
     /// how fast a scrub moves through the frames
     pace: Pace,
+    /// a sound file's waveform, once looked for, and how far its read had got when last drawn
+    wave: Option<Waveform>,
+    wave_seen: u32,
 }
 
 /// how far back a scrub's pace is measured: a few refreshes, as a pace between whole frames lands on them unevenly
@@ -136,7 +140,7 @@ impl View {
         // a sequence opened by one of its files opens on that file's frame
         transport.go(clip.first_frame as i64);
         let framing = Framing::new(clip.upright());
-        Ok(View { clip, transport, paint, shown: None, fault: None, late: 0, unshowable: 0, framing, look: Look::default(), probe: None, sound: None, sounding: None, resynced: 0, before_toggle: None, seam_asked: false, seam_change: None, hold: None, pace: Pace::new(hz) })
+        Ok(View { clip, transport, paint, shown: None, fault: None, late: 0, unshowable: 0, framing, look: Look::default(), probe: None, sound: None, sounding: None, resynced: 0, before_toggle: None, seam_asked: false, seam_change: None, hold: None, pace: Pace::new(hz), wave: None, wave_seen: 0 })
     }
 
     /// an image sequence at another rate: the clip's timeline and clock and play's pace together, the frame kept. a
@@ -536,6 +540,9 @@ impl View {
             sound: matches!(self.sound, Some(Some(_))),
             volume: settings.volume,
             muted: settings.mute,
+            // the run's: what plays is the player's, not the clip's
+            meters: settings.meters,
+            heard: None,
             frame: self.transport.frame(),
             frames: self.clip.timeline.frames(),
             held: self.hold.map(|hold| (hold.at(Instant::now()).as_secs_f64(), hold.length.as_secs_f64())),
@@ -631,7 +638,7 @@ impl View {
             Action::Zoom(zoom) => self.framing.set_zoom(*zoom, None, window),
             Action::Pan(by) => self.framing.pan(*by, window),
             Action::Look(look) => self.set_look(*look),
-            Action::Key(..) | Action::GoClip(_) | Action::NewTab | Action::SelectTab(_) | Action::CloseTab(_) | Action::Reload(_) | Action::Open(_) | Action::OpenIn(..) | Action::Reveal(_) | Action::PlayFolder(_) | Action::PlayTree(..) | Action::PlayFiles(_) | Action::BrowsePlayed | Action::ShowInBrowser(_) | Action::Loop(_) | Action::Browse(_) | Action::Shot(_) | Action::Copy(_) | Action::Volume(_) | Action::Mute | Action::Guides(_) | Action::Fullscreen | Action::MoveWindow | Action::Minimize | Action::ToggleMaximize | Action::Close | Action::Settings(_) | Action::OpenUrl(_) => {}
+            Action::Key(..) | Action::GoClip(_) | Action::NewTab | Action::SelectTab(_) | Action::CloseTab(_) | Action::Reload(_) | Action::Open(_) | Action::OpenIn(..) | Action::Reveal(_) | Action::PlayFolder(_) | Action::PlayTree(..) | Action::PlayFiles(_) | Action::BrowsePlayed | Action::ShowInBrowser(_) | Action::Loop(_) | Action::Browse(_) | Action::Shot(_) | Action::Copy(_) | Action::Volume(_) | Action::Mute | Action::Meters | Action::Guides(_) | Action::Fullscreen | Action::MoveWindow | Action::Minimize | Action::ToggleMaximize | Action::Close | Action::Settings(_) | Action::OpenUrl(_) => {}
             Action::Extras(_) | Action::Mark(..) | Action::Marks(..) | Action::ClearMarks | Action::Change(..) | Action::Range(..) | Action::OwnRange(..) | Action::CheckUpdates | Action::StartUpdate | Action::StopUpdate | Action::Save { .. } | Action::StopSaving | Action::CopyNotes(_) => {}
         }
     }
@@ -1988,6 +1995,8 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
     let mut speaker = Speaker::new();
     loudness(&mut speaker, settings);
     let mut speaker_open = false;
+    // what plays now, for the spectrum and the meters
+    let mut listen = Listen::new();
     // the clips play last asked about on a network folder, and until when asking for them again plays them
     let mut asked_folder: Option<(Vec<std::path::PathBuf>, Instant)> = None;
     // a second reader of the clip on screen, for loop analysis
@@ -2436,6 +2445,26 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
         if ui.markup() && tabs.view().is_some_and(|v| v.clip.is_sound()) {
             ui.toggle_markup();
         }
+        // what a sound shows, while it is drawn: a sound file's waveform as its read goes, and what plays now. a file
+        // whose header does not state its length takes the one its waveform counted
+        let mut heard_changed = false;
+        let tab = &mut tabs.all[tabs.up];
+        let listening = !tab.browsing && tab.view.as_ref().is_some_and(|v| v.clip.is_sound() || (settings.meters && matches!(v.sound, Some(Some(_)))));
+        if let (Some(path), Some(v)) = (tab.path.as_deref(), &mut tab.view) {
+            if let Some(wave) = &mut v.wave {
+                heard_changed = wave.poll(&mut v.wave_seen);
+            }
+            if let Some(Waveform::Ready { length, rate, .. }) = v.wave {
+                if heard_changed && v.clip.sound().is_some_and(|sound| !sound.exact) {
+                    v.set_exact_samples(length, rate);
+                }
+            }
+            if listening {
+                // standing still, what was shown falls away, whatever the device is handed
+                listen.update(speaker.scope().filter(|_| v.transport.playing()), path);
+            }
+        }
+        let settling = listening && ui::settling(&listen.now());
         let out = {
             let tab = &tabs.all[tabs.up];
             // a clip on its way: what to say of it once it is slow, and that one is coming at all
@@ -2462,7 +2491,9 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 current: tabs.up,
                 clip: tab.view.as_ref().map(|v| {
                     let (cut, no_replace) = copied(v);
-                    Model { marks: tabs.marks(tab), cut, no_replace, saving: saving.as_ref().map(|s| (s.name.as_str(), s.part())), ..v.model(size, pixel_of(v), settings, facts, &shots_label, (tab.mode, tab.played.is_some())) }
+                    let wave = v.clip.is_sound().then(|| v.wave.as_ref().map_or(Err(ui::NoWave::Reading(0.0)), Waveform::drawn));
+                    let heard = listening.then(|| (wave, listen.now()));
+                    Model { marks: tabs.marks(tab), cut, no_replace, saving: saving.as_ref().map(|s| (s.name.as_str(), s.part())), meters: settings.meters, heard, ..v.model(size, pixel_of(v), settings, facts, &shots_label, (tab.mode, tab.played.is_some())) }
                 }),
                 error: tab.error.as_deref(),
                 opening: opening.as_deref().filter(|_| tab.view.is_none() && tab.error.is_none()),
@@ -2637,6 +2668,7 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                     settings.mute = !settings.mute;
                     loudness(&mut speaker, settings);
                 }
+                Action::Meters => settings.meters = !settings.meters,
                 Action::Browse(on) => tabs.tab().browsing = *on,
                 // as O does, on the folder the tab plays
                 Action::BrowsePlayed => {
@@ -2695,7 +2727,8 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
         }
         // the controls are drawn again when they ask to be: at once while something of theirs is moving, later when
         // a fade is due, and once more after a click so they show what it did
-        let mut again = !out.actions.is_empty();
+        // the waveform read further or arrived, or what plays now is still falling away
+        let mut again = !out.actions.is_empty() || heard_changed || settling;
         ui_due = None;
         let set = {
             let _lock = gpu.locked();
@@ -2847,6 +2880,9 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 if let Some(why) = v.open_sound(path) {
                     toast = say(format!("no sound: {why}"));
                 }
+            }
+            if v.clip.is_sound() && v.wave.is_none() {
+                v.wave = Some(Waveform::start(path, &wake));
             }
         }
         // the output device is opened once, while the first clip with sound stands still, so that the first play

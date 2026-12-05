@@ -65,9 +65,9 @@ pub fn reads_metadata(volume: Volume, entry: &Entry, asked: bool) -> bool {
 /// a card gets a poster and hover previews when its file's data is on the disk, and on a network volume only once the
 /// previews of its folder were asked for (`asked`, adr 0004). making them reads the file, so no file that would have
 /// to be downloaded first gets them, asked or not. asking for a file's metadata does not ask for its pictures. a sound
-/// file has no picture to make them from: its card stays plain.
+/// file's one picture is its cover or its waveform (`preview::make`).
 pub fn makes_pictures(volume: Volume, entry: &Entry, asked: bool) -> bool {
-    (volume != Volume::Network || asked) && !entry.away && is_card(entry) && !browse::is_sound(&entry.name)
+    (volume != Volume::Network || asked) && !entry.away && is_card(entry)
 }
 
 /// how many files making a card's pictures reads at most: a clip's are all in its one file, a sequence's 24 previews
@@ -797,9 +797,9 @@ mod tests {
         assert!(!makes_pictures(Volume::Network, &cloud, true) && !makes_pictures(Volume::Local, &cloud, true));
         // nor of what gets no card
         assert!(!makes_pictures(Volume::Local, &entry(dir, "notes.txt", Kind::Other), true) && !makes_pictures(Volume::Local, &entry(dir, "sub", Kind::Folder), true));
-        // nor of a sound file, which has a card and its metadata but no picture to decode
+        // a sound file's card has its picture, its cover or its waveform, by the same rule
         let sound = entry(dir, "mix.wav", Kind::Clip);
-        assert!(is_card(&sound) && readable(&sound) && !makes_pictures(Volume::Local, &sound, false) && !makes_pictures(Volume::Network, &sound, true));
+        assert!(is_card(&sound) && readable(&sound) && makes_pictures(Volume::Local, &sound, false) && !makes_pictures(Volume::Network, &sound, false));
         // what making them reads: one file for a clip, a file a preview for a sequence
         let long = entry(dir, "l.[0001-0240].exr", Kind::Sequence { first: 1, last: 240, missing: vec![], pad: 4 });
         assert_eq!((files_read(&here), files_read(&run), files_read(&long)), (1, 3, 24));

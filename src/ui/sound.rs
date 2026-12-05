@@ -25,6 +25,7 @@ const RULE: Color32 = Color32::from_rgb(0x2a, 0x2a, 0x2a);
 
 /// what plays now: the spectrum's bands, and a meter an output channel with whether it has clipped since the meters
 /// were last reset, all in dBFS
+#[derive(Clone, Copy)]
 pub struct Now<'a> {
     pub bands: &'a [Level],
     pub meters: &'a [Level],
@@ -33,6 +34,7 @@ pub struct Now<'a> {
 
 /// the whole file's waveform as drawn: a lane a channel, a (min, max) a column from -1 to 1, and the columns a clip
 /// falls in
+#[derive(Clone, Copy)]
 pub struct Wave<'a> {
     pub lanes: &'a [Vec<(f32, f32)>],
     pub clipped: &'a [bool],
@@ -41,6 +43,7 @@ pub struct Wave<'a> {
 }
 
 /// what the waveform's place shows instead, when there is none to draw
+#[derive(Clone, Copy)]
 pub enum NoWave<'a> {
     /// being read: how far, 0 to 1
     Reading(f32),

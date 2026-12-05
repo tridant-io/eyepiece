@@ -2,9 +2,6 @@
 //! spectrum (`Spectrum`, `Bars`) and level meters (`Meters`), read from the device's scope (`audio::Scope`). levels are
 //! in dB against full scale, where a sample of 1.0 is 0 dBFS. nothing here draws in the window.
 
-// the player draws none of it yet
-#![allow(dead_code, unused_imports)]
-
 mod meters;
 mod peaks;
 mod picture;
@@ -15,7 +12,7 @@ mod testfile;
 pub use meters::Meters;
 pub use peaks::{read, Peaks};
 pub use picture::{cover, poster};
-pub use spectrum::{Bars, Spectrum, BANDS};
+pub use spectrum::{Bars, Spectrum, SIZE};
 
 /// the level silence reads as, in place of minus infinity, so a level always falls to somewhere
 pub const FLOOR: f32 = -120.0;

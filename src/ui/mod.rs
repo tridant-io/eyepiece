@@ -14,6 +14,7 @@ mod update;
 mod widgets;
 
 pub use markup::{caption, saved};
+pub use sound::{settling, NoWave, Now, Wave};
 pub use update::{Applying, Updates};
 
 use crate::event::{Key, Mods};
@@ -336,6 +337,11 @@ pub struct Model<'a> {
     pub sound: bool,
     pub volume: f32,
     pub muted: bool,
+    /// the master meters' switch on the bar is on: they stand over a video with sound
+    pub meters: bool,
+    /// what of the sound is drawn: a sound file's waveform (None for a video), and what plays now. None where none
+    /// of it shows
+    pub heard: Option<(Option<Result<Wave<'a>, NoWave<'a>>>, Now<'a>)>,
     /// where screenshots go, as the menu names it
     pub shots_to: &'a str,
     pub extras: Extras,
@@ -421,6 +427,8 @@ pub enum Action {
     OwnRange(usize, usize),
     /// this text to the clipboard
     Copy(String),
+    /// the master meters over a video with sound, on or off
+    Meters,
     /// how loud, 0 to 1; and mute, or sound again
     Volume(f32),
     Mute,
@@ -1263,6 +1271,16 @@ impl Ui {
         let alpha = ui.ctx().animate_bool_with_time(ui.scope_id().with("chrome"), self.shown, FADE);
 
         Self::draw_guides(ui.painter(), model.guides, model.picture, model.shown_size, self.scale);
+        // a sound file's picture keeps clear of the strip and the bar, so it does not move as they come and go
+        match &model.heard {
+            Some((Some(wave), now)) => {
+                let area = Rect::from_min_max(Pos2::new(full.left() + 16.0, full.top() + STRIP + 8.0), Pos2::new(full.right() - 16.0, full.bottom() - bar_height(model) - 8.0));
+                let at = if model.frames > 1 { model.frame as f32 / (model.frames - 1) as f32 } else { 0.0 };
+                sound::picture(ui.painter(), area, wave.clone(), at, now);
+            }
+            Some((None, now)) => sound::over_video(ui.painter(), Rect::from_min_max(full.min, Pos2::new(full.right(), full.bottom() - (bar_height(model) - 1.0) * alpha)), now),
+            None => {}
+        }
         self.markup.marks(ui, model, self.scale, screen.settings.pen_smoothing);
         // what states the view sits under the strip when it is up, as in the design: a fault across the top, then
         // the trim, loop analysis, speed and the look from the left, and the zoom at the right
@@ -1945,6 +1963,13 @@ impl Ui {
                     self.hint(&mute, keys::line(Key::M, keys::NONE));
                     self.volume_rect = rect;
                 }
+                Slot::Meters => {
+                    let meters = icon_button(ui, rect, "meters", Icon::Meters, if model.meters { Lit::Active } else { Lit::No });
+                    if meters.clicked() {
+                        actions.push(Action::Meters);
+                    }
+                    self.hint(&meters, Some((if model.meters { "hide the meters" } else { "show the meters" }.to_string(), String::new())));
+                }
                 Slot::Volume => {
                     if out >= 1.0 {
                         if let Some(to) = widgets::slider(ui, "volume", rect.shrink2(Vec2::new(4.0, 0.0)), if model.muted { 0.0 } else { model.volume }, FG) {
@@ -2456,6 +2481,8 @@ enum Slot {
     Mute,
     /// the volume slider, out of the mute button
     Volume,
+    /// the master meters over a video, on or off
+    Meters,
     Shot,
     Info,
     View,
@@ -2468,7 +2495,8 @@ enum Slot {
 /// (0 to 1), screenshot, metadata and the view, then the buttons that say what they are set to and the trim's. nothing
 /// runs into anything (the lead's rule, 2026-11-26): as far as the room asks, the readout goes, the loop shows its icon
 /// alone, the rate its number, the speed goes while it is 1× and the zoom shows its number; then the speed, the zoom
-/// and the loop go, in that order. the pin, the steps, the icons, the rate and the trim's button always stay.
+/// and the loop go, in that order, then the meters' switch. the pin, the steps, the other icons, the rate and the
+/// trim's button always stay.
 fn bar_row(painter: &egui::Painter, bar: Rect, model: &Model, out: f32) -> (Vec<(Slot, Rect)>, f32, f32) {
     let middle = row_middle(bar, timed(model));
     let narrow = bar.width() < NARROW;
@@ -2490,6 +2518,10 @@ fn bar_row(painter: &egui::Painter, bar: Rect, model: &Model, out: f32) -> (Vec<
     let readout_at = x + 8.0;
     let mut fixed = vec![(Slot::Full, icon)];
     if framed {
+        // a sound file always shows its meters: the switch is a video's
+        if model.sound && !model.sound_only {
+            fixed.push((Slot::Meters, icon));
+        }
         fixed.push((Slot::Mute, icon));
         if out > 0.0 {
             fixed.push((Slot::Volume, (68.0 * out, 16.0)));
@@ -2541,9 +2573,12 @@ fn bar_row(painter: &egui::Painter, bar: Rect, model: &Model, out: f32) -> (Vec<
         }
         texts
     };
-    let fixed_wide: f32 = fixed.iter().map(|(_, (w, _))| w + GAP).sum();
-    let fits = |texts: &Vec<(Menu, Arc<egui::Galley>)>| bar.right() - PAD - fixed_wide - texts.iter().map(|(menu, galley)| wide(*menu, galley) + GAP).sum::<f32>() + GAP >= readout_at;
-    let texts = (0..8).map(&step).find(fits).unwrap_or_else(|| step(7));
+    let fits = |fixed: &[(Slot, (f32, f32))], texts: &Vec<(Menu, Arc<egui::Galley>)>| bar.right() - PAD - fixed.iter().map(|(_, (w, _))| w + GAP).sum::<f32>() - texts.iter().map(|(menu, galley)| wide(*menu, galley) + GAP).sum::<f32>() + GAP >= readout_at;
+    // the meters' switch is the one icon that gives way, last of all, when nothing else is left to
+    if !fits(&fixed, &step(7)) {
+        fixed.retain(|(slot, _)| !matches!(slot, Slot::Meters));
+    }
+    let texts = (0..8).map(&step).find(|texts| fits(&fixed, texts)).unwrap_or_else(|| step(7));
     let mut right = bar.right() - PAD;
     let texts = texts.into_iter().map(|(menu, galley)| ((wide(menu, &galley), TEXT_BUTTON), Slot::Text(menu, galley)));
     for ((w, h), slot) in fixed.into_iter().map(|(slot, size)| (size, slot)).chain(texts) {
@@ -2982,6 +3017,8 @@ pub(super) mod tests {
             sound: false,
             volume: 1.0,
             muted: true,
+            meters: false,
+            heard: None,
             shots_to: "pictures / eyepiece",
             folder: false,
             seam_change: None,
@@ -3414,9 +3451,9 @@ pub(super) mod tests {
     }
 
     /// the bar never runs into itself (the lead's rule, 2026-11-26). with everything on (a sequence at 23.976 set, a
-    /// trim, loop analysis, 2×, sound with its slider out or in), at the smallest window, 640, and narrower, no two of
+    /// trim, loop analysis, 2×, sound with its slider out or in and its meters' switch), at the smallest window, 640, and narrower, no two of
     /// its buttons meet, each is on the bar, and none comes nearer the steps than where the readout starts. the pin,
-    /// the steps, the icons, the rate and the trim's button stay. at 640 the loop gives way to its icon and no more; in
+    /// the steps, the icons, the rate and the trim's button stay, and the meters' switch under 640 alone may go. at 640 the loop gives way to its icon and the zoom to its number, and no more; in
     /// a wide window nothing gives way
     #[test]
     fn the_bar_never_runs_into_itself() {
@@ -3441,10 +3478,12 @@ pub(super) mod tests {
                     assert!(right + GAP >= readout_at, "at {width}, slider {slider}: the buttons from the right reach {}, the steps end at {readout_at}", right + GAP);
                     let has = |menu: Menu| slots.iter().any(|(slot, _)| matches!(slot, Slot::Text(on, _) if *on == menu));
                     assert!(has(Menu::Rate) && has(Menu::Trim), "at {width}, slider {slider}: {:?}", said(&slots));
-                    assert_eq!(slots.iter().filter(|(slot, _)| !matches!(slot, Slot::Text(..))).count(), 10 + (slider > 0.0) as usize, "at {width}, slider {slider}");
+                    let meters = slots.iter().any(|(slot, _)| matches!(slot, Slot::Meters));
+                    assert!(meters || width < 640.0, "at {width}, slider {slider}: the meters' switch gave way");
+                    assert_eq!(slots.iter().filter(|(slot, _)| !matches!(slot, Slot::Text(..))).count(), 10 + meters as usize + (slider > 0.0) as usize, "at {width}, slider {slider}");
                 }
             }
-            assert_eq!(said(&row(640.0, 0.0).1 .0), ["fit 2250%", "2×", "23.976 fps", "", "trim"]);
+            assert_eq!(said(&row(640.0, 0.0).1 .0), ["2250%", "2×", "23.976 fps", "", "trim"]);
             assert_eq!(said(&row(1600.0, 1.0).1 .0), ["fit 2250%", "2×", "23.976 fps set", "analysis 2.0s", "trim"]);
         });
         out.textures_delta.clear();
