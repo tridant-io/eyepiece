@@ -395,7 +395,7 @@ impl Input {
 
     /// after `probe`: the whole file's length in seconds as ffmpeg has it, and whether it was only worked out from the
     /// bit rate, the file stating none.
-    pub fn length(&self) -> Option<(f64, bool)> {
+    pub fn file_length(&self) -> Option<(f64, bool)> {
         unsafe {
             let d = (*self.ctx).duration;
             (d != ffi::AV_NOPTS_VALUE && d > 0).then(|| (d as f64 / ffi::AV_TIME_BASE as f64, (*self.ctx).duration_estimation_method == ffi::AVDurationEstimationMethod::AVFMT_DURATION_FROM_BITRATE))

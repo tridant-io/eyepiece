@@ -4,6 +4,7 @@
 //! both systems draw it alike; nothing here reads sound, it is handed what to draw.
 
 use super::{font, AMBER, DIM, FG, MONO};
+use crate::sound::Level;
 use egui::{Align2, Color32, Painter, Pos2, Rect, Vec2};
 
 /// the meters' scale and the spectrum's, in dBFS: the bottom of each
@@ -22,20 +23,12 @@ const BAR: Color32 = Color32::from_rgba_premultiplied(194, 194, 194, 209); // FG
 const WELL: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1c);
 const RULE: Color32 = Color32::from_rgb(0x2a, 0x2a, 0x2a);
 
-/// one output channel's meter: the level now, the peak held, both in dBFS, and whether it has clipped since it was
-/// last reset
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Meter {
-    pub level: f32,
-    pub held: f32,
-    pub clipped: bool,
-}
-
-/// one band of the spectrum: its level now and its falling peak, in dBFS
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Band {
-    pub level: f32,
-    pub peak: f32,
+/// what plays now: the spectrum's bands, and a meter an output channel with whether it has clipped since the meters
+/// were last reset, all in dBFS
+pub struct Now<'a> {
+    pub bands: &'a [Level],
+    pub meters: &'a [Level],
+    pub clipped: &'a [bool],
 }
 
 /// the whole file's waveform as drawn: a lane a channel, a (min, max) a column from -1 to 1, and the columns a clip
@@ -56,9 +49,9 @@ pub enum NoWave<'a> {
 }
 
 /// a sound tab's whole picture area. `at` is how far it has played, 0 to 1.
-pub fn picture(painter: &Painter, area: Rect, wave: Result<Wave, NoWave>, at: f32, bands: &[Band], meters: &[Meter]) {
+pub fn picture(painter: &Painter, area: Rect, wave: Result<Wave, NoWave>, at: f32, now: &Now) {
     let (left, column) = split_meters(area);
-    meters_column(painter, column, meters);
+    meters_column(painter, column, now);
     painter.line_segment([column.left_top(), column.left_bottom()], (1.0, RULE));
     let (top, under) = (Rect::from_min_max(left.min, Pos2::new(left.max.x, left.min.y + left.height() * 0.56)), Rect::from_min_max(Pos2::new(left.min.x, left.min.y + left.height() * 0.56), left.max));
     match wave {
@@ -75,22 +68,28 @@ pub fn picture(painter: &Painter, area: Rect, wave: Result<Wave, NoWave>, at: f3
         }
     }
     painter.line_segment([under.left_top(), under.right_top()], (1.0, RULE));
-    spectrum(painter, under.shrink2(Vec2::new(10.0, 10.0)), bands);
+    spectrum(painter, under.shrink2(Vec2::new(10.0, 10.0)), now.bands);
 }
 
 /// the meters alone over a video's picture, at its right edge, on a dark ground of their own so the picture under them
 /// does not change what they read
-pub fn over_video(painter: &Painter, area: Rect, meters: &[Meter]) {
+pub fn over_video(painter: &Painter, area: Rect, now: &Now) {
     let (_, column) = split_meters(area.shrink2(Vec2::new(12.0, 12.0)));
     let column = Rect::from_min_max(Pos2::new(column.min.x, column.max.y - column.height().min(220.0)), column.max);
     painter.rect_filled(column, 4.0, super::CHIP);
-    meters_column(painter, column, meters);
+    meters_column(painter, column, now);
 }
 
 /// the area less the meters' column at its right, and that column
 fn split_meters(area: Rect) -> (Rect, Rect) {
     let at = area.max.x - METERS_WIDE.min(area.width() / 3.0);
     (Rect::from_min_max(area.min, Pos2::new(at, area.max.y)), Rect::from_min_max(Pos2::new(at, area.min.y), area.max))
+}
+
+/// whether anything drawn of what plays is still above its scale's floor: while it is, it is falling and the window
+/// draws again; after, a still sound tab draws nothing more
+pub fn settling(now: &Now) -> bool {
+    now.bands.iter().any(|b| b.peak > BAND_FLOOR) || now.meters.iter().any(|m| m.peak > METER_FLOOR)
 }
 
 /// where `db` stands on a scale from `floor` (0) to 0 dBFS (1)
@@ -126,7 +125,7 @@ fn waveform(painter: &Painter, area: Rect, wave: &Wave, at: f32) {
     painter.line_segment([Pos2::new(cut, area.min.y), Pos2::new(cut, area.max.y)], (1.2, Color32::WHITE));
 }
 
-fn spectrum(painter: &Painter, area: Rect, bands: &[Band]) {
+fn spectrum(painter: &Painter, area: Rect, bands: &[Level]) {
     if bands.is_empty() {
         return;
     }
@@ -138,7 +137,7 @@ fn spectrum(painter: &Painter, area: Rect, bands: &[Band]) {
     let high = (area.height() - labels - 4.0).max(0.0);
     for (k, band) in bands.iter().enumerate() {
         let x = area.min.x + k as f32 * (wide + gap);
-        let level = height_of(band.level, BAND_FLOOR) * high;
+        let level = height_of(band.now, BAND_FLOOR) * high;
         painter.rect_filled(Rect::from_min_max(Pos2::new(x, base - level), Pos2::new(x + wide, base)), 0.0, BAR);
         let peak = base - height_of(band.peak, BAND_FLOOR) * high;
         painter.rect_filled(Rect::from_min_max(Pos2::new(x, peak - 2.0), Pos2::new(x + wide, peak - 0.5)), 0.0, FG);
@@ -153,7 +152,8 @@ fn spectrum(painter: &Painter, area: Rect, bands: &[Band]) {
     }
 }
 
-fn meters_column(painter: &Painter, column: Rect, meters: &[Meter]) {
+fn meters_column(painter: &Painter, column: Rect, now: &Now) {
+    let meters = now.meters;
     let inner = column.shrink2(Vec2::new(8.0, 10.0));
     let names = 14.0;
     let (top, bottom) = (inner.min.y + 8.0, inner.max.y - names);
@@ -164,14 +164,14 @@ fn meters_column(painter: &Painter, column: Rect, meters: &[Meter]) {
         let x = inner.min.x + j as f32 * (each + gap);
         let well = Rect::from_min_max(Pos2::new(x, top), Pos2::new(x + each, bottom));
         painter.rect_filled(well, 0.0, WELL);
-        let level = height_of(meter.level, METER_FLOOR) * high;
+        let level = height_of(meter.now, METER_FLOOR) * high;
         painter.rect_filled(Rect::from_min_max(Pos2::new(x, bottom - level), well.max), 0.0, BAR);
-        let held = bottom - height_of(meter.held, METER_FLOOR) * high;
-        if meter.held > METER_FLOOR {
+        let held = bottom - height_of(meter.peak, METER_FLOOR) * high;
+        if meter.peak > METER_FLOOR {
             painter.rect_filled(Rect::from_min_max(Pos2::new(x, held - 1.0), Pos2::new(x + each, held + 0.5)), 0.0, FG);
         }
         // the clip light over each channel: amber once it has clipped, until the meters are reset
-        painter.rect_filled(Rect::from_min_max(Pos2::new(x, top - 7.0), Pos2::new(x + each, top - 3.0)), 0.0, if meter.clipped { AMBER } else { Color32::from_rgb(0x33, 0x33, 0x33) });
+        painter.rect_filled(Rect::from_min_max(Pos2::new(x, top - 7.0), Pos2::new(x + each, top - 3.0)), 0.0, if now.clipped.get(j).copied().unwrap_or(false) { AMBER } else { Color32::from_rgb(0x33, 0x33, 0x33) });
         let name = if meters.len() == 2 { ["L", "R"][j] } else { "" };
         let name = if name.is_empty() { (j + 1).to_string() } else { name.to_string() };
         painter.text(Pos2::new(x + each / 2.0, inner.max.y), Align2::CENTER_BOTTOM, name, font(MONO, 9.5), DIM);

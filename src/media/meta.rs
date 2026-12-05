@@ -274,7 +274,7 @@ fn hear(path: &str, input: &mut Input) -> Result<Heard, String> {
     let stream = input.first_audio().ok_or_else(|| format!("{path}: no picture or sound in this file"))?;
     let stated = input.sound(stream).duration;
     input.probe()?;
-    Ok(Heard { sound: input.sound(stream), stated, about: input.length(), profile: input.profile(stream).0 })
+    Ok(Heard { sound: input.sound(stream), stated, about: input.file_length(), profile: input.profile(stream).0 })
 }
 
 impl Heard {
@@ -1032,9 +1032,10 @@ mod tests {
         assert_eq!((get(&m, "container").0, get(&m, "codec").0, get(&m, "channels").0), ("mpeg-4 · .m4a", "aac · lc", "2 · stereo"));
         // the edit list leaves out the encoder's priming: the length is the sound's own
         assert_eq!(get(&m, "duration"), ("0:00:01.000 · 48,000 samples", Tone::Plain));
-        // cover art comes as a picture: the file is a sound file all the same
+        // cover art comes as a picture stream, which is not the file's picture: the file is a sound file all the same
         let art = s.made_by(&ffmpeg, "stated.mp3", &["-i", &format!("{}/tests/media/still.jpg", env!("CARGO_MANIFEST_DIR")), "-map", "0", "-map", "1", "-c", "copy", "-disposition:v", "attached_pic"], "art.mp3");
-        assert!(Input::open(&art).unwrap().first_video().is_some(), "the cover art should be a picture stream");
+        let input = Input::open(&art).unwrap();
+        assert!(input.streams() == 2 && input.first_video().is_none(), "the cover art should be there and not count as a picture");
         assert_eq!(get(&Meta::read_known(&art).unwrap(), "duration"), ("0:00:01.152", Tone::Plain));
         // a movie with sound and no picture is told by its streams
         let m = Meta::read_known(&s.made_by(&ffmpeg, "mix.wav", &["-c:a", "pcm_s24le"], "mix.mov")).unwrap();
