@@ -1404,8 +1404,8 @@ Write-Host "removing $render"; Remove-Item -LiteralPath $render
 $settings = Join-Path $env:APPDATA 'eyepiece\settings.txt'
 Start-Player (Join-Path $media 'tone48_stereo.mov')
 Assert-Frame 'a clip with sound is open' 0 24
-# the sound button is the second from the right
-Send-Key 0x28; Click-At -55 -32
+# the sound button is the third from the right: on a clip with sound the meters' switch stands between it and fullscreen
+Send-Key 0x28; Click-At -87 -32
 Stop-Player
 $kept = Get-Content -LiteralPath $settings
 Confirm-That 'down turns the volume down a tenth, and a click on the sound button ends the mute' (($kept -contains 'volume = 0.7') -and ($kept -contains 'mute = off')) "the settings say: $($kept -match 'volume|mute')"
