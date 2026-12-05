@@ -43,8 +43,8 @@ Source: "..\dist\eyepiece\*"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{autoprograms}\eyepiece"; Filename: "{app}\eyepiece.exe"
 
-; open with: explorer's "open with" and settings > apps > default apps offer eyepiece for the videos it plays, and it is
-; the default for none of them. windows lets only the user choose a default, so nothing here writes one: no
+; open with: explorer's "open with" and settings > apps > default apps offer eyepiece for the videos and sound files it
+; plays, and it is the default for none of them. windows lets only the user choose a default, so nothing here writes one: no
 ; UserChoice, no extension's own value. the uninstaller takes away what is written here and nothing else, and a key
 ; that may hold other programs' values only once it is empty
 [Registry]
@@ -52,6 +52,10 @@ Name: "{autoprograms}\eyepiece"; Filename: "{app}\eyepiece.exe"
 Root: HKCU; Subkey: "Software\Classes\eyepiece.video"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\eyepiece.video\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\eyepiece.exe,0"
 Root: HKCU; Subkey: "Software\Classes\eyepiece.video\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\eyepiece.exe"" ""%1"""
+; and the type it opens a sound file as
+Root: HKCU; Subkey: "Software\Classes\eyepiece.sound"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\eyepiece.sound\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\eyepiece.exe,0"
+Root: HKCU; Subkey: "Software\Classes\eyepiece.sound\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\eyepiece.exe"" ""%1"""
 ; the program as "open with" names it: the exe carries no name of its own
 Root: HKCU; Subkey: "Software\Classes\Applications\eyepiece.exe"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "eyepiece"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\Applications\eyepiece.exe\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\eyepiece.exe"" ""%1"""
@@ -62,16 +66,21 @@ Root: HKCU; Subkey: "Software\Tridant\eyepiece\Capabilities"; ValueType: string;
 Root: HKCU; Subkey: "Software\Tridant\eyepiece\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "a video review player for video professionals"
 Root: HKCU; Subkey: "Software\Tridant\eyepiece\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\eyepiece.exe,0"
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "eyepiece"; ValueData: "Software\Tridant\eyepiece\Capabilities"; Flags: uninsdeletevalue
-; each video it plays: src\browse's clips, less mxf and avi, which do not play yet
+; each video it plays: src\browse's clips, less mxf and avi, which do not play yet; then each sound file, src\browse's
+; sounds
 #dim Videos[5] {".mov", ".mp4", ".m4v", ".mkv", ".webm"}
+#dim Sounds[15] {".wav", ".w64", ".aif", ".aiff", ".caf", ".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wma", ".ac3", ".eac3", ".dts"}
 #define I
-#sub Video
-Root: HKCU; Subkey: "Software\Classes\{#Videos[I]}"; Flags: uninsdeletekeyifempty
-Root: HKCU; Subkey: "Software\Classes\{#Videos[I]}\OpenWithProgids"; ValueType: string; ValueName: "eyepiece.video"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
-Root: HKCU; Subkey: "Software\Classes\Applications\eyepiece.exe\SupportedTypes"; ValueType: string; ValueName: "{#Videos[I]}"; ValueData: ""
-Root: HKCU; Subkey: "Software\Tridant\eyepiece\Capabilities\FileAssociations"; ValueType: string; ValueName: "{#Videos[I]}"; ValueData: "eyepiece.video"
+#define Ext
+#define Progid
+#sub Type
+Root: HKCU; Subkey: "Software\Classes\{#Ext}"; Flags: uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\{#Ext}\OpenWithProgids"; ValueType: string; ValueName: "{#Progid}"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\Applications\eyepiece.exe\SupportedTypes"; ValueType: string; ValueName: "{#Ext}"; ValueData: ""
+Root: HKCU; Subkey: "Software\Tridant\eyepiece\Capabilities\FileAssociations"; ValueType: string; ValueName: "{#Ext}"; ValueData: "{#Progid}"
 #endsub
-#for {I = 0; I < DimOf(Videos); I++} Video
+#for {I = 0; I < DimOf(Videos); I++} Ext = Videos[I], Progid = "eyepiece.video", Type
+#for {I = 0; I < DimOf(Sounds); I++} Ext = Sounds[I], Progid = "eyepiece.sound", Type
 
 [Run]
 Filename: "{app}\eyepiece.exe"; Description: "{cm:LaunchProgram,eyepiece}"; Flags: nowait postinstall skipifsilent

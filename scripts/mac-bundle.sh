@@ -61,9 +61,10 @@ build)
     [ $size = 512 ] || run "icon$size@2x" sips -z $((size * 2)) $((size * 2)) assets/icon/eyepiece.png --out "$set/icon_${size}x${size}@2x.png"
   done
   run iconutil iconutil -c icns "$set" -o "$r/eyepiece.icns"
-  # finder's open with lists it for the videos it plays (src/browse's clips, less mxf and avi, which do not play yet),
-  # an alternate that never takes the default from quicktime: get info > open with > change all does that. macos 13
-  # may not declare mkv and webm itself, so they are imported, which gives way to a declaration of the system's
+  # finder's open with lists it for the videos it plays (src/browse's clips, less mxf and avi, which do not play yet)
+  # and the sound files (src/browse's sounds), an alternate that never takes the default from quicktime or music: get
+  # info > open with > change all does that. macos 13 may not declare mkv, webm, flac, ogg, opus, w64 and dts itself,
+  # so they are imported, which gives way to a declaration of the system's
   cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -91,6 +92,27 @@ build)
       <string>org.matroska.mkv</string>
       <string>org.webmproject.webm</string>
     </array>
+  </dict><dict>
+    <key>CFBundleTypeName</key><string>sound</string>
+    <key>CFBundleTypeRole</key><string>Viewer</string>
+    <key>LSHandlerRank</key><string>Alternate</string>
+    <key>LSItemContentTypes</key><array>
+      <string>com.microsoft.waveform-audio</string>
+      <string>public.aiff-audio</string>
+      <string>public.aifc-audio</string>
+      <string>com.apple.coreaudio-format</string>
+      <string>public.mp3</string>
+      <string>com.apple.m4a-audio</string>
+      <string>public.aac-audio</string>
+      <string>public.ac3-audio</string>
+      <string>public.enhanced-ac3-audio</string>
+      <string>com.microsoft.windows-media-wma</string>
+      <string>org.xiph.flac</string>
+      <string>org.xiph.ogg-audio</string>
+      <string>org.xiph.opus</string>
+      <string>com.sonicfoundry.wave64</string>
+      <string>com.dts.audio</string>
+    </array>
   </dict></array>
   <key>UTImportedTypeDeclarations</key><array>
     <dict>
@@ -109,6 +131,49 @@ build)
       <key>UTTypeTagSpecification</key><dict>
         <key>public.filename-extension</key><array><string>webm</string></array>
         <key>public.mime-type</key><array><string>video/webm</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>org.xiph.flac</string>
+      <key>UTTypeDescription</key><string>FLAC audio</string>
+      <key>UTTypeConformsTo</key><array><string>public.audio</string></array>
+      <key>UTTypeTagSpecification</key><dict>
+        <key>public.filename-extension</key><array><string>flac</string></array>
+        <key>public.mime-type</key><array><string>audio/flac</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>org.xiph.ogg-audio</string>
+      <key>UTTypeDescription</key><string>Ogg audio</string>
+      <key>UTTypeConformsTo</key><array><string>public.audio</string></array>
+      <key>UTTypeTagSpecification</key><dict>
+        <key>public.filename-extension</key><array><string>ogg</string></array>
+        <key>public.mime-type</key><array><string>audio/ogg</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>org.xiph.opus</string>
+      <key>UTTypeDescription</key><string>Opus audio</string>
+      <key>UTTypeConformsTo</key><array><string>public.audio</string></array>
+      <key>UTTypeTagSpecification</key><dict>
+        <key>public.filename-extension</key><array><string>opus</string></array>
+        <key>public.mime-type</key><array><string>audio/opus</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>com.sonicfoundry.wave64</string>
+      <key>UTTypeDescription</key><string>Wave64 audio</string>
+      <key>UTTypeConformsTo</key><array><string>public.audio</string></array>
+      <key>UTTypeTagSpecification</key><dict>
+        <key>public.filename-extension</key><array><string>w64</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>com.dts.audio</string>
+      <key>UTTypeDescription</key><string>DTS audio</string>
+      <key>UTTypeConformsTo</key><array><string>public.audio</string></array>
+      <key>UTTypeTagSpecification</key><dict>
+        <key>public.filename-extension</key><array><string>dts</string></array>
       </dict>
     </dict>
   </array>
