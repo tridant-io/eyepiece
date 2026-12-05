@@ -1721,7 +1721,7 @@ impl State {
         }
         let cards: Vec<&Entry> = self.nav.cards().collect();
         if cards.is_empty() {
-            say(if self.grid_of.iter().all(|folder| self.nav.listings.contains_key(folder)) { "no video here" } else { "reading…" });
+            say(if self.grid_of.iter().all(|folder| self.nav.listings.contains_key(folder)) { "no video or sound file here" } else { "reading…" });
             return self.want(Vec::new());
         }
         let inner = rect.width() - 28.0;

@@ -22,9 +22,9 @@ download the [latest release](https://github.com/tridant-io/eyepiece/releases/la
 
 eyepiece uses code of [FFmpeg](https://ffmpeg.org) licensed under the [LGPLv2.1](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html), and its source can be downloaded from each release: `eyepiece-ffmpeg-<commit>-source.tar.xz`, with the source of everything built into it.
 
-**Windows:** download `eyepiece-<version>-windows-setup.exe` and run it. it installs for the current user only, with no admin prompt, into `%LOCALAPPDATA%\Programs\eyepiece`, and adds a Start menu entry. uninstall it from Windows Settings > Apps. it adds eyepiece to Explorer's **Open with** for mov, mp4, m4v, mkv and webm files, and makes it the default for none of them: to do that, settings > general > **make eyepiece the default for videos** opens eyepiece's page in Windows' Default apps, where you choose. it updates itself: a newer release shows an **update** button, which says what changed and installs it. it needs 64-bit Windows 11 and a GPU with Direct3D 11.
+**Windows:** download `eyepiece-<version>-windows-setup.exe` and run it. it installs for the current user only, with no admin prompt, into `%LOCALAPPDATA%\Programs\eyepiece`, and adds a Start menu entry. uninstall it from Windows Settings > Apps. it adds eyepiece to Explorer's **Open with** for mov, mp4, m4v, mkv and webm files and for sound files (see [sound files](#sound-files)), and makes it the default for none of them: to do that, settings > general > **make eyepiece the default for videos** opens eyepiece's page in Windows' Default apps, where you choose. it updates itself: a newer release shows an **update** button, which says what changed and installs it. it needs 64-bit Windows 11 and a GPU with Direct3D 11.
 
-**macOS:** download `eyepiece-<version>-macos.dmg`, open it and drag eyepiece to Applications. it is signed with an Apple Developer ID and notarized by Apple, and needs a Mac with Apple silicon and macOS 13 or later. Finder lists it under **Open With** for mov, mp4, m4v, mkv and webm files and leaves the default as it is: to make eyepiece the default for a kind of video, select one in Finder, choose **Get Info**, pick eyepiece under **Open with** and press **Change All**. it does not update itself yet: its **update** button opens the new release, downloaded the same way. this is the first macOS release, and it has been tried on macOS 26 only.
+**macOS:** download `eyepiece-<version>-macos.dmg`, open it and drag eyepiece to Applications. it is signed with an Apple Developer ID and notarized by Apple, and needs a Mac with Apple silicon and macOS 13 or later. Finder lists it under **Open With** for mov, mp4, m4v, mkv and webm files and for sound files, and leaves the default as it is: to make eyepiece the default for a kind of video, select one in Finder, choose **Get Info**, pick eyepiece under **Open with** and press **Change All**. it does not update itself yet: its **update** button opens the new release, downloaded the same way. this is the first macOS release, and it has been tried on macOS 26 only.
 
 ## quick start
 
@@ -123,7 +123,7 @@ click or drag to go to a frame: while playing, play goes on from where you let g
 ![the metadata panel pinned at the top right](docs/images/metadata.png)
 *the metadata panel pinned at the top right*
 
-rest the pointer on the metadata button to read it. click it or press **I** to pin it. it covers the file, codec, size, frames, rate, bit depth, chroma, color, alpha, audio, timecode and key frames. a value the file does not state is dim, with the assumption in use. faults, such as missing frames or a variable rate, are amber.
+rest the pointer on the metadata button to read it. click it or press **I** to pin it. it covers the file, codec, size, frames, rate, bit depth, chroma, color, alpha, audio, timecode and key frames; a sound file's are under [sound files](#sound-files). a value the file does not state is dim, with the assumption in use. faults, such as missing frames or a variable rate, are amber.
 
 a value's text can be selected: drag across it, down several values too, double-click a word or triple-click a whole value. **ctrl+C** then copies the text, unless marks are selected in markup mode, and a click anywhere else or **esc** lets go of it. **copy all**, at the panel's top, copies every row.
 
@@ -143,6 +143,19 @@ a value's text can be selected: drag across it, down several values too, double-
 - **N** or **+** opens a tab, **[** and **]** go round them, **ctrl+W** closes one and **ctrl+shift+T** brings it back.
 - **right-click** a tab for what can be done with it: **reload** reads its file from disk again and keeps the frame, trim, zoom and pan, as a file that changed on disk does; **reveal in explorer** (finder on macOS), a file on a network volume too; **copy path**; **close**; **close others**.
 - **compare versions:** open `wall_v011.mov` and `wall_v012.mov` in two tabs and flip with **[** and **]**. clips of one size and length switch on the same frame, zoom and pan.
+
+---
+
+### sound files
+
+wav, w64, aif, aiff, caf, mp3, flac, m4a, aac, ogg, opus, wma, ac3, eac3 and dts open in a tab of their own, as does a mov, mp4 or mkv with sound and no picture. a cover picture in an mp3 or m4a does not count as a picture.
+
+- **the picture area** shows the whole file's waveform on top, a lane a channel, bright up to the playhead, with any sample at full scale marked in amber; under it the spectrum of what plays, 31 bands of a third of an octave with their peaks falling; and at the right the master meters, a channel each in dBFS, with a held peak and a clip light that stays lit until another file comes up. the waveform is read once in the background and kept in the cache. on a network volume it is not read (the file is read only as it plays), and the spectrum and meters show alone.
+- **time** counts in frames at the rate settings give image sequences, as an assumed rate that the rate button on the bar can change, so trim, loop one, notes and F and G work as for a clip. the time played stands beside the frames.
+- **the metadata panel** gives the codec and bit depth, sample rate, channels and layout, duration (with the sample count where the file states it), bit rate, and the peak, once the waveform is read. a length the file does not state, as in some mp3s, is labeled "about", from the bit rate, until the waveform's read counts it.
+- screenshot, markup, zoom, guides and the view do nothing on a sound tab, and their buttons are not shown. a trim of a sound file cannot be saved yet.
+- **meters over a video:** the meters' button on the bar, beside the sound, puts the master meters at the picture's right edge for a video with sound. it is off at first and remembered. the meters are drawn over the picture and are never in a screenshot.
+- in **the browser** a sound file's card shows its cover, or else its waveform, and the count says "2 videos · 3 sound files". **play folder here** from a sound file plays the folder's sound files; from a video, its videos.
 
 ---
 

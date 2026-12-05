@@ -1437,7 +1437,7 @@ impl Tabs {
             Ok(clips) => clips,
             Err(why) => return Some(why),
         };
-        let none = if clips.deep { "no video in this folder or its subfolders" } else { "no video in this folder" };
+        let none = if clips.deep { "no video or sound file in this folder or its subfolders" } else { "no video or sound file in this folder" };
         let Some(first) = clips.items.first().map(|first| first.to_string_lossy().into_owned()) else { return Some(none.into()) };
         let network = browse::volume_of(folder) == browse::Volume::Network;
         if let Some(ask) = folder::ask(browse::volume_of(folder), clips.items.len(), again, asked) {
