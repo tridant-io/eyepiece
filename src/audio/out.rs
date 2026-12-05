@@ -2,6 +2,7 @@
 //! it hands the device: that count, and when the device says it will be heard, is the clock when a clip has sound.
 
 use super::ring::Ring;
+use super::scope::Scope;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -116,8 +117,9 @@ impl Shared {
     }
 }
 
-/// the device's callback, apart from the device: takes up a new play when there is one, and fills `out` from it.
-fn fill(shared: &Shared, feed: &mut Option<Arc<Feed>>, out: &mut [f32], channels: usize, plays_at: Instant) {
+/// the device's callback, apart from the device: takes up a new play when there is one, fills `out` from it, and
+/// shows `scope` what it gave before the volume is applied.
+fn fill(shared: &Shared, feed: &mut Option<Arc<Feed>>, out: &mut [f32], channels: usize, plays_at: Instant, scope: &Scope) {
     if shared.changed.load(Ordering::Acquire) {
         // if the lock is held, the new play is taken up on the next call
         if let Ok(next) = shared.next.try_lock() {
@@ -129,6 +131,7 @@ fn fill(shared: &Shared, feed: &mut Option<Arc<Feed>>, out: &mut [f32], channels
         Some(feed) => feed.take(out, channels, plays_at),
         None => out.fill(0.0),
     }
+    scope.write(out);
     let gain = f32::from_bits(shared.gain.load(Ordering::Relaxed));
     out.iter_mut().for_each(|s| *s *= gain);
 }
@@ -138,6 +141,7 @@ pub struct Output {
     pub rate: u32,
     pub channels: u16,
     lost: Arc<AtomicBool>,
+    pub scope: Arc<Scope>,
 }
 
 impl Output {
@@ -152,6 +156,8 @@ impl Output {
         }
         let lost = Arc::new(AtomicBool::new(false));
         let theirs = lost.clone();
+        let scope = Arc::new(Scope::new(rate, channels));
+        let shown = scope.clone();
         let mut feed = None;
         let stream = device
             .build_output_stream(
@@ -161,7 +167,7 @@ impl Output {
                     let t = info.timestamp();
                     let now = Instant::now();
                     let plays_at = now.checked_add(t.playback.duration_since(t.callback)).unwrap_or(now);
-                    fill(&shared, &mut feed, out, channels as usize, plays_at);
+                    fill(&shared, &mut feed, out, channels as usize, plays_at, &shown);
                 },
                 move |e: cpal::Error| {
                     // a glitch, or a stream the system moved to a new default device, plays on. anything else is gone
@@ -173,7 +179,7 @@ impl Output {
             )
             .ok()?;
         stream.play().ok()?;
-        Some(Output { _stream: stream, rate, channels, lost })
+        Some(Output { _stream: stream, rate, channels, lost, scope })
     }
 
     /// the device failed or went away: nothing more is heard through this output.
@@ -224,36 +230,56 @@ mod tests {
 
     #[test]
     fn the_callback_plays_the_newest_feed_and_counts_only_sound_until_it_ends() {
-        let shared = Shared::new();
+        let (shared, scope) = (Shared::new(), Scope::new(48_000, 2));
         let (mut feed, mut out, now) = (None, [9.0; 6], Instant::now());
         // nothing to play: silence
-        fill(&shared, &mut feed, &mut out, 2, now);
+        fill(&shared, &mut feed, &mut out, 2, now, &scope);
         assert_eq!(out, [0.0; 6]);
 
         let a = Arc::new(Feed::new(48_000, 2));
         a.ring.push(&[1.0, -1.0, 2.0, -2.0]);
         shared.set_feed(Some(a.clone()));
         shared.set_gain(0.5);
-        fill(&shared, &mut feed, &mut out, 2, now);
+        fill(&shared, &mut feed, &mut out, 2, now, &scope);
         assert_eq!(out, [0.5, -0.5, 1.0, -1.0, 0.0, 0.0]);
         // the decoder is behind: the silence after the sound is not counted, so the clock waits for it
         assert_eq!(a.counted.load(Ordering::Relaxed), 2);
         // once the sound is over, silence counts: the clock runs on to the picture's end
         a.end();
-        fill(&shared, &mut feed, &mut out, 2, now);
+        fill(&shared, &mut feed, &mut out, 2, now, &scope);
         assert_eq!(a.counted.load(Ordering::Relaxed), 5);
 
         let b = Arc::new(Feed::new(48_000, 2));
         b.ring.push(&[3.0; 6]);
         shared.set_feed(Some(b.clone()));
         shared.set_gain(1.0);
-        fill(&shared, &mut feed, &mut out, 2, now);
+        fill(&shared, &mut feed, &mut out, 2, now, &scope);
         assert_eq!(out, [3.0; 6]);
         assert_eq!((a.counted.load(Ordering::Relaxed), b.counted.load(Ordering::Relaxed)), (5, 3));
 
         shared.set_feed(None);
-        fill(&shared, &mut feed, &mut out, 2, now);
+        fill(&shared, &mut feed, &mut out, 2, now, &scope);
         assert_eq!(out, [0.0; 6]);
+    }
+
+    /// the meters show the sound while the player is muted: the scope sees it before the volume
+    #[test]
+    fn the_scope_sees_the_sound_with_the_volume_at_nothing() {
+        let (shared, scope) = (Shared::new(), Scope::new(48_000, 2));
+        let (mut feed, mut out, mut seen) = (None, [9.0; 4], Vec::new());
+        let a = Arc::new(Feed::new(48_000, 2));
+        a.ring.push(&[0.5, -0.5, 0.25, -0.25]);
+        shared.set_feed(Some(a));
+        shared.set_gain(0.0);
+        fill(&shared, &mut feed, &mut out, 2, Instant::now(), &scope);
+        assert_eq!(out, [0.0; 4]);
+        scope.latest(2, &mut seen);
+        assert_eq!(seen, [0.5, -0.5, 0.25, -0.25]);
+        // nothing playing: the device is handed silence, and so is the scope
+        shared.set_feed(None);
+        fill(&shared, &mut feed, &mut out, 2, Instant::now(), &scope);
+        scope.latest(2, &mut seen);
+        assert_eq!(seen, [0.0; 4]);
     }
 
     #[test]

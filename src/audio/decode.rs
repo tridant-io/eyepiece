@@ -14,6 +14,8 @@ const PREROLL: f64 = 0.1;
 
 pub struct Decoder {
     input: Input,
+    /// the file's length in bytes, for `progress`
+    size: f64,
     ctx: *mut ffi::AVCodecContext,
     packet: *mut ffi::AVPacket,
     frame: *mut ffi::AVFrame,
@@ -57,9 +59,7 @@ impl Decoder {
             let codec = CStr::from_ptr(ffi::avcodec_get_name((*par).codec_id)).to_string_lossy().into_owned();
             let info = Info {
                 codec,
-                #[cfg(test)]
                 channels: (*par).ch_layout.nb_channels.max(0) as u16,
-                #[cfg(test)]
                 sample_rate: (*par).sample_rate.max(0) as u32,
             };
             let codec = ffi::avcodec_find_decoder((*par).codec_id);
@@ -78,7 +78,8 @@ impl Decoder {
             }
             let time_base = (*st).time_base.num as f64 / (*st).time_base.den as f64;
             let first = input.first_time(stream);
-            let decoder = Decoder { input, ctx, packet: ffi::av_packet_alloc(), frame: ffi::av_frame_alloc(), stream, time_base, first, swr: ptr::null_mut(), from: (0, 0, 0), rate: 0, channels: 0, drained: false, done: false, wanted: None, drop: 0 };
+            let size = ffi::avio_size((*input.ctx).pb) as f64;
+            let decoder = Decoder { input, size, ctx, packet: ffi::av_packet_alloc(), frame: ffi::av_frame_alloc(), stream, time_base, first, swr: ptr::null_mut(), from: (0, 0, 0), rate: 0, channels: 0, drained: false, done: false, wanted: None, drop: 0 };
             Ok(Some((decoder, info)))
         }
     }
@@ -102,6 +103,12 @@ impl Decoder {
         self.wanted = Some(seconds);
         self.drop = 0;
         Ok(())
+    }
+
+    /// how far through the file reading has come, 0 to 1, by bytes: a sound's length is not known until it is read
+    pub fn progress(&self) -> f32 {
+        let read = unsafe { (*(*self.input.ctx).pb).pos } as f64;
+        if self.size > 0.0 { (read / self.size).clamp(0.0, 1.0) as f32 } else { 0.0 }
     }
 
     /// appends the next of the sound to `out`. false at its end.

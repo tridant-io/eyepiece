@@ -5,10 +5,12 @@
 mod decode;
 mod out;
 mod ring;
+mod scope;
 mod speed;
 
 use crate::media::source::guarded;
-use decode::Decoder;
+pub(crate) use decode::Decoder;
+pub use scope::Scope;
 use out::{Feed, Line, Output, Shared};
 use speed::Speed;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -23,10 +25,8 @@ const START_WITHIN: Duration = Duration::from_millis(250);
 pub struct Info {
     /// ffmpeg's name for the codec
     pub codec: String,
-    // what the stream says of itself, which the tests check the right stream was read by
-    #[cfg(test)]
+    /// what the stream says of itself: the channels and rate it is stored at
     pub channels: u16,
-    #[cfg(test)]
     pub sample_rate: u32,
 }
 
@@ -53,6 +53,12 @@ impl Speaker {
             self.output = Output::open(self.shared.clone());
         }
         self.output.as_ref().map(|o| o.line(&self.shared))
+    }
+
+    /// what the device is being handed now, for the meters and the spectrum. None until the device is opened, and
+    /// once it is lost, when what the scope holds is stale.
+    pub fn scope(&self) -> Option<&Scope> {
+        self.output.as_ref().filter(|o| !o.lost()).map(|o| &*o.scope)
     }
 
     /// 0 to 1
