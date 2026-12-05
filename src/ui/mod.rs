@@ -289,6 +289,9 @@ pub struct Model<'a> {
     pub cut: Option<Result<&'a Cut, &'a str>>,
     /// a numbered run of stills: there is no copy of one to make yet, and its rate can be chosen
     pub sequence: bool,
+    /// a sound file: no picture, so none of what looks at one (screenshot, zoom, the view menu). its rate can be
+    /// chosen, as a sequence's can
+    pub sound_only: bool,
     /// where the clip's rate comes from, and a sequence's rate as its files state it, when they do
     pub rate_from: RateFrom,
     pub own_rate: Option<(i64, i64)>,
@@ -2029,7 +2032,7 @@ impl Ui {
                     let (name, icon, tip) = match menu {
                         Menu::Zoom => ("zoom", None, keys::line(Key::Digit0, keys::NONE)),
                         Menu::Speed => ("speed", None, keys::line(Key::Minus, keys::SHIFT)),
-                        Menu::Rate => ("rate", None, Some(("this sequence's frame rate".to_string(), String::new()))),
+                        Menu::Rate => ("rate", None, Some((format!("this {}'s frame rate", if model.sound_only { "file" } else { "sequence" }), String::new()))),
                         _ => ("loop", Some(Icon::Loop), keys::named(Key::R, keys::NONE)),
                     };
                     let button = text_button(ui, rect, name, icon, galley, if self.menu == Some(menu) { Lit::Open } else { Lit::No });
@@ -2492,7 +2495,12 @@ fn bar_row(painter: &egui::Painter, bar: Rect, model: &Model, out: f32) -> (Vec<
             fixed.push((Slot::Volume, (68.0 * out, 16.0)));
         }
     }
-    fixed.extend([(Slot::Shot, icon), (Slot::Info, icon), (Slot::View, icon)]);
+    // a sound has no picture to take or to look at another way
+    if model.sound_only {
+        fixed.push((Slot::Info, icon));
+    } else {
+        fixed.extend([(Slot::Shot, icon), (Slot::Info, icon), (Slot::View, icon)]);
+    }
     let text = |words: Vec<(String, Color32)>| {
         let mut job = LayoutJob::default();
         for (words, color) in words {
@@ -2512,16 +2520,17 @@ fn bar_row(painter: &egui::Painter, bar: Rect, model: &Model, out: f32) -> (Vec<
         (None, Loop::All) => (if narrow { "all" } else { "loop all" }).to_string(),
     };
     // what the buttons that say what they are set to say at each step of giving way, without those that have gone.
-    // a still has the zoom alone, and a held one the loop too; the rate is an image sequence's alone
+    // a still has the zoom alone, and a held one the loop too; the rate is an image sequence's and a sound's alone,
+    // and a sound has no zoom
     let step = |step: usize| {
         let mut texts = Vec::new();
-        if step < 6 {
+        if step < 6 && !model.sound_only {
             texts.push((Menu::Zoom, text(plain(if step >= 4 { model.zoom_label.trim_start_matches("fit ") } else { model.zoom_label.as_str() }))));
         }
         if framed && step < 5 && !(step >= 3 && model.speed == 1.0) {
             texts.push((Menu::Speed, text(plain(&speed))));
         }
-        if model.sequence {
+        if model.sequence || model.sound_only {
             texts.push((Menu::Rate, text(rate_button(model, narrow || step >= 2))));
         }
         if timed && step < 7 {
@@ -2947,6 +2956,7 @@ pub(super) mod tests {
             trim: (None, None),
             cut: None,
             sequence: false,
+            sound_only: false,
             rate_from: RateFrom::File,
             own_rate: None,
             no_replace: None,

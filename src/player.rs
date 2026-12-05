@@ -36,8 +36,8 @@ use std::time::{Duration, Instant};
 pub(crate) struct View {
     pub(crate) clip: Clip,
     pub(crate) transport: Transport,
-    /// its shader, and the frame that is in it
-    paint: Paint,
+    /// its shader, and the frame that is in it. a sound has none
+    paint: Option<Paint>,
     /// the frame that is in the painter now
     shown: Option<usize>,
     /// why the current frame cannot be shown, if it cannot
@@ -131,7 +131,7 @@ impl View {
     pub(crate) fn new(gpu: &Gpu, mut clip: Clip, hz: f64) -> Result<View, String> {
         // a clip ffmpeg decodes starts here, now that there is a device for a hardware decoder to write into
         clip.start(Some(gpu.hardware()))?;
-        let paint = Paint::new(gpu, &clip)?;
+        let paint = if clip.is_sound() { None } else { Some(Paint::new(gpu, &clip)?) };
         let mut transport = Transport::new(clip.timeline.frames(), clip.timeline.fps(), hz).with_starts(clip.timeline.starts());
         // a sequence opened by one of its files opens on that file's frame
         transport.go(clip.first_frame as i64);
@@ -139,10 +139,22 @@ impl View {
         Ok(View { clip, transport, paint, shown: None, fault: None, late: 0, unshowable: 0, framing, look: Look::default(), probe: None, sound: None, sounding: None, resynced: 0, before_toggle: None, seam_asked: false, seam_change: None, hold: None, pace: Pace::new(hz) })
     }
 
-    /// an image sequence at another rate: the clip's timeline and clock and play's pace together, the frame kept.
+    /// an image sequence at another rate: the clip's timeline and clock and play's pace together, the frame kept. a
+    /// sound's frames are counted again at it, and the frame on screen and the trim keep their times.
     fn set_rate(&mut self, rate: (i64, i64), from: RateFrom) {
         self.clip.set_rate(rate, from);
-        self.transport.set_fps(self.clip.timeline.fps());
+        if self.clip.is_sound() {
+            self.transport.set_frames(self.clip.timeline.frames(), self.clip.timeline.fps());
+        } else {
+            self.transport.set_fps(self.clip.timeline.fps());
+        }
+    }
+
+    /// a sound's exact length, once its samples have all been counted (`Clip::set_exact_samples`): its timeline and
+    /// play's count of frames together, the frame on screen and the trim kept where they are.
+    pub(crate) fn set_exact_samples(&mut self, samples: u64, rate: u32) {
+        self.clip.set_exact_samples(samples, rate);
+        self.transport.set_frames(self.clip.timeline.frames(), self.clip.timeline.fps());
     }
 
     /// whether play runs: through the clip's frames, or through a held still's hold.
@@ -244,13 +256,17 @@ impl View {
             Lane::Hap(hap) => hap.source.want(want),
             Lane::Video(video) => video.source.want(want),
             Lane::Stills(stills) => stills.source.want(want),
-            Lane::Waiting(_) => {}
+            Lane::Waiting(_) | Lane::Sound(_) => {}
         }
         if self.shown == Some(frame) {
             return false;
         }
-        // the frame, into the painter. Ok(false) while it is still on its way
-        let loaded = self.paint.put(gpu, &self.clip, frame, patience);
+        // the frame, into the painter. Ok(false) while it is still on its way. a sound has nothing to wait for: its
+        // frame is shown as soon as it is asked for
+        let loaded = match &mut self.paint {
+            Some(paint) => paint.put(gpu, &self.clip, frame, patience),
+            None => Ok(true),
+        };
         match loaded {
             // standing still, the frame asked for moves faster than frames are read only in a scrub: the ready frame
             // nearest it shows meanwhile, so the picture follows the pointer. the asked-for frame takes its place
@@ -260,9 +276,9 @@ impl View {
                     Lane::Hap(hap) => hap.source.nearer_ready(frame, self.shown),
                     Lane::Video(video) => video.source.nearer_ready(frame, self.shown),
                     Lane::Stills(stills) => stills.source.nearer_ready(frame, self.shown),
-                    Lane::Waiting(_) => None,
+                    Lane::Waiting(_) | Lane::Sound(_) => None,
                 };
-                match near.map(|near| (near, self.paint.put(gpu, &self.clip, near, Duration::ZERO))) {
+                match near.zip(self.paint.as_mut()).map(|(near, paint)| (near, paint.put(gpu, &self.clip, near, Duration::ZERO))) {
                     Some((near, Ok(true))) => {
                         self.shown = Some(near);
                         true
@@ -287,7 +303,7 @@ impl View {
 
     /// true when there is a frame to draw.
     fn drawable(&self) -> bool {
-        self.fault.is_none() && self.paint.ready()
+        self.fault.is_none() && self.paint.as_ref().is_some_and(Paint::ready)
     }
 
     fn size(&self) -> (usize, usize) {
@@ -322,7 +338,9 @@ impl View {
             Channel::Alpha => 4.0,
         };
         let shown = look.shown(self.size());
-        self.paint.draw(gpu, rect, (shown.0 as f32, shown.1 as f32), Some((to_source, to_source_add, channel)));
+        if let Some(paint) = &self.paint {
+            paint.draw(gpu, rect, (shown.0 as f32, shown.1 as f32), Some((to_source, to_source_add, channel)));
+        }
     }
 
     /// the frame in the painter, drawn `w` x `h` into a picture of our own and read back (`Gpu::read_pixels`): the
@@ -358,13 +376,15 @@ impl View {
             Lane::Hap(hap) => matches!(hap.tex, Tex::Bc3 | Tex::Bc7),
             Lane::Stills(_) => true,
             Lane::Video(video) => video.layout.alpha,
-            Lane::Waiting(_) => false,
+            Lane::Waiting(_) | Lane::Sound(_) => false,
         }
     }
 
     /// how chroma planes smaller than the picture are brought up to it, as the settings have it.
     fn set_chroma(&mut self, chroma: settings::Chroma) {
-        self.paint.set_bilinear(chroma == settings::Chroma::Bilinear);
+        if let Some(paint) = &mut self.paint {
+            paint.set_bilinear(chroma == settings::Chroma::Bilinear);
+        }
     }
 
     /// that, in the metadata panel's words, and whether where the samples sit is the usual place and not the file's
@@ -393,13 +413,15 @@ impl View {
             Lane::Hap(_) => "blocks to the gpu as stored",
             Lane::Video(video) if video.layout.hardware => "hardware, drawn from the decoder's own surface",
             Lane::Video(_) | Lane::Stills(_) | Lane::Waiting(_) => "software",
+            // no picture to decode: the panel has no row for it
+            Lane::Sound(_) => "",
         }
     }
 
     /// bits a sample: the top of the scale pixel values are given on.
     fn depth(&self) -> u32 {
         match &self.clip.lane {
-            Lane::Hap(_) | Lane::Waiting(_) => 8,
+            Lane::Hap(_) | Lane::Waiting(_) | Lane::Sound(_) => 8,
             // exr's linear light is given on a scale of 16 bits
             Lane::Stills(stills) if stills.samples == Samples::F32 => 16,
             Lane::Stills(stills) => stills.bits,
@@ -419,7 +441,8 @@ impl View {
         let (Some((frame, pixel)), true) = (wanted, self.drawable()) else { return false };
         let _lock = gpu.locked();
         let size = (self.clip.width as f32, self.clip.height as f32);
-        let read = gpu.read_pixels(1, 1, |gpu| self.paint.draw(gpu, (-(pixel.0 as f32), -(pixel.1 as f32), size.0, size.1), size, None));
+        let Some(paint) = &self.paint else { return false };
+        let read = gpu.read_pixels(1, 1, |gpu| paint.draw(gpu, (-(pixel.0 as f32), -(pixel.1 as f32), size.0, size.1), size, None));
         let Ok(read) = read else { return false };
         let top = ((1u32 << self.depth()) - 1) as f32;
         self.probe = Some((frame, pixel, [0, 1, 2].map(|i| (read[i] as f32 / 65535.0 * top).round() as u32)));
@@ -440,6 +463,11 @@ impl View {
         let arrow = matches!(key, Key::Left | Key::Right | Key::Up | Key::Down);
         // control and alt make another command of a key; the ones built so far are alt with the arrows
         if mods.ctrl || (mods.alt && !arrow) {
+            return false;
+        }
+        // a sound has no picture to pan, zoom or turn
+        let looks = mods.alt || matches!((key, mods.shift), (Key::Minus | Key::Equals, false) | (Key::H | Key::V | Key::Q | Key::Digit0 | Key::Digit1 | Key::Digit2, _));
+        if looks && self.clip.is_sound() {
             return false;
         }
         let last = self.clip.timeline.frames() as i64 - 1;
@@ -531,6 +559,7 @@ impl View {
             saving: None,
             copy_notes: settings.copy_notes,
             sequence: matches!(self.clip.lane, Lane::Stills(_)) && self.clip.timeline.frames() > 1,
+            sound_only: self.clip.is_sound(),
             rate_from: self.clip.rate_from,
             own_rate: self.clip.own_rate,
             speed: self.transport.speed(),
@@ -548,7 +577,8 @@ impl View {
             shown_size: self.turned().shown(self.size()),
             look: self.look,
             turned: self.turned(),
-            guides: guides(settings),
+            // a sound has no picture to lay them over
+            guides: if self.clip.is_sound() { Guides { grid: false, center: false, ..guides(settings) } } else { guides(settings) },
             extras: Extras { caption: settings.screenshot_caption, guides: settings.screenshot_guides, markup: settings.screenshot_markup },
             // the tab's, not the clip's: `play` fills them in
             marks: None,
@@ -612,7 +642,7 @@ impl View {
         let decoded = match &c.lane {
             Lane::Video(video) if video.layout.hardware => ", hardware",
             Lane::Video(_) => ", software",
-            Lane::Hap(_) | Lane::Stills(_) | Lane::Waiting(_) => "",
+            Lane::Hap(_) | Lane::Stills(_) | Lane::Waiting(_) | Lane::Sound(_) => "",
         };
         // what went wrong stays in the title: late refreshes, frames that could not be shown, and the one on screen
         let mut state = String::new();
@@ -651,7 +681,7 @@ impl View {
             state += &format!(" · {look}");
         }
         for (on, name) in [(settings.grid, "grid"), (settings.center, "center")] {
-            if on {
+            if on && !c.is_sound() {
                 state += &format!(" · {name}");
             }
         }
@@ -662,7 +692,13 @@ impl View {
             state += &format!(" · x {x} y {y} · {r} {g} {b}");
         }
         state += tab.1;
-        format!("{} · {} / {} · {} × {} · {}{decoded} · {}{state}", c.name, self.transport.frame() + settings.first_frame, c.timeline.frames(), c.width, c.height, c.codec, c.rate_text())
+        // a sound has no size: its rate and channels in its place, and a length its file does not state is said to be
+        // an estimate
+        let what = match c.sound() {
+            Some(sound) => format!("{} kHz · {} ch · {}{}", sound.sample_rate as f64 / 1000.0, sound.channels, c.codec, if sound.exact { "" } else { " · length estimated" }),
+            None => format!("{} × {} · {}{decoded}", c.width, c.height, c.codec),
+        };
+        format!("{} · {} / {} · {what} · {}{state}", c.name, self.transport.frame() + settings.first_frame, c.timeline.frames(), c.rate_text())
     }
 }
 
@@ -1032,6 +1068,10 @@ fn start_saving(saving: &mut Option<Saving>, tab: &Tab, (trim, sound, replace): 
     if matches!(v.clip.lane, Lane::Stills(_)) {
         return Some("image sequences are not saved yet".into());
     }
+    // a copy is cut at the picture's key frames (`copy::plan`): a sound has none
+    if v.clip.is_sound() {
+        return Some("a trim of a sound file cannot be saved yet".into());
+    }
     let kept = trimmed(v).filter(|_| trim);
     let frames = kept.unwrap_or((0, v.clip.timeline.frames().saturating_sub(1)));
     *saving = Some(Saving::start(save::Ask { path: path.into(), frames, trim: kept.is_some(), sound, replace, notes }, wake.clone()));
@@ -1240,16 +1280,17 @@ impl Tabs {
         self.noted.get(tab.notes.as_ref()?).map(|noted| &noted.marks)
     }
 
-    /// the clip on screen with its marks, when a clip is what is on screen.
+    /// the clip on screen with its marks, when a clip with a picture is what is on screen: a sound has no frame to
+    /// take a screenshot of.
     fn marked(&self) -> Option<(&View, Option<&Marks>)> {
         let tab = &self.all[self.up];
-        Some((tab.view.as_ref().filter(|_| !tab.browsing())?, self.marks(tab)))
+        Some((tab.view.as_ref().filter(|v| !tab.browsing() && !v.clip.is_sound())?, self.marks(tab)))
     }
 
-    /// the marks of the clip on screen, to draw on or take off, and the clip.
+    /// the marks of the clip on screen, to draw on or take off, and the clip. a sound has no picture to mark.
     fn marking(&mut self) -> Option<(&mut Marks, &View)> {
         let tab = &self.all[self.up];
-        let view = tab.view.as_ref().filter(|_| !tab.browsing())?;
+        let view = tab.view.as_ref().filter(|v| !tab.browsing() && !v.clip.is_sound())?;
         Some((&mut self.noted.get_mut(tab.notes.as_ref()?)?.marks, view))
     }
 
@@ -1413,7 +1454,8 @@ impl Tabs {
         if done {
             played.reading = None;
             // the last of the biggest, from the end: the first of them in name order
-            if let Some(size) = played.facts.iter().flatten().flatten().map(|f| (f.width, f.height)).rev().max_by_key(|(w, h)| w * h) {
+            // (a sound has no size: a folder of sounds alone leaves the window as it is)
+            if let Some(size) = played.facts.iter().flatten().flatten().map(|f| (f.width, f.height)).filter(|(w, h)| w * h > 0).rev().max_by_key(|(w, h)| w * h) {
                 window::fit(window, window::client_for(size));
             }
         }
@@ -1601,8 +1643,9 @@ impl Tabs {
         let goes_on = matches!(coming.why, Why::Stepped | Why::Changed | Why::Reloaded) && tab.view.as_ref().is_some_and(View::playing);
         if coming.why == Why::Opened {
             tab.played = coming.played.take();
-            // a folder's window is sized when its headers are read; where they are not read, to its first clip
-            if tab.played.as_ref().is_none_or(|played| !played.local) {
+            // a folder's window is sized when its headers are read; where they are not read, to its first clip. a sound
+            // has no size, and leaves the window as it is
+            if tab.played.as_ref().is_none_or(|played| !played.local) && !view.clip.is_sound() {
                 window::fit(window, window::client_for(view.clip.upright()));
             }
             tab.mode = opening_mode(tab.played.is_some(), settings);
@@ -1611,7 +1654,7 @@ impl Tabs {
             played.at = coming.item;
         }
         // a still of a folder played with its stills is held for a time, its clock started only now that it is up
-        if tab.played.as_ref().is_some_and(|played| played.holds) && view.clip.timeline.frames() == 1 {
+        if tab.played.as_ref().is_some_and(|played| played.holds) && view.clip.timeline.frames() == 1 && !view.clip.is_sound() {
             view.hold = Some(folder::Hold::new(Duration::from_secs_f32(settings.still_seconds)));
         }
         if coming.play || goes_on {
@@ -2231,9 +2274,9 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                             shoot(v, marks, &gpu, if mods.shift { Shot::View } else { Shot::Frame }, settings, scale, &wake);
                         }
                     }
-                    // markup mode, over a clip: play stops for it
+                    // markup mode, over a clip with a picture: play stops for it
                     Key::E => {
-                        if let Some(v) = tabs.view() {
+                        if let Some(v) = tabs.view().filter(|v| !v.clip.is_sound()) {
                             if !ui.markup() {
                                 v.set_playing(false);
                             }
@@ -2253,6 +2296,8 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                         window::set_fullscreen(window, fullscreen, mods.shift);
                     }
                     Key::T => ui.toggle_timecode(),
+                    // the guides are over a picture: a sound has none
+                    Key::D | Key::C if tabs.view().is_some_and(|v| v.clip.is_sound()) => {}
                     Key::D => settings.grid = !settings.grid,
                     Key::C => settings.center = !settings.center,
                     Key::R => {
@@ -2268,9 +2313,10 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                         };
                         tab.set_mode(mode, settings);
                     }
-                    // a still has no end and start to play into each other
+                    // a still has no end and start to play into each other, and a sound's would be silent: its sound
+                    // is off in loop analysis
                     _ => {
-                        if let Some(v) = tabs.view().filter(|v| v.clip.timeline.frames() > 1) {
+                        if let Some(v) = tabs.view().filter(|v| v.clip.timeline.frames() > 1 && !v.clip.is_sound()) {
                             v.transport.set_seam(v.transport.seam().is_none().then_some(settings.loop_analysis_seconds as f64));
                         }
                     }
@@ -2291,7 +2337,7 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 Event::Wheel { notches, .. } if ui.wheel(notches) => {}
                 // with shift, one stop of zoom a notch, about the pointer: away from the user is in
                 Event::Wheel { notches, mods } if mods.shift => {
-                    if let Some(v) = tabs.view() {
+                    if let Some(v) = tabs.view().filter(|v| !v.clip.is_sound()) {
                         (0..notches.abs()).for_each(|_| v.framing.step(notches.signum(), pointer, size));
                         ui.view_changed();
                     }
@@ -2380,6 +2426,10 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
             };
         }
         let saving_line = saving.as_ref().map(|s| format!("saving {} · {}%", s.name, (s.part() * 100.0).floor()));
+        // markup mode draws on a picture: a sound coming up ends it
+        if ui.markup() && tabs.view().is_some_and(|v| v.clip.is_sound()) {
+            ui.toggle_markup();
+        }
         let out = {
             let tab = &tabs.all[tabs.up];
             // a clip on its way: what to say of it once it is slow, and that one is coming at all
@@ -2422,7 +2472,8 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                             let facts = facts.as_ref().and_then(|f| f.as_ref().ok());
                             ListItem {
                                 name,
-                                size: facts.map(|f| (f.width, f.height)),
+                                // a sound has none
+                                size: facts.filter(|f| f.width > 0).map(|f| (f.width, f.height)),
                                 rate: facts.and_then(|f| f.rate.as_deref()),
                                 frames: facts.and_then(|f| f.frames),
                                 odd_size: facts.zip(first).is_some_and(|(f, first)| f.other_size(first)),
@@ -2455,9 +2506,10 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
         if let Some(text) = &out.copied {
             window::copy_text(text);
         }
-        // the trim's menu is open: how a copy of the trim is cut is read off this thread, once for its file and frames
+        // the trim's menu is open: how a copy of the trim is cut is read off this thread, once for its file and frames.
+        // a sound's is not cut yet
         let tab = tabs.tab();
-        if let (true, Some(path), Some(frames)) = (out.trim_menu, tab.path.clone(), tab.view.as_ref().and_then(trimmed)) {
+        if let (true, Some(path), Some(frames)) = (out.trim_menu, tab.path.clone(), tab.view.as_ref().filter(|v| !v.clip.is_sound()).and_then(trimmed)) {
             if planned.as_ref().is_none_or(|(of, asked, _)| (of, asked) != (&path, &frames)) {
                 planned = Some((path.clone(), frames, plan_off(path, frames, &wake)));
             }
@@ -2704,7 +2756,8 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
             // a clip that is another one now (a new tab up, a file opened or changed on disk) is let go first, and
             // the timebar's pictures with it: nothing is answered from the clip that was. a clip counts once its first
             // frame is up, and then its timebar strip is made: behind everything else, and not of a clip of one frame
-            let up = tabs.tab().path.clone().filter(|_| tabs.tab().view.as_ref().is_some_and(|v| v.shown.is_some()));
+            // a sound has no pictures to read
+            let up = tabs.tab().path.clone().filter(|_| tabs.tab().view.as_ref().is_some_and(|v| v.shown.is_some() && !v.clip.is_sound()));
             let plays = tabs.view().is_some_and(|v| v.transport.playing());
             let asking = up.clone().zip(out.hovered.map(|frame| (frame, out.exact, plays)));
             if up != time_of {
@@ -3181,7 +3234,7 @@ mod tests {
             };
             let mut reads = Vec::new();
             for bilinear in [true, false] {
-                view.paint.set_bilinear(bilinear);
+                view.set_chroma(if bilinear { settings::Chroma::Bilinear } else { settings::Chroma::Nearest });
                 let read = view.read(&gpu, 64, 64).expect("the frame");
                 let worst = (0..64 * 64).flat_map(|i| (0..3).map(move |channel| (i, channel))).map(|(i, channel)| (read[i * 4 + channel] as f32 / 65535.0 - wanted(i % 64, i / 64, bilinear)[channel]).abs()).fold(0.0, f32::max);
                 assert!(worst < 1.0 / 255.0, "{name}, blended {bilinear}: the worst sample is {:.2} code values of 8 bits off", worst * 255.0);
@@ -3192,6 +3245,31 @@ mod tests {
             let nearest = Settings { chroma: settings::Chroma::Nearest, ..Settings::default() };
             assert_eq!((view.chroma(&Settings::default()).map(|said| said.0), view.chroma(&nearest)), (Some("blended, sited left".to_string()), Some(("the nearest sample".to_string(), false))), "{name}");
         }
+    }
+
+    /// a sound file in a view (the owner, 2026-12-04): no painter and nothing to draw or read back, its frame shown
+    /// as soon as it is asked for, so play is never held for one. the keys that look at a picture do nothing, a new
+    /// rate counts its frames again, its exact length corrects the count, and the title says its sound
+    #[test]
+    fn a_sound_plays_with_no_picture() {
+        let (gpu, mut v) = view("tone48_stereo.m4a");
+        assert!(v.paint.is_none() && !v.drawable() && !v.waiting() && v.read(&gpu, 16, 16).is_none());
+        v.transport.step(5);
+        assert!(v.load(&gpu, Duration::ZERO) && !v.waiting() && v.shown == Some(5));
+        for key in [Key::H, Key::Digit2, Key::Equals, Key::Q] {
+            assert!(!v.key(key, Mods::default(), Some((8.0, 8.0)), (64.0, 64.0)), "{key:?}");
+        }
+        assert!(v.look == Look::default() && !v.framing.zoomed());
+        let title = v.title((64.0, 64.0), &Settings::default(), ("", ""));
+        assert!(title.contains("tone48_stereo.m4a · 5 / 24 · 48 kHz · 2 ch · aac · 24 fps assumed"), "{title}");
+        v.set_rate((25, 1), RateFrom::Set);
+        assert_eq!((v.clip.timeline.frames(), v.transport.frame(), v.clip.rate_text().as_str()), (25, 5, "25 fps set"));
+        v.transport.go(24);
+        v.set_exact_samples(24000, 48000);
+        assert_eq!((v.clip.timeline.frames(), v.transport.frame()), (13, 12));
+        // the bar has no screenshot, zoom or view for it, and its rate can be chosen
+        let model = v.model((64.0, 64.0), None, &Settings::default(), Facts::Reading, "", (settings::Loop::One, false));
+        assert!(model.sound_only && !model.sequence && !model.guides.grid);
     }
 
     /// a test clip with its first frame in the painter, with no window. needs a gpu.

@@ -141,6 +141,56 @@ pub enum Lane {
     Video(VideoLane),
     /// stills: a numbered run of image files, or one alone
     Stills(SeqLane),
+    /// a sound file: no picture to read. its frames are counted at a rate assumed for it, as a sequence's are, and
+    /// its sound (`audio::Audio`) is its clock
+    Sound(Sound),
+}
+
+/// a sound file's sound, as its header gives it
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sound {
+    pub sample_rate: u32,
+    pub channels: u16,
+    /// how long it is: this many units, the second number of them a second
+    length: (u64, u64),
+    /// the file states its length. false for a length estimated from the bit rate, until it is counted
+    /// (`Clip::set_exact_samples`)
+    pub exact: bool,
+}
+
+impl Sound {
+    pub fn seconds(&self) -> f64 {
+        self.length.0 as f64 / self.length.1 as f64
+    }
+
+    /// how many frames at `rate` it lasts: its length, rounded up to a whole frame. at least one.
+    fn frames(&self, (num, den): (i64, i64)) -> usize {
+        (self.length.0 as u128 * num as u128).div_ceil(self.length.1 as u128 * den as u128).max(1) as usize
+    }
+}
+
+/// what to call a sound's codec, as a person would. None for one that does not play yet.
+fn sound_codec(name: &str) -> Option<&'static str> {
+    Some(match name {
+        n if n.starts_with("pcm_") => "pcm",
+        n if n.starts_with("adpcm_") => "adpcm",
+        "mp3" => "mp3",
+        "mp2" => "mp2",
+        "aac" => "aac",
+        "alac" => "alac",
+        "flac" => "flac",
+        "vorbis" => "vorbis",
+        "opus" => "opus",
+        "wmav1" | "wmav2" => "wma",
+        "wmapro" => "wma pro",
+        "wmalossless" => "wma lossless",
+        "ac3" => "ac-3",
+        "eac3" => "e-ac-3",
+        "dts" => "dts",
+        "truehd" => "truehd",
+        "wavpack" => "wavpack",
+        _ => return None,
+    })
 }
 
 /// a numbered run of stills, as a clip needs it
@@ -331,7 +381,7 @@ impl Clip {
             return Clip::open_stills(path, sequence_rate());
         }
         let input = Input::open(path)?;
-        let video = input.first_video().ok_or_else(|| format!("{path}: no picture in this file"))?;
+        let Some(video) = input.first_video() else { return Clip::open_sound(path, input, sequence_rate()) };
         let tag = ff::fourcc(video.tag);
         let name = file_name(path);
         let codec = codec_name(&video).ok_or_else(|| format!("{path}: {} ({tag}) does not play yet. this build plays hap, notchlc, prores, h.264, hevc and vp9.", video.codec_name))?;
@@ -383,15 +433,67 @@ impl Clip {
         Ok(Clip { name: run.name, width, height, codec, timeline, lane: Lane::Stills(lane), first_frame: run.at, missing: run.missing, rate_from, own_rate: rate, clock, turn: Look::default() })
     }
 
-    /// an image sequence at another rate, which `from` says where it came from: its frames stay as they are, and its
-    /// clock counts at the new rate. a video, or a still alone, keeps its own.
-    pub fn set_rate(&mut self, (num, den): (i64, i64), from: RateFrom) {
-        if !matches!(self.lane, Lane::Stills(_)) || self.timeline.frames() < 2 {
-            return;
+    /// a file with sound and no picture (or only a cover's), as a clip with no picture counted in frames at `assumed`:
+    /// its length in frames at that rate, rounded up. the length is the header's where it states one, else ffmpeg's guess from the
+    /// bit rate, and says so (`Sound::exact`). a file with neither picture nor sound is refused.
+    fn open_sound(path: &str, mut input: Input, assumed: (i64, i64)) -> Result<Clip, String> {
+        let stream = input.first_audio().ok_or_else(|| format!("{path}: no picture in this file"))?;
+        // read before the probe, which guesses a length where the header states none. an mp3's header counts frames,
+        // not samples, and one written here states 0.96 s of a tone that decodes to 1.045 s
+        // (tests/media/tone48_stereo.mp3, 2026-12-04): its length is taken as an estimate
+        let stated = input.length(stream).filter(|_| input.format_name() != "mp3");
+        let mut audio = input.audio().into_iter().next();
+        // flac and mp3 give their rate and channels only from their first packets
+        if stated.is_none() || audio.as_ref().is_none_or(|a| a.sample_rate == 0 || a.channels == 0) {
+            input.probe().map_err(|e| format!("{path}: {e}"))?;
+            audio = input.audio().into_iter().next();
         }
-        self.timeline = Timeline::even((den, num), self.timeline.frames(), 1);
+        let audio = audio.filter(|a| a.sample_rate > 0).ok_or_else(|| format!("{path}: its sound does not say its sample rate"))?;
+        let length = stated.or_else(|| input.length(stream)).ok_or_else(|| format!("{path}: its sound does not say how long it is"))?;
+        let codec = sound_codec(&audio.codec_name).ok_or_else(|| format!("{path}: its sound ({}) does not play yet.", audio.codec_name))?;
+        let sound = Sound { sample_rate: audio.sample_rate as u32, channels: audio.channels as u16, length, exact: stated.is_some() };
+        let timeline = Timeline::even((assumed.1, assumed.0), sound.frames(assumed), 1);
+        let clock = clock(&timeline, None);
+        Ok(Clip { name: file_name(path), width: 0, height: 0, codec, timeline, lane: Lane::Sound(sound), first_frame: 0, missing: Vec::new(), rate_from: RateFrom::Assumed, own_rate: None, clock, turn: Look::default() })
+    }
+
+    /// an image sequence or a sound at another rate, which `from` says where it came from: a sequence's frames stay
+    /// as they are, a sound's are counted again at the new rate, and the clock counts at it. a video, or a still
+    /// alone, keeps its own.
+    pub fn set_rate(&mut self, (num, den): (i64, i64), from: RateFrom) {
+        let frames = match &self.lane {
+            Lane::Sound(sound) => sound.frames((num, den)),
+            Lane::Stills(_) if self.timeline.frames() > 1 => self.timeline.frames(),
+            _ => return,
+        };
+        self.timeline = Timeline::even((den, num), frames, 1);
         self.clock = clock(&self.timeline, None);
         self.rate_from = from;
+    }
+
+    /// a sound's exact length, once its samples have all been counted (a read of the whole file): `samples` at
+    /// `rate` a second. its frames are counted again from it, at the rate it plays at, and its length is no longer
+    /// an estimate. a clip with a picture keeps its own.
+    pub fn set_exact_samples(&mut self, samples: u64, rate: u32) {
+        let Lane::Sound(sound) = &mut self.lane else { return };
+        (sound.length, sound.exact) = ((samples, rate.max(1) as u64), true);
+        // a sound's timeline counts one unit a frame, so its units are its rate's
+        let (den, num) = self.timeline.time_base;
+        self.timeline = Timeline::even((den, num), sound.frames((num, den)), 1);
+        self.clock = clock(&self.timeline, None);
+    }
+
+    /// the file is sound with no picture
+    pub fn is_sound(&self) -> bool {
+        matches!(self.lane, Lane::Sound(_))
+    }
+
+    /// what a sound file's header says of its sound. None for a clip with a picture.
+    pub fn sound(&self) -> Option<&Sound> {
+        match &self.lane {
+            Lane::Sound(sound) => Some(sound),
+            _ => None,
+        }
     }
 
     /// the picture's size upright, as the file asks it shown
@@ -452,9 +554,9 @@ pub struct Facts {
 }
 
 impl Facts {
-    /// true when both clips state a size and the sizes differ.
+    /// true when both clips state a size and the sizes differ. a sound has none.
     pub fn other_size(&self, than: &Facts) -> bool {
-        (self.width, self.height) != (than.width, than.height)
+        self.width > 0 && than.width > 0 && (self.width, self.height) != (than.width, than.height)
     }
 
     /// true when both clips state a rate and the rates differ: 15360/256 and 60000/1000 are one rate, 60000/1001
@@ -475,7 +577,12 @@ pub fn facts(path: &str) -> Result<Facts, String> {
         return Ok(Facts { width: image.width, height: image.height, frames: Some(frames), rate: Some(rate), fps: (frames > 1).then(|| num as f64 / den as f64) });
     }
     let input = Input::open(path)?;
-    let video = input.first_video().ok_or_else(|| format!("{path}: no picture in this file"))?;
+    let Some(video) = input.first_video() else {
+        // a sound: no size, and its frames at the rate for sequences
+        let sound = Clip::open_sound(path, input, sequence_rate())?;
+        let frames = sound.timeline.frames();
+        return Ok(Facts { width: 0, height: 0, frames: Some(frames), rate: Some(sound.rate_text()), fps: (frames > 1).then(|| sound.timeline.fps()) });
+    };
     let timeline = stored(path, &input, &video, &Count::Known).ok().map(|(samples, shown)| frames(&video, samples, shown).1);
     let fps = timeline.as_ref().filter(|t| t.frames() > 1).map(Timeline::fps);
     let (width, height) = turn(&input, &video).shown((video.width, video.height));
@@ -855,6 +962,78 @@ mod tests {
         assert_eq!([(25, 2), (48000, 1001), (2997, 100), (120, 1)].map(rate_name), ["12.5", "47.952", "29.97", "120"].map(String::from));
     }
 
+    /// a sound file opened at `rate`, as the rate for sequences would have it.
+    fn sound_at(name: &str, rate: (i64, i64)) -> Clip {
+        Clip::open_sound(&media(name), Input::open(&media(name)).unwrap(), rate).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// a file with sound and no picture opens as a sound (the owner, 2026-12-04): no frames of its own, counted at the
+    /// rate for sequences, assumed, its length rounded up to a whole frame. the tones are a second long: 24 frames at
+    /// 24, 25 at 25. flac and mp3 say their rate and channels only in their first packets
+    #[test]
+    fn a_sound_file_is_counted_in_frames_at_the_assumed_rate() {
+        for (name, codec, channels) in [("tone48_mono.wav", "pcm", 1), ("tone48_mono.flac", "flac", 1), ("tone48_stereo.m4a", "aac", 2)] {
+            for (rate, frames, said) in [((24, 1), 24, "24 fps assumed"), ((25, 1), 25, "25 fps assumed")] {
+                let c = sound_at(name, rate);
+                let sound = *c.sound().expect("a sound");
+                assert_eq!((c.name.as_str(), c.codec, (c.width, c.height), c.timeline.frames(), c.rate_text().as_str()), (name, codec, (0, 0), frames, said), "{name}");
+                assert_eq!((sound.sample_rate, sound.channels, sound.exact, sound.seconds()), (48000, channels, true, 1.0), "{name}");
+                assert_eq!(c.clock, Some(Timecode::counted(rate.0 as u32)));
+            }
+        }
+        // opened as any file is, at the rate for sequences
+        assert!(Clip::open(&media("tone48_mono.wav")).unwrap().is_sound());
+    }
+
+    /// an mp3's length is an estimate, and says so: its header counts frames, not samples (this one's says 0.96 s of
+    /// a tone that decodes to 1.045 s), and one with no header has its length guessed from its bit rate. a count of
+    /// its samples makes it exact
+    #[test]
+    fn an_mp3s_length_is_an_estimate_until_its_samples_are_counted() {
+        for (name, frames) in [("tone48_stereo.mp3", 24), ("tone48_bare.mp3", 26)] {
+            let mut c = sound_at(name, (24, 1));
+            assert_eq!((c.codec, c.timeline.frames(), c.sound().map(|s| (s.exact, s.sample_rate, s.channels))), ("mp3", frames, Some((false, 48000, 2))), "{name}");
+            // 50159 samples decoded, the encoder's priming among them
+            c.set_exact_samples(50159, 48000);
+            assert_eq!((c.timeline.frames(), c.sound().map(|s| s.exact), c.rate_text().as_str()), (26, Some(true), "24 fps assumed"), "{name}");
+            c.set_exact_samples(48000, 48000);
+            assert_eq!(c.timeline.frames(), 24);
+        }
+        // a clip with a picture keeps its own
+        let mut video = Clip::open(&media("h264_64.mp4")).unwrap();
+        video.set_exact_samples(48000, 48000);
+        assert_eq!(video.timeline.frames(), 12);
+    }
+
+    /// a cover picture is no picture of the clip's: an mp3 with one is a sound. a file with a picture is a clip as it
+    /// was, with sound or without
+    #[test]
+    fn a_cover_picture_leaves_a_sound_a_sound() {
+        let input = Input::open(&media("tone48_cover.mp3")).unwrap();
+        assert_eq!((input.streams(), input.first_video().is_none()), (2, true));
+        let c = Clip::open(&media("tone48_cover.mp3")).unwrap();
+        assert_eq!((c.is_sound(), c.codec), (true, "mp3"));
+        for name in ["h264_64.mp4", "tone48_stereo.mov", "tone48_stereo.mkv"] {
+            let c = Clip::open(&media(name)).unwrap();
+            assert!(!c.is_sound() && c.sound().is_none() && c.width == 64, "{name}");
+        }
+    }
+
+    /// a sound takes another rate as a sequence does, and its frames are counted again at it: a second is 30 frames
+    /// at 29.97, rounded up
+    #[test]
+    fn a_sound_takes_another_rate_and_is_counted_again() {
+        let mut c = sound_at("tone48_stereo.m4a", (24, 1));
+        c.set_rate((30000, 1001), RateFrom::Set);
+        assert_eq!((c.timeline.frames(), c.rate_text().as_str(), c.clock), (30, "29.97 fps set", Some(Timecode::counted(30))));
+        c.set_rate((25, 1), RateFrom::Assumed);
+        assert_eq!((c.timeline.frames(), c.timeline.fps(), c.rate_text().as_str()), (25, 25.0, "25 fps assumed"));
+        // and its facts for a played folder's list say the same, with no size
+        let found = facts(&media("tone48_stereo.m4a")).unwrap();
+        assert_eq!((found.width, found.height, found.frames.is_some(), found.rate.is_some()), (0, 0, true, true));
+        assert!(!found.other_size(&facts(&media("h264_64.mp4")).unwrap()));
+    }
+
     #[test]
     fn something_that_is_not_media_is_an_error() {
         assert!(Clip::open(&media("hap_64.frame0.rgb")).is_err());
@@ -931,6 +1110,7 @@ mod tests {
                     Lane::Video(v) => arrived(&v.source, want, frame, patience),
                     Lane::Hap(h) => arrived(&h.source, want, frame, patience),
                     Lane::Waiting(_) => unreachable!("started"),
+                    Lane::Sound(_) => true,
                 };
                 let frames = clip.timeline.frames();
                 let mut t = Transport::new(frames, clip.timeline.fps(), hz);

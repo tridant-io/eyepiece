@@ -49,7 +49,8 @@ pub fn run(first: Option<String>) -> Result<(), String> {
     // with no clip to give it a shape, the window is as it was left, when that is kept, fitted to this display; or the
     // design's first size, in the display's own pixels
     let client = match (&first, settings.window_size.filter(|_| settings.remember_size)) {
-        (Some((_, Ok(clip))), _) => window::client_for(clip.upright()),
+        // a sound has no shape: the window is as it would be with nothing
+        (Some((_, Ok(clip))), _) if !clip.is_sound() => window::client_for(clip.upright()),
         (_, Some((w, h))) => window::client_for((w as usize, h as usize)),
         _ => {
             let (w, h) = window::on_display((1180, 720));

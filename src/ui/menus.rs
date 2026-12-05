@@ -173,9 +173,11 @@ pub fn trim(ui: &mut egui::Ui, corner: Pos2, alpha: f32, model: &Model, timecode
             return;
         }
         let Some((from, kept)) = super::trimmed(model) else { return };
-        // a sequence's frames are files of their own: a copy of them is not made yet
+        // a sequence's frames are files of their own, and a copy is cut at a picture's key frames: neither a sequence
+        // nor a sound is copied yet
         let cut = match model.cut {
             _ if model.sequence => Err("image sequences are not saved yet."),
+            _ if model.sound_only => Err("a trim of a sound file cannot be saved yet."),
             None => Err("reading where its key frames are…"),
             Some(Err(why)) => Err(why),
             Some(Ok(cut)) => Ok(cut),
@@ -266,7 +268,8 @@ pub fn rate(ui: &mut egui::Ui, corner: Pos2, alpha: f32, model: &Model, refused:
             }
         }
         // over the field, which the menu stands on: what it says can grow without moving the field under the pointer
-        widgets::note(ui, refused.as_deref().unwrap_or("for this sequence alone. any other rate: a number or a ratio, 1 to 240."));
+        let alone = if model.sound_only { "for this file alone. any other rate: a number or a ratio, 1 to 240." } else { "for this sequence alone. any other rate: a number or a ratio, 1 to 240." };
+        widgets::note(ui, refused.as_deref().unwrap_or(alone));
         let row = widgets::row(ui, ROW);
         let shown = clip::rate_name(rate);
         let (_, typed) = widgets::field_with(ui, "rate-typed", row.right_center(), &shown, "fps", (7.0, 76.0), |c| c.is_ascii_digit() || c == '.' || c == '/');
@@ -328,8 +331,9 @@ fn looping(ui: &mut egui::Ui, model: &Model, actions: &mut Vec<Action>) {
     if let Some(i) = widgets::segments(ui, "loop-modes", &modes.iter().map(|m| m.0).collect::<Vec<_>>(), on) {
         actions.push(Action::Loop(modes[i].1));
     }
-    // a held still has no end and start to play into each other
-    if !super::framed(model) {
+    // a held still has no end and start to play into each other, and a sound's would be silent: its sound is off in
+    // loop analysis
+    if !super::framed(model) || model.sound_only {
         return;
     }
     let row = widgets::row(ui, ROW);

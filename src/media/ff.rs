@@ -153,12 +153,14 @@ impl Input {
         }
     }
 
+    /// the first picture stream. an attached picture (an mp3's or m4a's cover art) is no picture of the clip's: a file
+    /// with only that is sound.
     pub fn first_video(&self) -> Option<Video> {
         let n = unsafe { (*self.ctx).nb_streams } as usize;
         (0..n).find_map(|i| unsafe {
             let st = *(*self.ctx).streams.add(i);
             let par = (*st).codecpar;
-            ((*par).codec_type == AVMediaType::AVMEDIA_TYPE_VIDEO).then(|| Video {
+            ((*par).codec_type == AVMediaType::AVMEDIA_TYPE_VIDEO && (*st).disposition & ffi::AV_DISPOSITION_ATTACHED_PIC == 0).then(|| Video {
                 index: i,
                 codec_name: CStr::from_ptr(ffi::avcodec_get_name((*par).codec_id)).to_string_lossy().into_owned(),
                 tag: (*par).codec_tag,
@@ -260,6 +262,21 @@ impl Input {
             }
             ffi::av_packet_free(&mut packet);
             time
+        }
+    }
+
+    /// how long a stream is, as (units, units a second): the stream's own length, else the file's. before `probe`
+    /// that is what the container's header states; after it, where the header stated none, ffmpeg's guess from the
+    /// bit rate.
+    pub fn length(&self, stream: usize) -> Option<(u64, u64)> {
+        unsafe {
+            let st = *(*self.ctx).streams.add(stream);
+            let tb = (*st).time_base;
+            match ((*st).duration, (*self.ctx).duration) {
+                (d, _) if d != ffi::AV_NOPTS_VALUE && d >= 0 && tb.num > 0 && tb.den > 0 => Some((d as u64 * tb.num as u64, tb.den as u64)),
+                (_, d) if d != ffi::AV_NOPTS_VALUE && d >= 0 => Some((d as u64, ffi::AV_TIME_BASE as u64)),
+                _ => None,
+            }
         }
     }
 

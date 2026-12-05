@@ -63,7 +63,8 @@ impl Drop for Open<'_> {
 impl<'a> Open<'a> {
     fn new(gpu: &'a Gpu, path: &Path) -> Option<Open<'a>> {
         // a file that would have to be read through to count its frames gets no picture for that
-        let mut clip = Clip::open_known(path.to_str()?).ok()?;
+        // a sound has no picture to give
+        let mut clip = Clip::open_known(path.to_str()?).ok().filter(|clip| !clip.is_sound())?;
         // one picture at a time and never a step back
         clip.keep_nothing();
         // the rate of the display is nothing to a clip that never plays
@@ -73,7 +74,7 @@ impl<'a> Open<'a> {
             Lane::Hap(hap) => hap.source.keep_only_wanted(),
             Lane::Video(video) => video.source.keep_only_wanted(),
             Lane::Stills(stills) => stills.source.keep_only_wanted(),
-            Lane::Waiting(_) => {}
+            Lane::Waiting(_) | Lane::Sound(_) => {}
         }
         Some(Open { gpu, view: ManuallyDrop::new(view) })
     }
@@ -105,7 +106,7 @@ impl Reader for Open<'_> {
     fn keys(&self) -> Option<Vec<usize>> {
         match &self.view.clip.lane {
             Lane::Video(video) if !video.alone => Some(video.keys()),
-            Lane::Video(_) | Lane::Hap(_) | Lane::Stills(_) => None,
+            Lane::Video(_) | Lane::Hap(_) | Lane::Stills(_) | Lane::Sound(_) => None,
             Lane::Waiting(_) => Some(Vec::new()),
         }
     }

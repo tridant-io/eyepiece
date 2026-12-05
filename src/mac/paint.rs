@@ -172,6 +172,7 @@ impl Paint {
                 }
             }
             Lane::Waiting(_) => return Err("the clip did not start".into()),
+            Lane::Sound(_) => return Err("a sound file has no picture".into()),
             Lane::Stills(stills) => {
                 let (format, convert) = match stills.samples {
                     Samples::U8 => (MTLPixelFormat::RGBA8Unorm, "v"),

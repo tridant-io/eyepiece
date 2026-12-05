@@ -147,6 +147,22 @@ impl Transport {
         }
     }
 
+    /// a sound at a new rate, or with its length counted again: its count of frames changes with it. the frame on
+    /// screen and the trim keep their times (an out frame keeps its end), counted at the new rate, and play goes on
+    /// from there.
+    pub fn set_frames(&mut self, frames: usize, fps: f64) {
+        // the frame a frame's start falls in at the new rate, and the last that starts before its end. the nudges keep
+        // a time on a frame's edge from landing a frame off
+        let scale = fps / self.fps;
+        let start = |frame: usize| (frame as f64 * scale + 1e-6) as usize;
+        let end = |frame: usize| (((frame + 1) as f64 * scale - 1e-6).ceil() as usize).saturating_sub(1);
+        let (frame, mark_in, mark_out) = (start(self.frame), self.trim.0.map(start), self.trim.1.map(end));
+        self.frames = frames.max(1);
+        self.frame = frame.min(self.frames - 1);
+        self.fps = fps;
+        self.set_trim(mark_in, mark_out.map(|out| out.min(self.frames - 1)));
+    }
+
     /// the trim's in frame and its out frame, each set or not.
     pub fn trim(&self) -> (Option<usize>, Option<usize>) {
         self.trim
@@ -697,6 +713,25 @@ mod tests {
         assert_eq!(t.seam_place(), Some((0, 24)));
         t.set_fps(60.0);
         assert_eq!(t.seam_place(), Some((0, 60)));
+    }
+
+    /// a sound counted at another rate has another count of frames: the frame on screen and the trim keep their
+    /// times, the out frame its end, and with the same rate nothing moves
+    #[test]
+    fn a_sound_at_a_new_rate_keeps_its_times() {
+        // 4 s at 24: frame 48 is 2 s in, the trim 1 s to the end of 3 s
+        let mut t = Transport::new(96, 24.0, 60.0);
+        t.go(48);
+        t.set_trim(Some(24), Some(71));
+        t.set_frames(100, 25.0);
+        assert_eq!((t.frame(), t.trim()), (50, (Some(25), Some(74))));
+        t.set_frames(100, 25.0);
+        assert_eq!((t.frame(), t.trim()), (50, (Some(25), Some(74))));
+        // counted again shorter: what is past the end comes to it
+        t.set_frames(60, 25.0);
+        assert_eq!((t.frame(), t.trim()), (50, (Some(25), Some(59))));
+        t.set_frames(20, 25.0);
+        assert_eq!((t.frame(), t.trim()), (19, (None, Some(19))));
     }
 
     #[test]
