@@ -33,12 +33,17 @@ build)
   run cargo nice -n 10 cargo build --release -j4
   cp target/release/eyepiece "$app/Contents/MacOS/eyepiece"
   bin="$app/Contents/MacOS/eyepiece"
-  # the ffmpeg libraries go inside the app, and every reference to them becomes relative to it
-  for lib in libavcodec.63 libavformat.63 libavutil.61 libswresample.7; do
+  # ffmpeg's program, which export runs (adr 0011), beside the player
+  program="$app/Contents/MacOS/ffmpeg"
+  cp "$ff/bin/ffmpeg" "$program" || fail "no ffmpeg program in $ff: spike/mac/setup.sh builds it"
+  # the ffmpeg libraries go inside the app, the program's avfilter and swscale with the player's four, and every
+  # reference to them becomes relative to it
+  for lib in libavcodec.63 libavformat.63 libavutil.61 libswresample.7 libavfilter.12 libswscale.10; do
     cp "$ff/lib/$lib.dylib" "$app/Contents/Frameworks/" || fail "no $lib in $ff"
   done
   run rpath install_name_tool -add_rpath @executable_path/../Frameworks "$bin"
-  for target in "$bin" "$app"/Contents/Frameworks/*.dylib; do
+  run rpath-program install_name_tool -add_rpath @executable_path/../Frameworks "$program"
+  for target in "$bin" "$program" "$app"/Contents/Frameworks/*.dylib; do
     for dep in $(otool -L "$target" | awk '{print $1}' | grep "^$ff/"); do
       install_name_tool -change "$dep" "@rpath/$(basename "$dep")" "$target" || fail "rewrite $dep"
     done
@@ -46,7 +51,9 @@ build)
   for lib in "$app"/Contents/Frameworks/*.dylib; do
     install_name_tool -id "@rpath/$(basename "$lib")" "$lib" || fail "id of $lib"
   done
-  otool -L "$bin" "$app"/Contents/Frameworks/*.dylib | grep -q "$ff" && fail "a reference to $ff is left"
+  otool -L "$bin" "$program" "$app"/Contents/Frameworks/*.dylib | grep -q "$ff" && fail "a reference to $ff is left"
+  # the program runs from inside the app, on the app's libraries
+  run program "$program" -hide_banner -version
   # the texts windows ships beside eyepiece.exe, where a mac app keeps them
   r="$app/Contents/Resources"
   cp dist/mac/THIRD-PARTY-NOTICES.txt "$r/" || fail "no dist/mac/THIRD-PARTY-NOTICES.txt: scripts/package-mac.sh makes it"
@@ -186,8 +193,8 @@ EOF
 sign)
   app=$2 identity=$3 profile=$4
   work=$(dirname "$app")
-  # hardened runtime and a timestamp, the libraries first: a seal covers what is inside it
-  for item in "$app"/Contents/Frameworks/*.dylib "$app"; do
+  # hardened runtime and a timestamp, the libraries and ffmpeg's program first: a seal covers what is inside it
+  for item in "$app"/Contents/Frameworks/*.dylib "$app/Contents/MacOS/ffmpeg" "$app"; do
     run "sign-$(basename "$item")" codesign --force --options runtime --timestamp --sign "$identity" "$item"
   done
   run verify codesign --verify --deep --strict --verbose=2 "$app"

@@ -14,7 +14,7 @@ a video review player for video professionals: extremely fast, lightweight, and 
 - **true frames and pixels.** a step is one frame of the file. at 100%, one video pixel is one display pixel.
 - **exact or labeled.** metadata comes from the file. anything assumed is labeled.
 - **no silent changes.** speed, zoom, mirror or a single channel leaves a chip on the picture.
-- **only what you need.** one window. no account, no library, no project files. it writes beside your media only when you save a trim, and never over a file.
+- **only what you need.** one window. no account, no library, no project files. it writes beside your media only when you save a trim or export, and never over a file.
 
 ## get it
 
@@ -39,7 +39,7 @@ eyepiece uses code of [FFmpeg](https://ffmpeg.org) licensed under the [LGPLv2.1]
 
 ### the window
 
-- **the strip** on top holds the tabs, help and settings. drag it to move the window.
+- **the strip** on top holds the tabs, help and settings, and while exports run, how far they have come. drag it to move the window.
 - **the bar** at the bottom holds first frame, step and play, the readout, the menus, metadata, screenshot, sound and the timebar, and the trim's button while a trim is set. an image sequence adds its frame rate, beside the speed. in a narrow window nothing on it overlaps: as room runs out the readout goes, the loop shows its icon alone, the rate its number, the speed hides while it is 1× (shift+- and shift+= still set it), and the zoom shows its number. for a still it holds only the zoom, the view, metadata, screenshot and fullscreen; a still that a played folder holds for a time adds play, the loop, and a timebar and readout in seconds.
 - **chips** stay on the picture while it differs from the file.
 - the window takes the clip's shape, up to 90% of the screen.
@@ -54,7 +54,7 @@ eyepiece uses code of [FFmpeg](https://ffmpeg.org) licensed under the [LGPLv2.1]
 - **T** switches frames and timecode. timecode is the file's own, drop-frame included, or counts from zero.
 - **a file that changes on disk**, such as a new render, takes the old one's place on the same frame.
 - **an image sequence's rate:** a numbered run of stills plays at its files' own rate when they state one (exr), else at the default for sequences: 24, or what settings > playback > image sequences > **play at** says. the rate button beside the speed reads the rate and where it comes from: `24 fps assumed` for the default, `25 fps set` for one chosen for this sequence, the rate alone for the files' own (a narrow window shows the rate alone). its menu has 23.976, 24, 25, 29.97, 30, 50, 59.94 and 60, the files' own first when they state one, and a field for any other: a number (12, 47.952) or a ratio (30000/1001), 1 to 240. 23.976, 29.97 and 59.94, chosen or typed, are exactly 24000/1001, 30000/1001 and 60000/1001.
-- a rate chosen on the bar is that sequence's alone, and holds at once: the frame stays and play goes on. its timecode counts at the new rate; its frames, trim, markers and notes stay where they are. the speed multiplies whatever the rate is. the title and the metadata panel's **plays at** say the rate and where it comes from too.
+- a rate chosen on the bar is that sequence's alone, and holds at once: the frame stays and play goes on. its timecode counts at the new rate, and an export of it goes at it; its frames, trim, markers and notes stay where they are. the speed multiplies whatever the rate is. the title and the metadata panel's **plays at** say the rate and where it comes from too.
 
 ---
 
@@ -78,16 +78,38 @@ click or drag to go to a frame: while playing, play goes on from where you let g
 ### saving a trim
 
 - with a trim set, a **trim** button stands on the bar, left of the loop. its menu says what the trim keeps, saves it and clears it.
-- a copy moves the file's own frames and sound into a new file of the same kind: nothing is re-encoded. where every frame is a key frame (prores, hap, notchlc) it is exactly the trim, and the menu says nothing more. with long groups (h.264, hevc) it starts at the key frame at or before the in point, and where frames are stored out of order it can end a frame or two past the out point; the menu names the frame it starts on and how many frames it keeps. an exact cut of those needs an encode, which is not built yet. image sequences are not saved yet.
+- a copy moves the file's own frames and sound into a new file of the same kind: nothing is re-encoded. where every frame is a key frame (prores, hap, notchlc) it is exactly the trim, and the menu says nothing more. with long groups (h.264, hevc) it starts at the key frame at or before the in point, and where frames are stored out of order it can end a frame or two past the out point; the menu names the frame it starts on and how many frames it keeps. an exact cut of those is a re-encode, which **export…** makes (see [exporting](#exporting)). image sequences are not saved yet.
 - **save new file** writes `<name>_trim.mov` beside the clip, never over a file: then `<name>_trim 2.mov`, and so on. **keep sound** off leaves the sound out: `<name>_trim_nosound.mov`.
 - **replace original…** asks first. the copy is written and checked, then the original goes to the recycle bin (the trash on macOS) and the copy takes its name, and the tab shows it. the original is never deleted: replace is not offered where it could not go to a bin (a network volume, which has none; a bin that is off, or smaller than the file; a drive whose bin Windows keeps no setting for), and Windows is stopped at anything it would delete rather than recycle. if the original cannot go, both are kept and the note says why.
-- **save the trim without sound**, in the right-click menu, copies the trim without its sound, or with no trim set the whole clip: `<name>_nosound.mov`. it has no key.
-- **include notes** (on at first, and kept between runs) gives the copy the clip's groups of marks on the frames it holds as notes of its own, in the folder's `eyepiece.yaml` (see [notes](#notes)): counted from the copy's first frame and cut to its length, a group wholly outside it left out. a copy cannot change the picture, so the marks are not drawn into it. off, the copy has no notes. in the clip's place, the new file's notes are those groups or none, as its frames changed; the groups the clip had are kept in `eyepiece.yaml.previous`, and the original is in the recycle bin. the right-click menu's **exclude notes from a copy** (or **include notes in a copy**) is the same switch, for a copy without sound with no trim set.
+- **include notes** (on at first, and kept between runs) gives the copy the clip's groups of marks on the frames it holds as notes of its own, in the folder's `eyepiece.yaml` (see [notes](#notes)): counted from the copy's first frame and cut to its length, a group wholly outside it left out. a copy cannot change the picture, so the marks are not drawn into it. off, the copy has no notes. in the clip's place, the new file's notes are those groups or none, as its frames changed; the groups the clip had are kept in `eyepiece.yaml.previous`, and the original is in the recycle bin. the right-click menu's **exclude notes from a copy** (or **include notes in a copy**) is the same switch.
 - every copy saved is logged on its clip in the folder's `eyepiece.yaml`: when, the new file's name, the clip's frames it holds (from the key frame it starts at) and how (`copy`, or `copy, no sound`). a copy in the clip's place is logged under the clip's name, which it takes. a copy that fails or is stopped is not logged. with **save notes beside the clip** off, or where the folder's file cannot be written, the log and the copy's notes are kept in eyepiece's own folder, as notes are.
 - the copy keeps the timecode of its first frame (drop-frame stays drop-frame), the rotation, the color tags and the creation time. its sound is copied packet for packet, never cut inside one, so it can end up to one packet past the picture: 21 ms for aac at 48 kHz. other tracks (subtitles, data, a second picture) are not kept, and the menu and the note say so.
 - it is fast: a whole 552 MB prores 422 hq clip without its sound took 0.78 s, written and on the disk, and 51 frames of it 0.30 s (measured on the Windows development machine, 2026-11-26, with the clip in the system's cache).
 - before it says saved, eyepiece reads the copy back its own way: its frames, how long they last, its timecode and its sound. if one is not what was asked, the note says what differs. a copy that fails or is stopped is kept as `<name>.failed`, never deleted.
 - a copy runs while you keep working. the note low in the window says how far it has got, and **stop** stops it. one copy is saved at a time.
+- **export…**, beside save new file, opens the export panel on the clip with only the trim on (below).
+
+---
+
+### exporting
+
+- **ctrl+E** (cmd+E on a Mac), or **export** in the right-click menu, opens the export panel on the clip up; over the browser, on the videos picked there. the browser has **export** under the metadata too, and in its right-click menu, which with several videos picked says how many: **export 4 videos**. plain **E** is still markup mode.
+- an export is a new file made from the clip up, or from each video picked, to a preset. each goes beside its clip, or in a folder you choose, named for the preset: `wall_review.mp4`, then `wall_review 2.mp4`. nothing is written over, and the clip itself is only read.
+- the list at the panel's left, which **↑** and **↓** go through:
+  - **the copies** are made in eyepiece, as a saved trim is, with nothing re-encoded: **same as source**, **remove audio**, and **sound alone · wav**, the clip's sound decoded to a wav of 24-bit pcm.
+  - **for work**: **h.264 for review**, fitted inside 1920 × 1080 and never enlarged, in mp4; **prores 422 hq** and **hap q for media servers**, in mov; and an **image sequence** of png, 16-bit from a clip deeper than 8 bits, in a folder named for the clip, each file numbered as the clip numbers its frames.
+  - **for a platform**: **youtube**, **9:16 · shorts, reels, tiktok** (1080 × 1920, cropped to fill at the part you choose, or the whole picture with bars), **framerate.tv**, **x**, **facebook**, **linkedin** and **vimeo**. each is an h.264 mp4 that starts playing before it has all arrived, with aac sound, at the clip's rate up to 60 frames a second. the quality slider's middle stop is the platform's own published bit rate: youtube's at 1080p is 8 Mb/s, 12 at 48 to 60 frames a second. x's **fit under** starts at 512 MB, and works the bit rate out from the length.
+- **simple** says what the new file will be: from, the clip as its export reads it, and to, the new file, with what changes bright. videos picked on a network volume are only named there, and read as they are exported. then its rows: **only the trim** (on when the tab has one), for 9:16 the **frame** (crop to fill, or fit with bars) and **where** the upright part is kept, **quality** (five stops from smaller to higher, on every re-encode), **sound** (keep or remove), **include notes** (the trim menu's switch) and **save to**: beside the clip, or a folder you **choose**, which is kept between runs.
+- **advanced** has every row that applies, and leaves out the rest: container, codec, size (keep the shape), frame rate, a bit rate in place of the quality, key frames, fit under a size and, for the platforms, loudness at -14 lufs. a preset changed there says **changed**, and **back to the preset** undoes it.
+- the foot says how it will run, in words: a copy, or a re-encode on the gpu or on the cpu, and what makes it. **export** (or **ctrl+E** with the panel up) starts it, and the panel closes. what this machine cannot make is said there instead, and export is off.
+- re-encodes run in ffmpeg's own program, which ships beside eyepiece, at a lower priority than the player, and which ends with eyepiece however eyepiece ends; a file it was writing when eyepiece itself crashed stays, named `.partial`. h.264 and hevc are made only by the graphics card's encoder (nvidia, intel, amd), apple's, or, where there is neither, windows' own, which makes baseline h.264 only; aac only by windows' or apple's own. so youtube's 384 kb/s of sound is 256 on windows and 320 on a mac. prores is apple's on a mac, ffmpeg's elsewhere; hap is ffmpeg's everywhere.
+- the first export finds which encoders work here, with a one-frame encode of each, and keeps the answer until the graphics card, its driver or ffmpeg changes: 0.7 to 1.9 s on the windows development machine, 0.16 s on an m2 (measured 2026-11-27). eyepiece never does this at launch.
+- the exports run in the order asked, one on the graphics card and one on the cpu at a time, copies alongside. each says how far it has got and can be canceled. a new file is written as `<name>.partial.<ext>` and takes its own name only when it is whole; one canceled or failed leaves nothing behind: an image sequence's frames written so far are taken away one at a time by their own names, and its `.partial` folder with them, unless something else is in it; the note says how many went. when one is done, a note says so and offers to reveal it.
+- a re-encode of a trim is exactly the trim, and starts at its in frame's timecode. every export carries the clip's color tags; an hdr clip keeps its own, and youtube takes it as 10-bit hevc. **loudness** normalizes the sound to -14 lufs.
+- with notes on, the clip's groups of marks go with the new file as its own notes, as a saved trim's do. every export is logged on its clip in the folder's `eyepiece.yaml`, a re-encode with the ffmpeg command that made it.
+- **exports**, at the foot of the list, holds every export asked for: waiting, under way with a gray meter, or finished. **cancel**, **remove** and **reveal** are on each, **cancel all** and **clear the list** at the foot. a failure says what happened in plain words; amber is used only for a fault in the clip itself: a file that does not read as a clip, or a sequence with a frame missing in the part exported.
+- while exports wait or run, the strip has a quiet **exporting 2 of 4** button; once they are done it says **4 exported** until you press it or look at the list. closing eyepiece with exports running asks first: **keep exporting**, or **stop them and close**; once none is left, the close goes on. an update's restart waits until none runs.
+- not yet: a trim of a clip whose frames do not all last the same (export the whole of it), a sequence with frames missing in the part exported, more than a re-encode's first sound track, an image sequence's alpha.
 
 ---
 
@@ -249,10 +271,10 @@ clips:
 ```
 
 - `frames` are a group's in and out, counted as the file counts, from 0. places are the file's pixels: a rectangle and a circle by left, top, width and height, a pen by its points, text by its upper left corner. inks go by name. a text's `size` is its style: 1.0 is p, 1.25 h4, 1.5 h3, 2.0 h2 and 3.0 h1, and any other size is one it was dragged to. text with no `size` is p.
-- `exports` logs each copy saved from the clip (see [saving a trim](#saving-a-trim)): when, in utc, the new file's name, the clip's frames it holds, and how it was made. a copy runs no ffmpeg command, so its line names none.
+- `exports` logs each copy saved from the clip (see [saving a trim](#saving-a-trim)) and each export made from it (see [exporting](#exporting)): when, in utc, the new file's name, the clip's frames it holds, and how it was made, a preset by its name. a re-encode's line ends with the ffmpeg command that made it; a copy runs none, so its line names none.
 - a numbered run is one clip, named with a `#` for each digit (`name.####.exr`), and its frames are its files' numbers, so frames rendered later leave its notes where they are.
 - `file` is the clip's size and when it was written. a clip that is another file now still shows its notes, with a chip that says they were made on an earlier version of the file, until you change them. a renamed clip leaves its notes under its old name.
-- the file is there only while there is a note or a copy's log to keep. opening a clip never makes it. a clip whose last note is taken off loses its entry, and a file left with no clip in it is not deleted: it becomes `eyepiece.yaml.previous`.
+- the file is there only while there is a note or a copy's or an export's log to keep. opening a clip never makes it. a clip whose last note is taken off loses its entry, and a file left with no clip in it is not deleted: it becomes `eyepiece.yaml.previous`.
 - notes are saved a moment after a change, when a tab closes and when the window does, off the drawing thread.
 - saving is careful. the file is read again before each save and only the clip saved is changed, so notes on other clips, another person's or another window's, stay. the new file is written whole beside the old one, flushed to the disk and read back, then swapped in in one step, and the version it replaced is kept as `eyepiece.yaml.previous`. two saves of the same clip at the same moment: the last one wins for that clip.
 - a file eyepiece cannot read is never written over. eyepiece says which line it cannot read, and keeps that folder's notes in its own folder until it can.
@@ -333,6 +355,7 @@ on a Mac, command does what control does.
 | | right-click | every command |
 | | ? | help, on its page of keys |
 | | ctrl+, | settings |
+| | ctrl+E | export: the panel, or with it up, export |
 | | esc | leave fullscreen, close |
 
 **esc** leaves fullscreen, then lets go of text selected in the metadata panel, then drops markup text being typed, then closes a menu, then lets go of the selected marks and group, then ends markup mode. with help up, any key closes it and then does what it does. **esc** and **?** only close it.
@@ -364,6 +387,7 @@ in the browser, letters select names instead of running commands:
 | **stills** | png, jpeg, tiff, tga, dpx, exr: one file, or a numbered sequence as one clip |
 | **sound** | the clip's own sound track |
 | **decoding** | hap on the GPU. h.264, hevc and vp9 on the GPU where it can, else in software. prores and notchlc in software. on macOS, h.264, hevc and prores 422 use the system's decoder |
+| **export** | copies of any of these. h.264 and hevc from the GPU's or the system's own encoder, prores, hap and png sequences. sound as aac from the system, or as pcm |
 | **untested** | hap q alpha and hap alpha-only on real files. exr compressions other than none, rle and zip |
 | **not yet** | mxf, mpeg-ts and other containers that do not list their frames up front |
 
@@ -371,7 +395,7 @@ in the browser, letters select names instead of running commands:
 
 - **the update check is all eyepiece sends.** when it starts, and once a day while it is open, it asks GitHub for the latest release's manifest, with only `eyepiece/<version>` as its user agent: no account, id, file name or setting. a switch in settings turns it off, and a release is downloaded only when you press **update**.
 - on a network volume, the browser reads only the folder's listing until you open a file or ask.
-- what eyepiece keeps stays on your machine: its settings file, the preview cache and your screenshots. your notes are saved beside the clips they are on, in each folder's `eyepiece.yaml`, and go where the folder goes; a setting keeps them on your machine instead. a trim you save is written beside its clip, and logged in that folder's `eyepiece.yaml`.
+- what eyepiece keeps stays on your machine: its settings file, the preview cache and your screenshots. your notes are saved beside the clips they are on, in each folder's `eyepiece.yaml`, and go where the folder goes; a setting keeps them on your machine instead. a trim you save is written beside its clip, and an export beside its clip or in the folder you chose for exports; each is logged in its clip's folder's `eyepiece.yaml`. the encoders the first export found are kept in eyepiece's own cache folder.
 
 ## build from source
 

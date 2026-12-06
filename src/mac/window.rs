@@ -33,6 +33,13 @@ const NOTCH: f64 = 12.0;
 static EVENTS: Mutex<Option<Sender<Event>>> = Mutex::new(None);
 /// set when the window has closed: the event loop ends
 static CLOSED: AtomicBool = AtomicBool::new(false);
+/// exports are running: a close (the red button, command + Q, quit from the dock) is asked of the player, not done
+static HOLD: AtomicBool = AtomicBool::new(false);
+
+/// while `on`, a close of the window is told to the player (`Event::CloseAsked`) and the window stays: exports run.
+pub fn hold_close(on: bool) {
+    HOLD.store(on, Ordering::Relaxed);
+}
 /// what the render thread reads without asking the main thread: the picture area in physical pixels, physical pixels
 /// for one point (as the bits of an f32), and 90% of the main display's free area in physical pixels
 static CLIENT: (AtomicU32, AtomicU32) = (AtomicU32::new(1), AtomicU32::new(1));
@@ -951,6 +958,15 @@ pub fn toggle_maximize(_window: Handle) {
 }
 
 pub fn close(_window: Handle) {
+    // exports running hold a close: the player asks first, in a window brought back from the dock so the ask is seen
+    if HOLD.load(Ordering::Relaxed) {
+        on_main(|window, _, _| {
+            if window.isMiniaturized() {
+                window.deminiaturize(None);
+            }
+        });
+        return send(Event::CloseAsked);
+    }
     on_main(|window, _, mtm| {
         send(Event::Close);
         window.close();
@@ -1111,6 +1127,12 @@ pub fn open_url(url: &str, wake: Sender<Event>) {
             let _ = wake.send(Event::Toast("the system could not open the link".into()));
         }
     });
+}
+
+/// the system's folder picker, for where exports are saved, as windows has it (`Event::Folder`): not built on the mac
+/// yet, which says so. exports go beside the clip meanwhile.
+pub fn choose_folder(_window: Handle, _from: Option<std::path::PathBuf>, wake: Sender<Event>) {
+    let _ = wake.send(Event::Toast("choosing a folder is not built on the mac yet: exports go beside the clip".into()));
 }
 
 /// whether the system asks for less motion: the controls then stand still.

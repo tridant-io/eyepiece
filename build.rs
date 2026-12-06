@@ -1,6 +1,6 @@
 //! names the build for about (the short commit and the day, as EYEPIECE_COMMIT and EYEPIECE_BUILT), links the
-//! program's icon into the exe, and copies the ffmpeg dlls beside the built program and its tests, so `cargo run` and
-//! `cargo test` start without a path set.
+//! program's icon into the exe, and copies the ffmpeg dlls and ffmpeg's program beside the built program and its
+//! tests, so `cargo run` and `cargo test` start without a path set and can export.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -14,14 +14,14 @@ fn main() {
     }
     println!("cargo:rustc-env=EYEPIECE_COMMIT={}", git(&["rev-parse", "--short", "HEAD"]).unwrap_or_else(|| "unknown".into()));
     println!("cargo:rustc-env=EYEPIECE_BUILT={}", today());
-    if std::env::var("CARGO_CFG_WINDOWS").is_err() {
-        return;
+    let windows = std::env::var("CARGO_CFG_WINDOWS").is_ok();
+    if windows {
+        // the icon as scripts\icon.ps1 compiled it: the linker takes a resource file as it is. the program only, not
+        // its tests
+        let icon = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("assets").join("icon").join("eyepiece.res");
+        println!("cargo:rerun-if-changed={}", icon.display());
+        println!("cargo:rustc-link-arg-bins={}", icon.display());
     }
-    // the icon as scripts\icon.ps1 compiled it: the linker takes a resource file as it is. the program only, not
-    // its tests
-    let icon = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("assets").join("icon").join("eyepiece.res");
-    println!("cargo:rerun-if-changed={}", icon.display());
-    println!("cargo:rustc-link-arg-bins={}", icon.display());
     let Ok(ffmpeg) = std::env::var("FFMPEG_DIR") else { return };
     // OUT_DIR is under target/<profile>/build (build/<pkg>-<hash>/out, or build/<pkg>/<hash>/out from cargo 1.100): the
     // program lands in the profile's folder, its tests in deps beside it
@@ -30,13 +30,15 @@ fn main() {
     // from cargo 1.100 a test runs from a folder of its own: cargo puts a search path under target on the path of what
     // it runs, so the tests find the dlls by this
     println!("cargo:rustc-link-search=native={}", profile.display());
-    let Ok(dlls) = std::fs::read_dir(PathBuf::from(ffmpeg).join("bin")) else { return };
-    for dll in dlls.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "dll")) {
+    let Ok(files) = std::fs::read_dir(PathBuf::from(ffmpeg).join("bin")) else { return };
+    // the dlls on windows, and on every system ffmpeg's program, which export runs (adr 0011)
+    let program = if windows { "ffmpeg.exe" } else { "ffmpeg" };
+    for file in files.flatten().map(|e| e.path()).filter(|p| (windows && p.extension().is_some_and(|e| e == "dll")) || p.file_name().is_some_and(|n| n == program)) {
+        // copied again when ffmpeg is built again in place (spike/mac/setup.sh): a copy kept from before ran the old
+        // program. one in use by a player running from here is left as it is
+        println!("cargo:rerun-if-changed={}", file.display());
         for dir in [profile.to_path_buf(), profile.join("deps")] {
-            let to = dir.join(dll.file_name().unwrap());
-            if !to.exists() {
-                let _ = std::fs::copy(&dll, &to);
-            }
+            let _ = std::fs::copy(&file, dir.join(file.file_name().unwrap()));
         }
     }
 }

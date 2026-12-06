@@ -1,6 +1,7 @@
 # builds the player and puts everything it needs to run in dist\eyepiece: the program, the four ffmpeg libraries it
-# loads, their license, and the third-party notices. the program and the four libraries are signed with azure artifact
-# signing, the way tridant's other apps are. then inno setup makes the windows installer of that folder,
+# loads, ffmpeg's program with the three more libraries it loads, which export runs (adr 0011), their license, and the
+# third-party notices. the programs and the libraries are signed with azure artifact signing, the way tridant's other
+# apps are. then inno setup makes the windows installer of that folder,
 # dist\eyepiece-<version>-windows-setup.exe (scripts\installer.iss), signed the same way with its uninstaller.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package.ps1            build, test, package, sign
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package.ps1 -Install   and copy it to %LOCALAPPDATA%\Programs\eyepiece
@@ -34,8 +35,10 @@ Invoke-Checked 'the end-to-end test' { powershell -NoProfile -ExecutionPolicy By
 $dist = Join-Path $repo 'dist\eyepiece'
 New-Item -ItemType Directory -Force $dist | Out-Null
 Copy-Item (Join-Path $repo 'target\release\eyepiece.exe') $dist -Force
-# only what the program loads: avformat, avcodec and avutil, and swresample, which avcodec loads and the audio code calls
-foreach ($dll in 'avformat-63.dll', 'avcodec-63.dll', 'avutil-61.dll', 'swresample-7.dll') { Copy-Item (Join-Path $ffmpeg "bin\$dll") $dist -Force }
+# only what the program loads: avformat, avcodec and avutil, and swresample, which avcodec loads and the audio code
+# calls; and for export, ffmpeg's program and the three it loads besides: avdevice, avfilter and swscale (38 MB more,
+# measured 2026-11-27, adr 0011)
+foreach ($file in 'avformat-63.dll', 'avcodec-63.dll', 'avutil-61.dll', 'swresample-7.dll', 'ffmpeg.exe', 'avdevice-63.dll', 'avfilter-12.dll', 'swscale-10.dll') { Copy-Item (Join-Path $ffmpeg "bin\$file") $dist -Force }
 # ffmpeg is lgpl: its license travels with its libraries, which stay separate files a user may replace
 Copy-Item (Join-Path $ffmpeg 'LICENSE.txt') (Join-Path $dist 'ffmpeg-LICENSE.txt') -Force
 # the two typefaces drawn in the controls are built into the program; the open font license asks that it travel with them
@@ -65,9 +68,9 @@ if (-not $NoSign) {
     $signtool = Find-Newest 'signtool.exe' @((Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'), (Join-Path ${env:ProgramFiles(x86)} 'Microsoft\ArtifactSigningClientTools'))
     $dlib = Find-Newest 'Azure.CodeSigning.Dlib.dll' @((Join-Path ${env:ProgramFiles(x86)} 'Microsoft\ArtifactSigningClientTools'), (Join-Path $env:USERPROFILE '.nuget\packages\microsoft.artifactsigning.client'))
     $meta = Join-Path $PSScriptRoot 'artifact-signing.json'
-    # the four ffmpeg libraries with the program, so an update can prove each is tridant's (adr 0007). the player
-    # never checks them as it loads them, so a user's own ffmpeg still runs, as the lgpl wants
-    $signed = @($exe) + @(Get-ChildItem -LiteralPath $dist -Filter '*.dll' | ForEach-Object FullName)
+    # the ffmpeg libraries and program with the player, so an update can prove each is tridant's (adr 0007). the player
+    # never checks them as it loads or runs them, so a user's own ffmpeg still runs, as the lgpl wants
+    $signed = @($exe, (Join-Path $dist 'ffmpeg.exe')) + @(Get-ChildItem -LiteralPath $dist -Filter '*.dll' | ForEach-Object FullName)
     # the certificate behind a signature lives three days; the timestamp keeps the signature valid after that
     Invoke-Checked 'signing' { & $signtool sign /fd SHA256 /tr 'http://timestamp.acs.microsoft.com' /td SHA256 /dlib $dlib /dmdf $meta @signed | Out-Null }
     Invoke-Checked 'checking the signatures' { & $signtool verify /pa @signed | Out-Null }

@@ -102,6 +102,8 @@ pub enum Chosen {
     PlayTree(PathBuf, Result<Clips, String>),
     /// play these files of one folder, one after another
     PlayFiles(Vec<PathBuf>),
+    /// the export panel, on these videos
+    Export(Vec<PathBuf>),
     /// back to the clip under the browser
     Back,
 }
@@ -163,6 +165,23 @@ impl Browser {
     /// a folder is being walked for its subfolders' clips, to play them.
     pub fn walking(&self) -> bool {
         self.state.as_ref().is_some_and(|state| state.walks.busy())
+    }
+
+    /// what control + E exports here: the videos picked together, in name order, else the video selected
+    pub fn export_files(&self) -> Vec<PathBuf> {
+        self.state.as_ref().map_or_else(Vec::new, State::export_files)
+    }
+
+    /// what the listing says these files take together, when it says it for every one of them. nothing is read
+    pub fn listed_sizes(&self, files: &[PathBuf]) -> Option<u64> {
+        let state = self.state.as_ref()?;
+        let size = |file: &PathBuf| state.nav.entries(file.parent()?).iter().find(|e| &e.path == file)?.size;
+        files.iter().map(size).sum::<Option<u64>>().filter(|_| !files.is_empty())
+    }
+
+    /// whether each of these files may be read now for the export panel's plan (`State::may_read`)
+    pub fn may_read(&self, files: &[PathBuf]) -> bool {
+        self.state.as_ref().is_some_and(|state| state.may_read(files))
     }
 
     /// the folder the main area shows: kept between runs.
@@ -475,6 +494,8 @@ enum Click {
     /// or a card, which the keys then act in; and the videos picked, opened together
     Pick(PathBuf, bool, nav::Focus),
     OpenPicked,
+    /// the export panel on these videos
+    Export(Vec<PathBuf>),
     /// a folder of the drawn column at this place pressed with control held, or with shift (true)
     PickFolder(usize, PathBuf, bool),
 }
@@ -708,7 +729,8 @@ impl State {
                     self.remember(folder.to_path_buf());
                 }
             }
-            Chosen::Reveal(_) | Chosen::Back => {}
+            // the panel reads nothing: an export is asked for with its own button
+            Chosen::Reveal(_) | Chosen::Export(_) | Chosen::Back => {}
         }
         // a walk on its way is dropped for anything else asked for: it would play after the user had moved on
         if !matches!(chosen, Chosen::PlayTree(..) | Chosen::Reveal(_)) {
@@ -752,6 +774,31 @@ impl State {
             self.walked = Some((of.to_path_buf(), clips.clone(), Instant::now()));
         }
         clips
+    }
+
+    /// the videos picked together in name order, as a played folder plays, whatever order they were picked in or the
+    /// browser sorts them in
+    fn picked_in_order(&self) -> Vec<PathBuf> {
+        let mut picked: Vec<&Entry> = self.nav.cards().filter(|e| self.picked.contains(&e.path)).collect();
+        picked.sort_by(|a, b| browse::natural_cmp(&a.name, &b.name));
+        picked.into_iter().map(|e| e.path.clone()).collect()
+    }
+
+    /// whether each of these files may be read now for the export panel's plan: as its metadata may, on a local volume
+    /// with its data on the disk, or where it was asked for (adr 0004). one not listed is not read
+    fn may_read(&self, files: &[PathBuf]) -> bool {
+        let reads = |file: &PathBuf| self.nav.entries(file.parent()?).iter().find(|e| &e.path == file).map(|entry| nav::reads_metadata(self.nav.volume, entry, self.asked.contains(file)));
+        files.iter().all(|file| reads(file) == Some(true))
+    }
+
+    /// what control + E, and the export button under the metadata, export: the videos picked together, else the one
+    /// selected
+    fn export_files(&self) -> Vec<PathBuf> {
+        if self.picked.len() > 1 {
+            self.picked_in_order()
+        } else {
+            self.nav.card().map(|card| vec![card.path.clone()]).unwrap_or_default()
+        }
     }
 
     /// a folder files were opened from, first among the recent ones. a place of the sidebar is there already
@@ -995,13 +1042,11 @@ impl State {
                 self.nav.focus = focus;
             }
             Click::PickFolder(at, folder, run) => self.pick_folder(at, folder, run),
-            // in name order, as a played folder plays, whatever order they were picked in or the browser sorts them in
             Click::OpenPicked => {
-                let mut picked: Vec<&Entry> = self.nav.cards().filter(|e| self.picked.contains(&e.path)).collect();
-                picked.sort_by(|a, b| browse::natural_cmp(&a.name, &b.name));
-                let files = picked.into_iter().map(|e| e.path.clone()).collect();
+                let files = self.picked_in_order();
                 self.choose(Chosen::PlayFiles(files));
             }
+            Click::Export(files) => self.choose(Chosen::Export(files)),
             Click::Open(file) => self.choose(Chosen::Open(file)),
             Click::OpenIn(file, new_tab) => self.choose(Chosen::OpenIn(file, new_tab)),
             Click::Reveal(file) => self.choose(Chosen::Reveal(file)),
@@ -1894,10 +1939,10 @@ impl State {
             (false, true) => Some(("reveal", Click::Reveal(card.path.clone()))),
             (false, false) => None,
         };
-        // with several videos picked the one action opens them all, one after another
+        // with several videos picked the one action opens them all, one after another. export, last, is on them all
         let many = self.picked.len() > 1;
         let first = if many { ("open selected", Click::OpenPicked) } else { ("open", Click::Open(card.path.clone())) };
-        let acts = [first].into_iter().chain(third.filter(|_| !many));
+        let acts = [first].into_iter().chain(third.filter(|_| !many)).chain([("export", Click::Export(self.export_files()))]);
         for (i, (label, click)) in acts.enumerate() {
             let strong = i == 0;
             let galley = painter.layout_no_wrap(label.to_string(), font(SANS, 12.0), if strong { ON_STRONG } else { FG });
@@ -1967,6 +2012,10 @@ impl State {
                 if nav::readable(entry) && !nav::reads_metadata(self.nav.volume, entry, self.asked.contains(file)) {
                     rows.push(("read metadata", "", Click::Read(file.clone()), None));
                 }
+                // after a rule: what is picked, or this one. its words say how many (`said`)
+                if is_card(entry) {
+                    rows.push(("export", "ctrl E", Click::Export(if many { self.picked_in_order() } else { vec![file.clone()] }), None));
+                }
             }
             On::Folder(folder) | On::Shown(folder) => {
                 let shown = matches!(on, On::Shown(_));
@@ -2023,8 +2072,11 @@ impl State {
         let drawn = widgets::menu(ui, "brw-menu", at, Align2::LEFT_TOP, MENU_WIDTH, 1.0, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let mut ruled = false;
-            for (i, (words, key, click, view)) in rows.into_iter().enumerate() {
-                if view.is_some() && !std::mem::replace(&mut ruled, true) {
+            for (i, row) in rows.into_iter().enumerate() {
+                let words = said(&row);
+                let (_, key, click, view) = row;
+                // the views, and export, each after a rule
+                if (view.is_some() && !std::mem::replace(&mut ruled, true)) || matches!(click, Click::Export(_)) {
                     let rule = widgets::row(ui, 9.0);
                     ui.painter().rect_filled(Rect::from_min_size(Pos2::new(rule.left(), rule.center().y), Vec2::new(rule.width(), 1.0)), 0.0, LINE);
                 }
@@ -2034,7 +2086,7 @@ impl State {
                     ui.painter().rect_filled(row, 3.0, HOVER);
                 }
                 let family = if view == Some(true) { "sans-semibold" } else { SANS };
-                let galley = ui.painter().layout_no_wrap(words.to_string(), font(family, 12.0), FG);
+                let galley = ui.painter().layout_no_wrap(words, font(family, 12.0), FG);
                 ui.painter().galley(Pos2::new(row.left() + 6.0, text_top(ui.painter(), font(family, 12.0), row.center().y)), galley, FG);
                 if !key.is_empty() {
                     widgets::key_cap(ui, Pos2::new(row.right() - 6.0, row.center().y), key, false, DIM);
@@ -2053,6 +2105,15 @@ impl State {
             self.menu = None;
             clicks.push((click, None));
         }
+    }
+}
+
+/// what a row of the right-click menu says: its words, and for export of several videos how many, never "picked"
+/// (the owner, 2026-11-27): "export 4 videos"
+fn said(row: &MenuRow) -> String {
+    match &row.2 {
+        Click::Export(files) if files.len() > 1 => format!("export {} videos", files.len()),
+        _ => row.0.to_string(),
     }
 }
 
@@ -2373,7 +2434,7 @@ fn rows(painter: &Painter, left: f32, mut y: f32, width: f32, groups: &[Vec<Row>
 }
 
 /// a size to three figures in decimal units, as a card gives it: "4.82 GB"
-fn short_size(bytes: u64) -> String {
+pub(super) fn short_size(bytes: u64) -> String {
     if bytes < 1000 {
         return format!("{bytes} bytes");
     }
@@ -2947,10 +3008,17 @@ mod tests {
         state.click(Click::Pick(at("c.mov"), false, grid));
         assert_eq!(state.picked, [at("b.mov"), at("d.mov")]);
         state.click(Click::Pick(at("a.mov"), false, grid));
+        // control + E and the export button under the metadata export them in the same order
+        assert_eq!(state.export_files(), [at("a.mov"), at("b.mov"), at("d.mov")]);
         state.click(Click::OpenPicked);
         assert!(matches!(&state.chosen, Some(Chosen::PlayFiles(files)) if *files == [at("a.mov"), at("b.mov"), at("d.mov")]));
         state.click(Click::Card(at("c.mov")));
         assert!(state.picked.is_empty());
+        // with none picked, the one selected; and export opens the panel on them, reading nothing
+        assert_eq!(state.export_files(), [at("c.mov")]);
+        state.click(Click::Export(state.export_files()));
+        assert!(matches!(&state.chosen, Some(Chosen::Export(files)) if *files == [at("c.mov")]));
+        assert!(!state.asked.contains(&at("c.mov")), "nothing read for it");
     }
 
     fn listed_entry(folder: &Path, name: &str, kind: Kind) -> Entry {
@@ -2983,6 +3051,25 @@ mod tests {
         assert_eq!(picked_words(&[at("a.mov"), at("z 10.wav")]), "play the picked files");
     }
 
+    /// the export panel reads the videos picked for its plan only as their metadata is read: on a local volume with
+    /// their data on the disk, or where it was asked for. on a network volume, or away, they are only named (adr 0004)
+    #[test]
+    fn the_export_panel_reads_only_what_may_be_read() {
+        let folder = std::env::temp_dir().join("eyepiece-no-such-reads");
+        let mut state = State::new(Some(folder.clone()), Vec::new(), None);
+        let away = Entry { away: true, ..listed_entry(&folder, "b.mov", Kind::Clip) };
+        state.nav.listings.insert(folder.clone(), Ok(vec![listed_entry(&folder, "a.mov", Kind::Clip), away]));
+        assert!(state.may_read(&[folder.join("a.mov")]), "local");
+        assert!(!state.may_read(&[folder.join("a.mov"), folder.join("b.mov")]), "one of them away");
+        assert!(!state.may_read(&[folder.join("c.mov")]), "not listed");
+        let share = PathBuf::from(r"\\server\share\shots");
+        let mut state = State::new(Some(share.clone()), Vec::new(), None);
+        state.nav.listings.insert(share.clone(), Ok(vec![listed_entry(&share, "a.mov", Kind::Clip)]));
+        assert!(!state.may_read(&[share.join("a.mov")]), "look-only");
+        state.asked.insert(share.join("a.mov"));
+        assert!(state.may_read(&[share.join("a.mov")]), "asked for");
+    }
+
     /// the right-click menu offers what the browser does with what it is on, and only what applies there: a video, a
     /// file that is none, a folder's row, the folder shown; several videos picked; the settings' other tab; a network
     /// volume, where nothing is revealed and metadata and previews are asked for. every row fits the menu in its fonts.
@@ -2995,12 +3082,20 @@ mod tests {
         let mut state = State::new(Some(folder.clone()), Vec::new(), None);
         let entries = vec![listed_entry(&folder, "dome", Kind::Folder), listed_entry(&folder, "a.mov", Kind::Clip), listed_entry(&folder, "b.mov", Kind::Clip), listed_entry(&folder, "notes.txt", Kind::Other)];
         state.nav.listings.insert(folder.clone(), Ok(entries));
-        assert_eq!(rows(&state, On::File(at("a.mov"))), [("open", "enter", None), ("open in a new tab", "", None), (reveal, "", None), ("copy path", "", None)]);
+        let export = ("export", "ctrl E", None);
+        assert_eq!(rows(&state, On::File(at("a.mov"))), [("open", "enter", None), ("open in a new tab", "", None), (reveal, "", None), ("copy path", "", None), export]);
         state.new_tab = true;
         assert_eq!(rows(&state, On::File(at("a.mov")))[1].0, "open in this tab");
-        state.picked = vec![at("a.mov"), at("b.mov")];
-        assert_eq!(rows(&state, On::File(at("a.mov"))), [("open", "", None), ("open in this tab", "", None), ("play the picked videos", "enter", None), (reveal, "", None), ("copy path", "", None)]);
+        state.picked = vec![at("b.mov"), at("a.mov")];
+        assert_eq!(rows(&state, On::File(at("a.mov"))), [("open", "", None), ("open in this tab", "", None), ("play the picked videos", "enter", None), (reveal, "", None), ("copy path", "", None), export]);
+        // export says how many it exports, never "picked" (the owner, 2026-11-27), and exports them in name order; with
+        // one, it says export
+        let said_last = |state: &State, on: On| state.menu_rows(&on).last().map(said);
+        assert_eq!(said_last(&state, On::File(at("a.mov"))).as_deref(), Some("export 2 videos"));
+        assert!(matches!(&state.menu_rows(&On::File(at("a.mov"))).last().unwrap().2, Click::Export(files) if *files == [at("a.mov"), at("b.mov")]));
         state.picked.clear();
+        assert_eq!(said_last(&state, On::File(at("a.mov"))).as_deref(), Some("export"));
+        assert!(matches!(&state.menu_rows(&On::File(at("a.mov"))).last().unwrap().2, Click::Export(files) if *files == [at("a.mov")]));
         assert_eq!(rows(&state, On::File(at("notes.txt"))), [(reveal, "", None), ("copy path", "", None)]);
         let dome = [("open", "right", None), ("play folder", "shift enter", None), ("play with subfolders", "ctrl shift enter", None), (reveal, "", None), ("copy path", "", None)];
         assert_eq!(rows(&state, On::Folder(at("dome"))), dome);
@@ -3013,9 +3108,9 @@ mod tests {
         let mut state = State::new(Some(share.clone()), Vec::new(), None);
         assert_eq!(state.nav.volume, Volume::Network);
         state.nav.listings.insert(share.clone(), Ok(vec![listed_entry(&share, "sub", Kind::Folder), listed_entry(&share, "a.mov", Kind::Clip)]));
-        assert_eq!(rows(&state, On::File(share.join("a.mov"))), [("open", "enter", None), ("open in a new tab", "", None), ("copy path", "", None), ("read metadata", "", None)]);
+        assert_eq!(rows(&state, On::File(share.join("a.mov"))), [("open", "enter", None), ("open in a new tab", "", None), ("copy path", "", None), ("read metadata", "", None), export]);
         state.asked.insert(share.join("a.mov"));
-        assert_eq!(rows(&state, On::File(share.join("a.mov"))).len(), 3, "read, it is not offered again");
+        assert_eq!(rows(&state, On::File(share.join("a.mov"))).len(), 4, "read, it is not offered again");
         assert_eq!(rows(&state, On::Folder(share.join("sub"))).last(), Some(&("make previews", "", None)));
         let shown = [("play folder", "shift enter", None), ("play with subfolders", "ctrl shift enter", None), ("read again", "f5", None), ("copy path", "", None), ("make previews", "", None)];
         assert_eq!(rows(&state, On::Shown(share.clone())), [&shown[..], &views[..]].concat());
@@ -3029,7 +3124,7 @@ mod tests {
         ctx.set_fonts(super::super::fonts());
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             let picked = [("play the picked videos", "enter", None), ("play the picked sound files", "enter", None), ("play the picked files", "enter", None)];
-            for (words, key, view) in [&dome[..], &shown[..], &views[..], &picked[..], &[("open in a new tab", "", None), ("open in this tab", "", None), ("read metadata", "", None)]].concat() {
+            for (words, key, view) in [&dome[..], &shown[..], &views[..], &picked[..], &[("open in a new tab", "", None), ("open in this tab", "", None), ("read metadata", "", None), ("export 9999 videos", "ctrl E", None)]].concat() {
                 let family = if view == Some(true) { "sans-semibold" } else { SANS };
                 assert!(ui.ctx().fonts_mut(|f| f.has_glyphs(&font(family, 12.0), words) && f.has_glyphs(&font(MONO_MEDIUM, 10.0), key)), "{words} {key}");
                 let wide = ui.painter().layout_no_wrap(words.to_string(), font(family, 12.0), FG).size().x;

@@ -3,7 +3,8 @@
 #   sh scripts/package-mac.sh user@host <notarytool keychain profile> [signing identity]
 # the notices are written here (scripts/notices.ps1 -Target aarch64-apple-darwin, from the mac's ffmpeg), the tree is
 # sent to the mac's ~/src/eyepiece-player as scripts/mac-test.sh sends it, and scripts/mac-bundle.sh builds, signs and
-# notarizes there. the mac's screen must be unlocked for signing. the identity defaults to the one "Developer ID
+# notarizes there: the player, ffmpeg's program that export runs and their six libraries, each signed with the
+# hardened runtime. the mac's screen must be unlocked for signing. the identity defaults to the one "Developer ID
 # Application" certificate in the mac's keychain.
 set -eu
 host=$1

@@ -18,7 +18,7 @@ impl Pool {
     }
 }
 
-pub use d3d::Gpu;
+pub use d3d::{cards, Gpu};
 pub use paint::Paint;
 pub use swap::swap_in;
 pub use ui_paint::UiPainter;

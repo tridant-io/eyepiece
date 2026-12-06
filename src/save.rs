@@ -134,7 +134,7 @@ fn shown(path: &Path) -> String {
 
 /// the groups of a clip that a copy of its frames `first` to `last` holds, counted as the copy counts: from 0 at
 /// `first`, each cut to the copy's length. a group wholly outside it is left out.
-fn carried(groups: &[Group], (first, last): (usize, usize)) -> Vec<Group> {
+pub(crate) fn carried(groups: &[Group], (first, last): (usize, usize)) -> Vec<Group> {
     groups.iter().filter(|g| g.frames.0 <= last && g.frames.1 >= first).map(|g| Group { frames: (g.frames.0.max(first) - first, g.frames.1.min(last) - first), marks: g.marks.clone() }).collect()
 }
 

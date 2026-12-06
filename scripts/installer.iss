@@ -37,7 +37,8 @@ SignedUninstaller=yes
 #endif
 
 [Files]
-; ignoreversion: a library of the same version, signed again, still goes in
+; the player, ffmpeg's program that export runs, their seven libraries, the licenses and the notices. ignoreversion:
+; a library of the same version, signed again, still goes in
 Source: "..\dist\eyepiece\*"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]

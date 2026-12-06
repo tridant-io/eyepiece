@@ -8,7 +8,7 @@ mod swap;
 mod ui_paint;
 pub mod window;
 
-pub use metal::Gpu;
+pub use metal::{cards, Gpu};
 pub use paint::Paint;
 pub use swap::swap_in;
 pub use ui_paint::UiPainter;

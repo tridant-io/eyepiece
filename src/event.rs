@@ -103,7 +103,11 @@ pub enum Event {
     /// a row of the menu with no key, chosen in the mac's menu bar
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Unkeyed(crate::ui::keys::Unkeyed),
+    /// a folder was chosen in the system's folder picker, for where exports are saved
+    Folder(std::path::PathBuf),
     /// work done in the background is ready to be looked at
     Wake,
+    /// the window was asked to close while exports run, and stays: the user is asked (`window::hold_close`)
+    CloseAsked,
     Close,
 }

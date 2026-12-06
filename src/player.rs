@@ -9,6 +9,7 @@ use crate::sys::{Gpu, Paint, UiPainter};
 use crate::audio::{Audio, Speaker};
 use crate::browse;
 use crate::event::{Event, Key, Mods};
+use crate::export::{engine::{Noting, Shown}, Exports, Source};
 use crate::folder;
 use crate::listen::{Listen, Waveform};
 use crate::markup::{self, Marks, Placing};
@@ -644,8 +645,8 @@ impl View {
             Action::Zoom(zoom) => self.framing.set_zoom(*zoom, None, window),
             Action::Pan(by) => self.framing.pan(*by, window),
             Action::Look(look) => self.set_look(*look),
-            Action::Key(..) | Action::GoClip(_) | Action::NewTab | Action::SelectTab(_) | Action::CloseTab(_) | Action::Reload(_) | Action::Open(_) | Action::OpenIn(..) | Action::Reveal(_) | Action::PlayFolder(_) | Action::PlayTree(..) | Action::PlayFiles(_) | Action::BrowsePlayed | Action::ShowInBrowser(_) | Action::Loop(_) | Action::Browse(_) | Action::Shot(_) | Action::Copy(_) | Action::Volume(_) | Action::Mute | Action::Meters | Action::Guides(_) | Action::Fullscreen | Action::MoveWindow | Action::Minimize | Action::ToggleMaximize | Action::Close | Action::Settings(_) | Action::OpenUrl(_) => {}
-            Action::Extras(_) | Action::Mark(..) | Action::Marks(..) | Action::ClearMarks | Action::Change(..) | Action::Range(..) | Action::OwnRange(..) | Action::CheckUpdates | Action::StartUpdate | Action::StopUpdate | Action::Save { .. } | Action::StopSaving | Action::CopyNotes(_) => {}
+            Action::Key(..) | Action::GoClip(_) | Action::NewTab | Action::SelectTab(_) | Action::CloseTab(_) | Action::Reload(_) | Action::Open(_) | Action::OpenIn(..) | Action::Reveal(_) | Action::PlayFolder(_) | Action::PlayTree(..) | Action::PlayFiles(_) | Action::BrowsePlayed | Action::ShowInBrowser(_) | Action::Loop(_) | Action::Browse(_) | Action::Shot(_) | Action::Copy(_) | Action::Volume(_) | Action::Mute | Action::Meters | Action::Guides(_) | Action::Fullscreen | Action::MoveWindow | Action::Minimize | Action::ToggleMaximize | Action::Close | Action::Settings(_) | Action::OpenUrl(_) | Action::ChooseExportFolder => {}
+            Action::Extras(_) | Action::Mark(..) | Action::Marks(..) | Action::ClearMarks | Action::Change(..) | Action::Range(..) | Action::OwnRange(..) | Action::CheckUpdates | Action::StartUpdate | Action::StopUpdate | Action::Save { .. } | Action::StopSaving | Action::CopyNotes(_) | Action::Export(..) | Action::CancelExport(_) | Action::RemoveExport(_) | Action::CancelAllExports | Action::ClearExports => {}
         }
     }
 
@@ -1095,6 +1096,53 @@ fn start_saving(saving: &mut Option<Saving>, tab: &Tab, (trim, sound, replace): 
     let frames = kept.unwrap_or((0, v.clip.timeline.frames().saturating_sub(1)));
     *saving = Some(Saving::start(save::Ask { path: path.into(), frames, trim: kept.is_some(), sound, replace, notes }, wake.clone()));
     None
+}
+
+/// the files the export panel is on, read in the background one after another as an export reads them
+/// (`export::read`), for its plan. dropped, it stops: a count of a long file's frames ends there
+struct ExportRead {
+    paths: Vec<PathBuf>,
+    stop: Arc<AtomicBool>,
+    arriving: Receiver<(PathBuf, Result<Source, String>)>,
+    read: Vec<(PathBuf, Result<Source, String>)>,
+}
+
+impl ExportRead {
+    /// `played`: the clip up, a sequence whose rate was chosen on the bar, and that rate
+    fn start(paths: Vec<PathBuf>, played: Option<(PathBuf, (i64, i64))>, wake: &Sender<Event>) -> ExportRead {
+        let (reader, arriving) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let (each, stopped, wake) = (paths.clone(), stop.clone(), wake.clone());
+        std::thread::spawn(move || {
+            for path in each {
+                let rate = played.as_ref().filter(|(up, _)| *up == path).map(|(_, rate)| *rate);
+                let read = crate::export::read(&path, rate, &stopped);
+                if stopped.load(Ordering::Relaxed) || reader.send((path, read)).is_err() {
+                    return;
+                }
+                let _ = wake.send(Event::Wake);
+            }
+        });
+        ExportRead { paths, stop, arriving, read: Vec::new() }
+    }
+
+    /// takes what has arrived: true when something has
+    fn poll(&mut self) -> bool {
+        let before = self.read.len();
+        self.read.extend(self.arriving.try_iter());
+        self.read.len() > before
+    }
+}
+
+impl Drop for ExportRead {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+}
+
+/// the rate chosen on the bar for the sequence in `tab`, at which it plays, and which an export of it takes
+fn bar_rate(tab: &Tab) -> Option<(i64, i64)> {
+    tab.view.as_ref().filter(|v| v.clip.rate_from == RateFrom::Set).and_then(|v| v.clip.timeline.rate())
 }
 
 /// something read in the background: on its way, here, or not to be had
@@ -2115,6 +2163,12 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
     // and the copy being saved, one at a time
     let mut planned: Option<(String, (usize, usize), Loaded<(Cut, Option<String>)>)> = None;
     let mut saving: Option<Saving> = None;
+    // the exports, in the order asked; the window asked to close while they run, which the panel is told once; and an
+    // update put in place, whose restart waits for them to end
+    let mut exports = Exports::new(wake.clone());
+    let (mut close_asked, mut restart_due) = (false, false);
+    // the files the export panel is on, read for its plan
+    let mut export_read: Option<ExportRead> = None;
     let mut tabs = Tabs { all: vec![first], up: 0, closed: Vec::new(), hz, stragglers: Vec::new(), play_on_open: settings.play_on_open, noted: HashMap::new(), keeper };
     tabs.read_notes();
     // the file given at launch, opened before there were tabs, plays as any file opened does
@@ -2245,6 +2299,10 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 Event::Gone(path) => toast = say(format!("{} is no longer where it was on disk", Path::new(&path).file_name().map_or(path.as_str().into(), |n| n.to_string_lossy()))),
                 Event::Toast(said) => toast = say(said),
                 Event::Saved(said, file) => toast = say_saved(said, file),
+                // where exports are saved, as chosen in the system's folder picker
+                Event::Folder(folder) => settings.export_folder = Some(folder),
+                // the window held a close for the exports: the panel asks what to do, or closes if none is left by now
+                Event::CloseAsked => close_asked = true,
                 // what was read in the background is taken up below, with everything else
                 Event::Wake => {}
                 Event::Key { .. } if panel_took => {}
@@ -2276,6 +2334,8 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 // control + , (command + , on a mac) brings settings up, or takes it away; ? (or the slash alone)
                 // brings help up on its keys page, over the browser too
                 Event::Key { key: Key::Comma, mods } if mods.ctrl => ui.toggle_settings(),
+                // control + E (command + E) opens export, over the browser too: plain E is markup mode
+                Event::Key { key: Key::E, mods } if mods.ctrl && !mods.alt => ui.open_export(),
                 Event::Key { key: Key::Slash, mods } if !mods.ctrl && !mods.alt => ui.show_help(),
                 Event::Key { key: Key::W, mods } if mods.ctrl => tabs.close(tabs.up),
                 Event::Key { key: Key::T, mods } if mods.ctrl && mods.shift => tabs.reopen(&gpu, &wake),
@@ -2492,7 +2552,19 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
         let size = (gpu.w as f32, gpu.h as f32);
         let (speed, zoom) = tabs.view().map_or((1.0, 1.0), |v| (v.transport.speed(), v.framing.scale(size)));
         window::levels(speed, settings.volume, zoom);
-        if updating.take() {
+        // what the exports said since the last look: one done is said as a screenshot is, with its file to reveal
+        for (said, file) in exports.tick() {
+            toast = match file {
+                Some(file) => say_saved(said, file),
+                None => say(said),
+            };
+        }
+        // a close is held while exports run, so it is asked first
+        window::hold_close(exports.busy());
+        restart_due |= updating.take();
+        // an update's restart waits for the exports to end: the installer waits only 30 s for this player
+        if restart_due && !exports.busy() {
+            restart_due = false;
             // the new build starts on the files open now, once this one has closed
             let args: Vec<std::ffi::OsString> = tabs.all.iter().filter_map(|tab| tab.path.clone()).map(Into::into).collect();
             match install().and_then(|install| crate::update::relaunch(&install, &args)) {
@@ -2505,6 +2577,15 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
             }
         }
         ui.set_updates(updating.state.clone());
+        // the export panel plans on its files as they were read, with the encoders the last export found
+        if let Some(read) = export_read.as_mut() {
+            if read.poll() {
+                ui.set_export_read(read.read.clone());
+            }
+        }
+        if ui.panel_up() {
+            ui.set_encoders(crate::export::encoders());
+        }
         if let Some((_, _, cut)) = &mut planned {
             cut.poll();
         }
@@ -2554,6 +2635,7 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
             }
         }
         let settling = listening && ui::settling(&listen.now());
+        let rows = exports.rows();
         let out = {
             let tab = &tabs.all[tabs.up];
             // a clip on its way: what to say of it once it is slow, and that one is coming at all
@@ -2617,6 +2699,8 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                     .or(toast.as_ref().map(|t| (t.said.as_str(), t.file.as_deref().map(Offer::Reveal))))
                     .or(saving_line.as_deref().map(|said| (said, Some(Offer::Stop)))),
                 settings,
+                exports: &rows,
+                close_asked: std::mem::take(&mut close_asked),
             };
             ui.run(&screen)
         };
@@ -2642,6 +2726,12 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 planned = Some((path.clone(), frames, plan_off(path, frames, &wake)));
             }
         }
+        // the export panel is on other files, or is gone: what it is on now is read, once, off this thread
+        if export_read.as_ref().map_or(&[][..], |read| &read.paths[..]) != &out.export_reads[..] {
+            let played = tab.path.as_ref().map(PathBuf::from).zip(bar_rate(tab));
+            export_read = (!out.export_reads.is_empty()).then(|| ExportRead::start(out.export_reads.clone(), played, &wake));
+            ui.set_export_read(Vec::new());
+        }
         for action in &out.actions {
             match action {
                 Action::CheckUpdates => updating.check(&wake),
@@ -2666,6 +2756,7 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 }
                 Action::Reveal(file) => window::reveal(file, wake.clone()),
                 Action::OpenUrl(url) => window::open_url(url, wake.clone()),
+                Action::ChooseExportFolder => window::choose_folder(window, settings.export_folder.clone(), wake.clone()),
                 Action::Settings(to) => {
                     let was = std::mem::replace(settings, (**to).clone());
                     tabs.play_on_open = settings.play_on_open;
@@ -2706,6 +2797,24 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                         toast = say(said);
                     }
                 }
+                // export the files picked, or with none the clip up. its notes as the window shows them go with it,
+                // as a copy's do, and a sequence's rate chosen on the bar; a save of the notes waiting is written first
+                Action::Export(spec, files) => {
+                    let tab = &tabs.all[tabs.up];
+                    let up = tab.path.as_ref().map(PathBuf::from);
+                    let groups = spec.notes.then(|| tabs.marks(tab).map_or_else(Vec::new, |marks| marks.groups().to_vec()));
+                    let rate = bar_rate(tab);
+                    tabs.keeper.flush();
+                    let paths = if files.is_empty() { up.iter().cloned().collect() } else { files.clone() };
+                    for path in paths {
+                        let shown = if Some(&path) == up.as_ref() { Shown { groups: groups.clone(), rate } } else { Shown::default() };
+                        exports.add(spec, path, shown, Noting { beside: settings.notes_beside, own: own.clone() });
+                    }
+                }
+                Action::CancelExport(id) => exports.cancel(*id),
+                Action::RemoveExport(id) => exports.remove(*id),
+                Action::CancelAllExports => exports.cancel_all(),
+                Action::ClearExports => exports.clear(),
                 Action::CopyNotes(on) => settings.copy_notes = *on,
                 Action::StopSaving => {
                     if let Some(s) = &saving {
@@ -2796,7 +2905,12 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 Action::MoveWindow => window::begin_move(window),
                 Action::Minimize => window::minimize(window),
                 Action::ToggleMaximize => window::toggle_maximize(window),
-                Action::Close => window::close(window),
+                // after `CancelAllExports` in the same pass (the panel's "stop all and close") nothing runs, and the
+                // close is let through before the window hears of it
+                Action::Close => {
+                    window::hold_close(exports.busy());
+                    window::close(window);
+                }
                 // a command chosen in the right-click menu goes the way its key does
                 Action::Key(key, mods) => {
                     let _ = wake.send(Event::Key { key: *key, mods: *mods });
@@ -2835,8 +2949,8 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
             }
             ui_due = Some(ui_due.map_or(t.until, |due| due.min(t.until)));
         }
-        // a copy being saved says how far it has got, a few times a second
-        if saving.is_some() {
+        // a copy being saved, or an export running, says how far it has got, a few times a second
+        if saving.is_some() || exports.running() {
             let soon = Instant::now() + Duration::from_millis(250);
             ui_due = Some(ui_due.map_or(soon, |due| due.min(soon)));
         }
@@ -3612,7 +3726,7 @@ mod tests {
             }
             let asked = {
                 let model = clip.model(window, None, &settings, Facts::Reading, "", (settings::Loop::One, false));
-                let mut out = ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &settings });
+                let mut out = ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &settings });
                 out.textures.clear();
                 out.actions
             };

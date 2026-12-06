@@ -7,7 +7,7 @@
 use super::instance;
 use crate::event::{Button, Event, Key, Mods};
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::Mutex;
 use windows::core::{w, Result, BOOL, HSTRING, PCWSTR};
@@ -49,6 +49,13 @@ const WM_FULLSCREEN: u32 = WM_APP + 4;
 const WM_POINTER: u32 = WM_APP + 5;
 /// the title the render thread last asked for. one window a process, for now.
 static TITLE: Mutex<Option<String>> = Mutex::new(None);
+/// exports are running: a close (the strip's button, alt + F4, the taskbar) is asked of the player, not done
+static HOLD: AtomicBool = AtomicBool::new(false);
+
+/// while `on`, a close of the window is told to the player (`Event::CloseAsked`) and the window stays: exports run.
+pub fn hold_close(on: bool) {
+    HOLD.store(on, Ordering::Relaxed);
+}
 
 /// what the window procedure needs between messages
 struct Shared {
@@ -436,6 +443,43 @@ pub fn open_url(url: &str, wake: Sender<Event>) {
         if !opened {
             let _ = wake.send(Event::Toast("the system could not open the link".into()));
         }
+    });
+}
+
+/// the system's folder picker, over the window, for where exports are saved: on a thread of its own as `reveal` is, as
+/// it waits for the user. it opens on `from`, the folder chosen before, where there is one; the folder chosen comes
+/// back as `Event::Folder`, and cancel says nothing.
+pub fn choose_folder(window: Handle, from: Option<std::path::PathBuf>, wake: Sender<Event>) {
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
+    std::thread::spawn(move || unsafe {
+        // the handle whole, which may cross threads, not its window alone
+        let window = window;
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let chosen = (|| -> Result<Option<std::path::PathBuf>> {
+            let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            dialog.SetOptions(dialog.GetOptions()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)?;
+            dialog.SetTitle(w!("save exports to"))?;
+            if let Some(item) = from.and_then(|from| SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(from.as_os_str()), None).ok()) {
+                dialog.SetFolder(&item)?;
+            }
+            // an error here is the user's cancel
+            if dialog.Show(Some(window.0)).is_err() {
+                return Ok(None);
+            }
+            let name = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let folder = name.to_string();
+            CoTaskMemFree(Some(name.0 as *const c_void));
+            Ok(folder.ok().map(std::path::PathBuf::from))
+        })();
+        if com {
+            CoUninitialize();
+        }
+        let _ = wake.send(match chosen {
+            Ok(Some(folder)) => Event::Folder(folder),
+            Ok(None) => return,
+            Err(_) => Event::Toast("the system's folder picker did not open".into()),
+        });
     });
 }
 
@@ -863,6 +907,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         }
         // the picture is drawn by the render thread; erasing here would flash black between frames
         WM_ERASEBKGND => LRESULT(1),
+        // exports running hold a close: the player asks first, in a window brought back from the taskbar so the ask is
+        // seen. a log-off does not come this way
+        WM_CLOSE if HOLD.load(Ordering::Relaxed) => {
+            if IsIconic(hwnd).as_bool() {
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+            }
+            send(Event::CloseAsked);
+            LRESULT(0)
+        }
         WM_DESTROY => {
             send(Event::Close);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);

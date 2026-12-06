@@ -190,7 +190,7 @@ pub fn trim(ui: &mut egui::Ui, corner: Pos2, alpha: f32, model: &Model, timecode
                 let at = |frame| super::stamp(frame, model.first, model.clock, timecode).1;
                 if let Some(how) = moved_cut(cut, (from, kept), at) {
                     widgets::line(ui, &how, FG);
-                    widgets::note(ui, "an exact cut of a long-gop file needs an encode, which is not built yet.");
+                    widgets::note(ui, "an exact cut of a long-gop file is a re-encode: export… makes one.");
                 }
                 // what of the clip's tracks the copy leaves out, said before it is saved
                 if let Some(left) = &cut.left {
@@ -212,19 +212,20 @@ pub fn trim(ui: &mut egui::Ui, corner: Pos2, alpha: f32, model: &Model, timecode
                 }
             }
         }
-        // a new file beside the clip is the default. in its place is offered only where the original can go to a bin.
-        // clear, whatever can be saved, as shift backspace does (the owner's ask, 2026-11-27)
+        // a new file beside the clip is the default. in its place is offered only where the original can go to a bin, on
+        // a row of its own over the rest, which have no room for it. export… opens the export panel on the clip, with
+        // only the trim on (the owner, 2026-11-27). clear, whatever can be saved, as shift backspace does (2026-11-27)
+        if cut.is_ok() && model.no_replace.is_none() && widgets::buttons(ui, "trim-replace", &[("replace original…", "", false)]).is_some() {
+            *confirming = true;
+        }
         let mut choices = Vec::new();
         if cut.is_ok() {
             choices.push(("save new file", "", true));
-            if model.no_replace.is_none() {
-                choices.push(("replace original…", "", false));
-            }
         }
-        choices.push(("clear", "", false));
+        choices.extend([("export…", "", false), ("clear", "", false)]);
         match widgets::buttons(ui, "trim-save", &choices).map(|i| choices[i].0) {
             Some("save new file") => actions.push(Action::Save { trim: true, sound: *sound, replace: false }),
-            Some("replace original…") => *confirming = true,
+            Some("export…") => actions.push(Action::Key(Key::E, super::keys::CTRL)),
             Some(_) => actions.push(Action::Key(Key::Backspace, super::keys::SHIFT)),
             None => {}
         }

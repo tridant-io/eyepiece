@@ -4,6 +4,7 @@
 
 mod brand;
 mod browser;
+mod export;
 mod icons;
 pub mod keys;
 mod markup;
@@ -176,6 +177,11 @@ pub struct Screen<'a> {
     pub toast: Option<(&'a str, Option<Offer<'a>>)>,
     /// what is kept between runs, which the settings panel shows and changes
     pub settings: &'a Settings,
+    /// the exports, waiting, under way and finished, in the order they were asked for
+    pub exports: &'a [crate::export::Row],
+    /// the window was asked to close while exports run, and stayed: true for this pass alone. the panel asks whether
+    /// to stop them and close (`Action::CancelAllExports`, then `Action::Close`) or to keep the window
+    pub close_asked: bool,
 }
 
 /// what a toast offers besides its words: to reveal the file it names, or to stop the copy it follows
@@ -406,6 +412,15 @@ pub enum Action {
     Shot(Shot),
     /// a copy of the clip: of its trim or the whole of it, with its sound or without, beside it or in its place
     Save { trim: bool, sound: bool, replace: bool },
+    /// export these files, or with none the clip up, as asked (src/export)
+    Export(crate::export::Spec, Vec<PathBuf>),
+    /// the system's folder picker, for where exports are saved: the folder chosen comes back as `Event::Folder`
+    ChooseExportFolder,
+    /// the export with this id: stopped, or taken off the list; and all of them
+    CancelExport(u64),
+    RemoveExport(u64),
+    CancelAllExports,
+    ClearExports,
     /// stop the copy being saved
     StopSaving,
     /// a copy saved takes the clip's notes on its frames as its own, or none
@@ -477,6 +492,9 @@ pub struct Output {
     pub toast_held: bool,
     /// the trim's menu is open: how a copy of the trim is cut is wanted
     pub trim_menu: bool,
+    /// the export panel is up on these files and would plan on them: each is wanted as an export reads it
+    /// (`Ui::set_export_read`)
+    pub export_reads: Vec<PathBuf>,
 }
 
 /// a hold on a marker of the trim: its point; where along the window the pointer would put it on the clip's first
@@ -602,8 +620,18 @@ pub struct Ui {
     tab_menu_rect: Rect,
     /// whether each of the last two presses went to the right-click menu, a menu or a panel, the earlier first
     taken: [bool; 2],
-    /// the settings or help panel, while one is up
+    /// the settings, help or export panel, while one is up
     panel: Option<panel::Panel>,
+    /// the files the export panel is on as the player read them, and those it asks for in this pass; what this machine
+    /// encodes with; the preset it last showed; the exports that finished and have been seen, which the strip's button
+    /// stops saying
+    export_read: Vec<(PathBuf, Result<crate::export::Source, String>)>,
+    export_wants: Vec<PathBuf>,
+    encoders: crate::export::Encoders,
+    export_preset: crate::export::Preset,
+    exports_seen: Vec<u64>,
+    /// the prompt at a close with exports running, with how many wait or run
+    closing: Option<usize>,
     /// the strip's tridant mark: when the pointer came onto it, and when it left the mark and its card; since when the
     /// card is up, with the seed its star's holds are drawn from; and where the card was drawn
     mark_since: Option<f64>,
@@ -689,6 +717,12 @@ impl Ui {
             tab_menu_rect: Rect::NOTHING,
             taken: [false; 2],
             panel: None,
+            export_read: Vec::new(),
+            export_wants: Vec::new(),
+            encoders: crate::export::Encoders::default(),
+            export_preset: crate::export::Preset::Review,
+            exports_seen: Vec::new(),
+            closing: None,
             mark_since: None,
             mark_left: None,
             card: None,
@@ -706,8 +740,8 @@ impl Ui {
 
     /// a key, a typed character and the wheel for the browser, while it is up.
     pub fn browser_key(&mut self, key: Key, mods: Mods) {
-        // esc puts a tab's menu away before it is the browser's
-        if key == Key::Escape && self.tab_menu.take().is_some() {
+        // esc puts a tab's menu, or the prompt at a close, away before it is the browser's
+        if key == Key::Escape && (self.tab_menu.take().is_some() | self.closing.take().is_some()) {
             return;
         }
         self.browser.key(key, mods);
@@ -914,6 +948,10 @@ impl Ui {
     /// closes the open menu, or else lets go of the marks and the group selected, or else ends markup mode. false when
     /// there was nothing of ours to close.
     pub fn escape(&mut self) -> bool {
+        // the prompt at a close keeps the exports
+        if self.closing.take().is_some() {
+            return true;
+        }
         if self.text_selected() {
             self.ctx.plugin::<LabelSelectionState>().lock().clear_selection();
             return true;
@@ -1000,12 +1038,27 @@ impl Ui {
         self.panel.is_some()
     }
 
-    /// a key while a panel is up. esc closes either. help keeps the rule of the table of keys it took the place of
+    /// a key while a panel is up. esc closes any. help keeps the rule of the table of keys it took the place of
     /// (fig. 39): ? closes it too, and any other key closes it and then does what it does, so a key read there can be
-    /// pressed at once. in settings (fig. 33) up and down go through the pages, control + , closes it, and the
-    /// player's other keys wait. true when the key was the panel's, false when it goes on to the player.
+    /// pressed at once. in settings (fig. 33) up and down go through the pages, control + , closes it, control + E
+    /// closes it for export, and the player's other keys wait. in export up and down go through the presets and
+    /// control + E exports, as its button does. true when the key was the panel's, false when it goes on to the player.
     pub fn panel_key(&mut self, key: Key, mods: Mods) -> bool {
         let Some(panel) = &mut self.panel else { return false };
+        let export_key = key == Key::E && mods.ctrl && !mods.alt;
+        if let Some(form) = panel.export.as_mut() {
+            match key {
+                Key::Escape => self.panel = None,
+                Key::E if export_key => form.go = true,
+                Key::Up | Key::Down => form.turn(if key == Key::Up { -1 } else { 1 }),
+                _ => {}
+            }
+            return true;
+        }
+        if export_key {
+            self.panel = None;
+            return false;
+        }
         let help = panel.which == panel::Which::Help;
         let closes = key == Key::Escape || (help && key == Key::Slash && !mods.ctrl && !mods.alt) || (!help && key == Key::Comma && mods.ctrl);
         if closes || help {
@@ -1122,7 +1175,7 @@ impl Ui {
         // under a panel the strip stays up, though the bar steps aside: the pointer shows, and the mac's buttons stay
         let shown = self.shown || self.panel.is_some();
         let resize = (screen.browsing && self.browser.over_edge()) | self.markup.over_end() | std::mem::take(&mut self.at_marker);
-        Output { actions, primitives: ctx.tessellate(out.shapes, out.pixels_per_point), textures: out.textures_delta, scale: out.pixels_per_point, again, copied, shown, hovered: self.time_hover, exact: self.time_exact, cross: self.cross, resize, toast_held: self.toast_held, trim_menu: self.menu == Some(Menu::Trim) }
+        Output { actions, primitives: ctx.tessellate(out.shapes, out.pixels_per_point), textures: out.textures_delta, scale: out.pixels_per_point, again, copied, shown, hovered: self.time_hover, exact: self.time_exact, cross: self.cross, resize, toast_held: self.toast_held, trim_menu: self.menu == Some(Menu::Trim), export_reads: std::mem::take(&mut self.export_wants) }
     }
 
     fn draw(&mut self, ui: &mut egui::Ui, screen: &Screen, now: f64, actions: &mut Vec<Action>) {
@@ -1156,6 +1209,7 @@ impl Ui {
                         Some(browser::Chosen::PlayFolder(folder)) => actions.push(Action::PlayFolder(folder)),
                         Some(browser::Chosen::PlayTree(folder, clips)) => actions.push(Action::PlayTree(folder, clips)),
                         Some(browser::Chosen::PlayFiles(files)) => actions.push(Action::PlayFiles(files)),
+                        Some(browser::Chosen::Export(files)) => self.export_on(export::Page::Preset(self.export_preset), Some(files)),
                         Some(browser::Chosen::Back) => actions.push(Action::Browse(false)),
                         None => {}
                     },
@@ -1170,6 +1224,11 @@ impl Ui {
         // the settings or help panel, over whatever is up
         self.panel_over(ui, full, screen, actions);
         self.update_modal(ui, full, actions);
+        // the window held a close: it asks first while exports wait or run, and else closes, as none is left by now
+        if screen.close_asked && self.may_close(export::live(screen.exports)) {
+            actions.push(Action::Close);
+        }
+        self.close_prompt(ui, full, screen.exports, actions);
         // a folder's subfolders are walked before it plays, which on a share can take a while
         self.toast_held = false;
         if let Some((said, offer)) = screen.toast.or_else(|| self.browser.walking().then_some(("finding the videos in its subfolders…", None))) {
@@ -1375,7 +1434,7 @@ impl Ui {
         }
         // the right-click menu, whether the controls are up or not, 8 in from the window's edges and, while a chip is
         // up, under the chips as the pinned metadata panel stands: a row chosen is its key, pressed
-        let (has_trim, marks) = (trimmed(model).is_some(), self.mark_selected());
+        let marks = self.mark_selected();
         let mut chosen = self.chosen.take().map(keys::Chosen::Unkeyed);
         if let Some(at) = self.commands {
             let chipped = left > full.left() + 10.0 || model.zoomed || model.fault.is_some();
@@ -1383,7 +1442,7 @@ impl Ui {
             if opened {
                 self.commands_find.clear();
             }
-            let (drawn, picked) = keys::menu(ui, at, room, self.commands_rect, opened, &mut self.commands_find, !framed(model), model.held.is_some(), (has_trim, model.copy_notes, marks));
+            let (drawn, picked) = keys::menu(ui, at, room, self.commands_rect, opened, &mut self.commands_find, !framed(model), model.held.is_some(), (model.copy_notes, marks));
             self.commands_rect = drawn;
             if picked.is_some() {
                 (chosen, self.commands) = (picked, None);
@@ -1392,7 +1451,6 @@ impl Ui {
         if let Some(chosen) = chosen {
             actions.push(match chosen {
                 keys::Chosen::Key(key, mods) => Action::Key(key, mods),
-                keys::Chosen::Unkeyed(keys::Unkeyed::SaveWithoutSound) => Action::Save { trim: has_trim, sound: false, replace: false },
                 keys::Chosen::Unkeyed(keys::Unkeyed::CopyNotes) => Action::CopyNotes(!model.copy_notes),
                 keys::Chosen::Unkeyed(keys::Unkeyed::Speed(speed)) => Action::Speed(speed),
                 keys::Chosen::Unkeyed(keys::Unkeyed::Volume(to)) => Action::Volume(to),
@@ -1574,8 +1632,10 @@ impl Ui {
             self.hint(&response, tip);
         }
         self.mark(ui, &painter, Rect::from_min_size(Pos2::new(x + 2.0 * PLUS, strip.top()), Vec2::new(PLUS, STRIP - 1.0)), actions);
-        // a newer release's quiet button, left of help, from the tabs' room
+        // a newer release's quiet button, left of help, from the tabs' room; and left of it the exports', while there is
+        // something to say of them
         let x = x - self.update_button(ui, strip, x);
+        let x = x - self.exports_button(ui, strip, x, screen.exports);
         for (i, (name, action)) in [("close", Action::Close), ("maximize", Action::ToggleMaximize), ("minimize", Action::Minimize)].into_iter().enumerate().take(ours) {
             let rect = Rect::from_min_size(Pos2::new(strip.right() - (i + 1) as f32 * WINDOW_BUTTON, strip.top()), Vec2::new(WINDOW_BUTTON, STRIP - 1.0));
             let response = ui.interact(rect, ui.scope_id().with(name), Sense::click());
@@ -2662,12 +2722,17 @@ fn trim_chip(model: &Model, timecode: bool) -> Option<Vec<(String, Color32)>> {
     let (_, kept) = trimmed(model)?;
     let point = |at: Option<usize>, none: &str| at.map_or(none.to_string(), |frame| stamp(frame, model.first, model.clock, timecode).1);
     let mut length = format!(" · {kept} f");
-    if let Some((n, d)) = model.rate {
-        // to the nearest thousandth of a second
-        let ms = (kept as i64 * d * 2000 + n) / (2 * n);
-        length += &format!(" · {}:{:02}:{:02}.{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000);
+    if let Some(lasts) = length_of(kept, model.rate) {
+        length += &format!(" · {lasts}");
     }
     Some(vec![(format!("trim · {} ", point(model.trim.0, "the start")), FG), ("to".to_string(), DIM), (format!(" {}", point(model.trim.1, "the end")), FG), (length, DIM)])
+}
+
+/// how long so many frames last at a clip's one rate, to the nearest thousandth of a second: "0:00:03.000"
+fn length_of(frames: usize, rate: Option<(i64, i64)>) -> Option<String> {
+    let (n, d) = rate?;
+    let ms = (frames as i64 * d * 2000 + n) / (2 * n);
+    Some(format!("{}:{:02}:{:02}.{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000))
 }
 
 /// what the box over the timebar says of the frame under the pointer: its number, and with a trim set its place in
@@ -2944,7 +3009,7 @@ pub(super) mod tests {
     #[test]
     fn a_step_with_the_controls_away_says_its_frame() {
         let mut ui = Ui::new((640, 360), 1.0, false, None, None);
-        let screen = |frame| Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(Model { frame, ..model() }), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS };
+        let screen = |frame| Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(Model { frame, ..model() }), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS };
         let pass = |ui: &mut Ui, frame| ui.run(&screen(frame)).textures.clear();
         pass(&mut ui, 0);
         assert!(ui.flash.is_none(), "nothing is said of a clip that only came up");
@@ -3072,7 +3137,7 @@ pub(super) mod tests {
 
     /// `drive`, over the clip `model` tells of
     pub(super) fn drive_with(ui: &mut Ui, model: Model, steps: &[(f32, f32, Option<(crate::event::Button, bool)>)]) -> Vec<Action> {
-        drive_on(ui, &Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS }, steps)
+        drive_on(ui, &Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS }, steps)
     }
 
     /// `drive`, over what `screen` shows
@@ -3103,7 +3168,7 @@ pub(super) mod tests {
     fn a_saved_files_toast_reveals_it_and_stays_while_pointed_at() {
         let file = std::env::temp_dir().join("a.f000001.png");
         let said = "saved to pictures / eyepiece · a.f000001.png · 64 × 64";
-        let screen = |file: Option<&'static Path>| Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model()), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: Some((said, file.map(Offer::Reveal))), settings: &DEFAULTS };
+        let screen = |file: Option<&'static Path>| Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model()), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: Some((said, file.map(Offer::Reveal))), exports: &[], close_asked: false, settings: &DEFAULTS };
         let file: &'static Path = Box::leak(file.into_boxed_path());
         // the toast's middle is 64 + half its height above the window's foot, in the middle across
         let y = 700.0 - 64.0 - 17.0;
@@ -3128,7 +3193,7 @@ pub(super) mod tests {
     /// to the middle of the window. fitted, there is none, and a click there is a click on the picture.
     #[test]
     fn the_navigator_pans_a_picture_zoomed_past_the_window() {
-        let screen = |clip| Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(clip), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS };
+        let screen = |clip| Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(clip), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS };
         // a 1920 x 1080 picture at 1:1 in the 640 x 360 window, its middle in the window's
         let zoomed = || Model { picture: (-640.0, -360.0, 1920.0, 1080.0), overflows: true, zoomed: true, ..model() };
         let mut ui = Ui::new((640, 360), 1.0, false, None, None);
@@ -3149,7 +3214,7 @@ pub(super) mod tests {
     fn the_address_field_copies_its_path_and_takes_a_pasted_one() {
         let folder = std::env::temp_dir();
         let mut ui = Ui::new((1240, 700), 1.0, false, Some(folder.clone()), None);
-        let screen = Screen { tabs: vec!["new tab"], current: 0, places: Vec::new(), files: Vec::new(), clip: None, error: None, opening: None, list: None, browsing: true, fullscreen: false, toast: None, settings: &DEFAULTS };
+        let screen = Screen { tabs: vec!["new tab"], current: 0, places: Vec::new(), files: Vec::new(), clip: None, error: None, opening: None, list: None, browsing: true, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS };
         let pass = |ui: &mut Ui| {
             let mut out = ui.run(&screen);
             out.textures.clear();
@@ -3177,7 +3242,7 @@ pub(super) mod tests {
     #[test]
     fn back_pressed_twice_fast_goes_back_two_folders() {
         let mut ui = Ui::new((1240, 700), 1.0, false, Some(std::env::temp_dir()), None);
-        let screen = Screen { tabs: vec!["browser"], current: 0, places: Vec::new(), files: Vec::new(), clip: None, error: None, opening: None, list: None, browsing: true, fullscreen: false, toast: None, settings: &DEFAULTS };
+        let screen = Screen { tabs: vec!["browser"], current: 0, places: Vec::new(), files: Vec::new(), clip: None, error: None, opening: None, list: None, browsing: true, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS };
         let pass = |ui: &mut Ui| ui.run(&screen).textures.clear();
         pass(&mut ui);
         let start = ui.browser_folder().to_path_buf();
@@ -3227,7 +3292,7 @@ pub(super) mod tests {
         assert_eq!(drive(&mut ui, &click(23.0, 328.0)), vec![]);
         assert!(ui.pinned() && ui.shown);
         ui.pointer_leave();
-        let mut out = ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model()), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS });
+        let mut out = ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model()), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS });
         out.textures.clear();
         assert!(ui.shown && out.shown, "pinned, the controls stay when the pointer leaves");
         std::thread::sleep(Duration::from_millis(350));
@@ -3238,7 +3303,7 @@ pub(super) mod tests {
         assert_eq!(drive(&mut ui, &click(23.0, 328.0)), vec![]);
         assert!(!ui.pinned());
         ui.pointer_leave();
-        let mut out = ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model()), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS });
+        let mut out = ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model()), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS });
         out.textures.clear();
         assert!(!ui.shown, "not pinned, they go with the pointer");
     }
@@ -3247,7 +3312,7 @@ pub(super) mod tests {
     /// the window, changing size, says it moved; pinned, they stay.
     #[test]
     fn entering_fullscreen_takes_the_controls_away() {
-        let screen = |fullscreen| Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model()), error: None, opening: None, list: None, browsing: false, fullscreen, toast: None, settings: &DEFAULTS };
+        let screen = |fullscreen| Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model()), error: None, opening: None, list: None, browsing: false, fullscreen, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS };
         let mut ui = Ui::new((900, 360), 1.0, false, None, None);
         drive_on(&mut ui, &screen(false), &[(600.0, 328.0, None), (601.0, 328.0, None)]);
         assert!(ui.shown, "the pointer on the bar brings the controls up");
@@ -3317,7 +3382,7 @@ pub(super) mod tests {
         let (previous, count, next) = (12.0 + 55.2 + 8.45, 12.0 + 55.2 + 16.9 + 20.7, 12.0 + 55.2 + 16.9 + 41.4 + 8.45);
         let place = |at| Some(Place { folder: "browse", at, count: 4, clip: "hap_64.mov" });
         let list = || FolderList { title: "browse", at: 0, items: Vec::new() };
-        let screen = |clip, error| Screen { tabs: vec!["browse / 1 of 4 · hap_64.mov", "browse / 2 of 4 · prores_64.mov"], current: 0, places: vec![place(0), place(1)], files: Vec::new(), clip, error, opening: None, list: Some(list()), browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS };
+        let screen = |clip, error| Screen { tabs: vec!["browse / 1 of 4 · hap_64.mov", "browse / 2 of 4 · prores_64.mov"], current: 0, places: vec![place(0), place(1)], files: Vec::new(), clip, error, opening: None, list: Some(list()), browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS };
         let mut ui = Ui::new((900, 360), 1.0, false, None, None);
         let up = screen(Some(model()), None);
         assert_eq!(drive_on(&mut ui, &up, &click(next, 16.0)), vec![Action::Key(Key::Right, keys::CTRL)]);
@@ -3616,7 +3681,7 @@ pub(super) mod tests {
         let colors = |ui: &mut Ui| {
             let pass = |ui: &mut Ui| {
                 ui.pointer_move(button, 333.0);
-                let mut out = ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(trimmed(None)), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS });
+                let mut out = ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(trimmed(None)), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS });
                 out.textures.clear();
                 out.primitives
             };
@@ -3637,11 +3702,15 @@ pub(super) mod tests {
         assert!(ui.menu.is_none());
         drive_with(&mut ui, trimmed(None), &click(button, 333.0));
         drive_with(&mut ui, trimmed(None), &[(button, 333.0, None)]);
-        // replace original asks first, and its replace saves in the clip's place
-        assert_eq!(drive_with(&mut ui, trimmed(None), &click(menu.left() + 150.0, row)), vec![]);
+        // export…, beside save new file, opens the export panel as control + E does (the owner, 2026-11-27)
+        assert_eq!(drive_with(&mut ui, trimmed(None), &click(menu.left() + 135.0, row)), vec![Action::Key(Key::E, keys::CTRL)]);
+        // (the key opens the panel, which puts the menu away; here it stays)
+        // replace original, on the row over them, asks first, and its replace saves in the clip's place
+        let over = row - 30.0 - 11.0;
+        assert_eq!(drive_with(&mut ui, trimmed(None), &click(menu.left() + 40.0, over)), vec![]);
         assert!(ui.trim_confirm);
         // (a menu whose words changed takes its new size a pass later)
-        drive_with(&mut ui, trimmed(None), &[(menu.left() + 150.0, row, None)]);
+        drive_with(&mut ui, trimmed(None), &[(menu.left() + 40.0, over, None)]);
         let prompt = ui.menu_rect;
         assert_eq!(drive_with(&mut ui, trimmed(None), &click(prompt.right() - 30.0, prompt.bottom() - 12.0 - 15.0)), vec![Action::Save { trim: true, sound: true, replace: true }]);
         assert!(ui.menu.is_none());
@@ -3655,11 +3724,12 @@ pub(super) mod tests {
             drive_with(&mut ui, notes(), &[(button, 333.0, None)]);
             let (menu, mut asked) = (ui.menu_rect, Vec::new());
             tall.push(menu.height());
-            for y in (menu.bottom() as i32 - 120..menu.bottom() as i32 - 42).step_by(3) {
+            // (over the buttons, past replace original's row, which would bring its prompt up)
+            for y in (menu.bottom() as i32 - 170..menu.bottom() as i32 - 42).step_by(3) {
                 let got = drive_with(&mut ui, notes(), &click(menu.left() + 30.0, y as f32));
                 assert!(!got.contains(&Action::CopyNotes(!on)) || ui.menu == Some(Menu::Trim), "the switch closed the menu");
                 asked.extend(got);
-                ui.menu = Some(Menu::Trim);
+                (ui.menu, ui.trim_confirm) = (Some(Menu::Trim), false);
             }
             assert!(asked.contains(&Action::CopyNotes(!on)) && !asked.contains(&Action::CopyNotes(on)), "{on}: {asked:?}");
         }
@@ -3702,8 +3772,8 @@ pub(super) mod tests {
                     ui.menu = Some(Menu::Trim);
                 }
             }
-            // only clear
-            assert!(!asked.is_empty() && asked.iter().all(|a| *a == Action::Key(Key::Backspace, keys::SHIFT)), "sound {sound}: {asked:?}");
+            // only export… and clear: an export re-encodes a sequence, which a copy cannot make
+            assert!(!asked.is_empty() && asked.iter().all(|a| [Action::Key(Key::Backspace, keys::SHIFT), Action::Key(Key::E, keys::CTRL)].contains(a)), "sound {sound}: {asked:?}");
         }
     }
 
@@ -3879,7 +3949,7 @@ pub(super) mod tests {
     fn a_trim_point_set_with_the_controls_away_says_its_frame() {
         let mut ui = Ui::new((640, 360), 1.0, false, None, None);
         let mut said = |trim| {
-            let screen = Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(Model { frame: 82, frames: 150, trim, ..model() }), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS };
+            let screen = Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(Model { frame: 82, frames: 150, trim, ..model() }), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS };
             ui.run(&screen).textures.clear();
             ui.flash.take().map(|(parts, _)| parts.iter().map(|(words, _)| words.as_str()).collect::<String>())
         };
@@ -3898,7 +3968,7 @@ pub(super) mod tests {
     #[test]
     fn the_timebar_marks_the_trim_and_dims_what_is_cut_away() {
         let mut ui = Ui::new((640, 360), 1.0, false, None, None);
-        let screen = |frame, trim| Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(Model { frame, frames: 150, trim, ..model() }), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS };
+        let screen = |frame, trim| Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(Model { frame, frames: 150, trim, ..model() }), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS };
         let (none, both) = ((None, None), (Some(55), Some(129)));
         // (as drawn, an edge is softened half a pixel to each side: not here, so that a corner is where a thing ends)
         ui.ctx.tessellation_options_mut(|options| options.feathering = false);
@@ -3951,7 +4021,7 @@ pub(super) mod tests {
     fn rest_on(ui: &mut Ui, model: &dyn Fn() -> Model<'static>, x: f32, y: f32) -> Output {
         drive_with(ui, model(), &[(x, y, None)]);
         ui.pointer_move(x, y);
-        let mut out = ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model()), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS });
+        let mut out = ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model()), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS });
         out.textures.clear();
         out
     }
@@ -4033,9 +4103,9 @@ pub(super) mod tests {
         // the marker's plate fades in over 0.1 s, and partway its gray is the dimmed track's own: it is let finish
         std::thread::sleep(Duration::from_millis(150));
         ui.pointer_move(along(40), 355.0);
-        ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(sheet(both)), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS }).textures.clear();
+        ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(sheet(both)), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS }).textures.clear();
         ui.pointer_move(along(40), 355.0);
-        let mut out = ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(sheet(both)), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS });
+        let mut out = ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(sheet(both)), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS });
         out.textures.clear();
         let meshes = out.primitives.iter().filter_map(|p| match &p.primitive {
             egui::epaint::Primitive::Mesh(mesh) => Some(mesh),
@@ -4145,7 +4215,7 @@ pub(super) mod tests {
     #[test]
     fn a_still_that_comes_up_names_no_rate() {
         let mut ui = Ui::new((640, 360), 1.0, false, None, None);
-        let screen = |tab: &'static str, frames| Screen { tabs: vec![tab], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(Model { frames, rate: (frames > 1).then_some((60, 1)), ..model() }), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS };
+        let screen = |tab: &'static str, frames| Screen { tabs: vec![tab], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(Model { frames, rate: (frames > 1).then_some((60, 1)), ..model() }), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS };
         let said = |ui: &mut Ui, tab, frames| {
             ui.run(&screen(tab, frames)).textures.clear();
             ui.flash.as_ref().map(|(parts, _)| parts.iter().map(|(words, _)| words.as_str()).collect::<String>())
@@ -4218,7 +4288,7 @@ pub(super) mod tests {
     fn a_tabs_menu_offers_what_applies_to_that_tab() {
         let at = |name: &str| -> &'static Path { Box::leak(std::env::temp_dir().join(name).into_boxed_path()) };
         let (a, b, share) = (at("a.mov"), at("b.mov"), Path::new(r"\\server\share\c.mov"));
-        let screen = |tabs: Vec<&'static str>, files, clip, error| Screen { tabs, current: 0, places: Vec::new(), files, clip, error, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS };
+        let screen = |tabs: Vec<&'static str>, files, clip, error| Screen { tabs, current: 0, places: Vec::new(), files, clip, error, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS };
         let rows = |screen: &Screen, i| tab_rows(screen, i).into_iter().map(|(words, key, _)| (words, key)).collect::<Vec<_>>();
         let and = |more: &[(&'static str, &'static str)]| [&[("reload", ""), ("show in browser", ""), (REVEAL, ""), ("copy path", "")], more].concat();
         let two = screen(vec!["a.mov", "b.mov"], vec![Some(a), Some(b)], Some(model()), None);
@@ -4241,7 +4311,7 @@ pub(super) mod tests {
     fn a_tabs_menu_does_what_its_rows_say_to_that_tab() {
         let at = |name: &str| -> &'static Path { Box::leak(std::env::temp_dir().join(name).into_boxed_path()) };
         let (a, b, c) = (at("a.mov"), at("b.mov"), at("c.mov"));
-        let screen = |tabs: Vec<&'static str>, files| Screen { tabs, current: 0, places: Vec::new(), files, clip: Some(model()), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS };
+        let screen = |tabs: Vec<&'static str>, files| Screen { tabs, current: 0, places: Vec::new(), files, clip: Some(model()), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS };
         let two = screen(vec!["a.mov", "b.mov"], vec![Some(a), Some(b)]);
         // on b's tab, and the middle of row n of its menu
         let on = (110.0, 16.0);
@@ -4314,7 +4384,7 @@ pub(super) mod tests {
             let mut count = 0;
             for _ in 0..2 {
                 ui.pointer_move(x, y);
-                let mut out = ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model()), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS });
+                let mut out = ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model()), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS });
                 out.textures.clear();
                 let meshes = out.primitives.into_iter().filter_map(|p| if let egui::epaint::Primitive::Mesh(mesh) = p.primitive { Some(mesh) } else { None });
                 count = meshes.flat_map(|mesh| mesh.vertices).filter(|v| v.color == HOVER).count();
@@ -4363,7 +4433,7 @@ pub(super) mod tests {
     #[test]
     fn a_panel_in_fullscreen_keeps_the_pointer_and_the_strip() {
         let mut ui = Ui::new((1088, 612), 1.0, false, None, None);
-        let screen = Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model()), error: None, opening: None, list: None, browsing: false, fullscreen: true, toast: None, settings: &DEFAULTS };
+        let screen = Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model()), error: None, opening: None, list: None, browsing: false, fullscreen: true, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS };
         ui.toggle_settings();
         let mut out = ui.run(&screen);
         out.textures.clear();
@@ -4486,7 +4556,7 @@ pub(super) mod tests {
         use crate::media::meta::{Row, Tone};
         let row = |label, value: &str, tone| Row { label, value: value.to_string(), tone };
         let meta = Meta { groups: vec![vec![row("codec", "hap q", Tone::Plain), row("size", "1920 × 1080", Tone::Plain)], vec![row("audio", "0.5 s longer than the picture", Tone::Fault), row("timecode", "none in file", Tone::Assumed)]] };
-        let screen = Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(Model { facts: Facts::Ready(&meta), ..model() }), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS };
+        let screen = Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(Model { facts: Facts::Ready(&meta), ..model() }), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS };
         let mut ui = Ui::new((640, 360), 1.0, false, None, None);
         ui.toggle_facts();
         // a pass for the panel to be laid out, and one for it to stand where it does
@@ -4543,7 +4613,7 @@ pub(super) mod tests {
         // a box at the picture's left, clear of the panel at the window's right: its left side 162.5 across
         let mut marks = Marks::default();
         marks.add(0, None, Mark { shape: Shape::Rectangle((4.0, 36.0), (14.0, 46.0)), ink: INKS[0] }, 1, 1);
-        let screen = Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(Model { facts: Facts::Ready(&meta), marks: Some(&marks), ..model() }), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, settings: &DEFAULTS };
+        let screen = Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(Model { facts: Facts::Ready(&meta), marks: Some(&marks), ..model() }), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS };
         let mut ui = Ui::new((640, 360), 1.0, false, None, None);
         ui.toggle_facts();
         ui.toggle_markup();

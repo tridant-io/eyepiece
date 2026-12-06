@@ -1,6 +1,7 @@
-//! the panels, settings and help: drawn in the window over whatever is up, as the design's section 11 has them
+//! the panels, settings, help and export: drawn in the window over whatever is up, as the design's section 11 has them
 //! (docs/design/settings.html, figs. 33 to 40). a sidebar of pages, then the page: its title, its rows, a line at its
 //! foot. a change takes effect at once (`Action::Settings`), and the panel says what is fixed rather than offer it.
+//! export's own sidebar and pages are `super::export`'s, in this same frame.
 
 use super::brand::{self, Art};
 use super::icons::{self, Icon};
@@ -32,22 +33,22 @@ const LEGAL: &str = "eyepiece uses libraries from the FFmpeg project under the L
 /// the program's icon on about: twice the design's 64 (the owner's word, 2026-11-24)
 const ICON: f32 = 128.0;
 /// the panel at the design's scale; its sidebar's width, and its page's head and foot
-const WIDTH: f32 = 760.0;
-const HEIGHT: f32 = 500.0;
-const SIDE: f32 = 176.0;
-const HEAD: f32 = 44.0;
-const FOOT: f32 = 40.0;
+pub(super) const WIDTH: f32 = 760.0;
+pub(super) const HEIGHT: f32 = 500.0;
+pub(super) const SIDE: f32 = 176.0;
+pub(super) const HEAD: f32 = 44.0;
+pub(super) const FOOT: f32 = 40.0;
 /// the picture behind a panel, darkened to 60%
 const SHADE: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 153);
-const SIDE_FILL: Color32 = Color32::from_rgb(0x12, 0x12, 0x12);
+pub(super) const SIDE_FILL: Color32 = Color32::from_rgb(0x12, 0x12, 0x12);
 /// the sidebar's page that is up, rgba(255,255,255,.08)
-const PAGE_ON: Color32 = Color32::from_rgba_premultiplied(20, 20, 20, 20);
+pub(super) const PAGE_ON: Color32 = Color32::from_rgba_premultiplied(20, 20, 20, 20);
 /// a group's name over its rows; the rule between two rows, rgba(255,255,255,.07)
-const GROUP: Color32 = Color32::from_rgb(0x77, 0x77, 0x77);
-const RULE: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
-const FOOT_INK: Color32 = Color32::from_rgb(0x8a, 0x8a, 0x8a);
+pub(super) const GROUP: Color32 = Color32::from_rgb(0x77, 0x77, 0x77);
+pub(super) const RULE: Color32 = Color32::from_rgba_premultiplied(18, 18, 18, 18);
+pub(super) const FOOT_INK: Color32 = Color32::from_rgb(0x8a, 0x8a, 0x8a);
 /// a button that cannot be pressed now
-const OFF: Color32 = Color32::from_rgb(0x5f, 0x5f, 0x5f);
+pub(super) const OFF: Color32 = Color32::from_rgb(0x5f, 0x5f, 0x5f);
 /// "fixed": its outline and its letters
 const TAG_LINE: Color32 = Color32::from_rgb(0x55, 0x55, 0x55);
 const TAG_INK: Color32 = Color32::from_rgb(0x88, 0x88, 0x88);
@@ -57,6 +58,8 @@ const FOUND: Color32 = Color32::from_rgba_premultiplied(56, 56, 56, 56);
 const TEXT_RULE: Color32 = Color32::from_rgba_premultiplied(36, 36, 36, 36);
 /// the brand kit's night ink: the wordmark on about, the one brand color in the window
 const NIGHT: Color32 = Color32::from_rgb(0xe2, 0xe8, 0xf4);
+/// the wide picture under the part a 9:16 export keeps
+const KEPT_GROUND: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1c);
 /// the guide color's swatch ring, rgba(255,255,255,.35)
 const RING: Color32 = Color32::from_rgba_premultiplied(89, 89, 89, 89);
 /// the grays offered behind the picture, after black (the design's proposals)
@@ -69,6 +72,7 @@ const NOTICE_LINE: f32 = 11.0 * 1.55;
 pub enum Which {
     Settings,
     Help,
+    Export,
 }
 
 const SETTINGS: [&str; 7] = ["general", "about", "playback", "display", "browser", "screenshots", "open-source notices"];
@@ -87,6 +91,8 @@ pub struct Panel {
     notices: Option<Notices>,
     /// what is known of the preview cache, measured off the drawing thread when the browser page opens
     cache: CacheFacts,
+    /// export's page and what its rows ask for, while export is the panel up
+    pub(super) export: Option<super::export::Form>,
 }
 
 /// the preview cache's folder and the bytes its own files take, or why they are not known
@@ -100,13 +106,15 @@ enum CacheFacts {
 
 impl Panel {
     pub fn new(which: Which, page: usize) -> Panel {
-        Panel { which, page, rect: Rect::NOTHING, custom: false, notices: None, cache: CacheFacts::Unasked }
+        Panel { which, page, rect: Rect::NOTHING, custom: false, notices: None, cache: CacheFacts::Unasked, export: None }
     }
 
+    /// export's pages are its form's (`super::export`)
     fn pages(&self) -> &'static [&'static str] {
         match self.which {
             Which::Settings => &SETTINGS,
             Which::Help => &HELP,
+            Which::Export => &[""],
         }
     }
 
@@ -118,7 +126,7 @@ impl Panel {
 
 /// the panel's place: 760 x 500 in the middle of the window, or the window less 16 at each side when it is smaller,
 /// and never over the strip, whose buttons stay to be seen lit
-fn place(full: Rect) -> Rect {
+pub(super) fn place(full: Rect) -> Rect {
     let size = Vec2::new(WIDTH.min(full.width() - 32.0), HEIGHT.min(full.height() - STRIP - 32.0)).max(Vec2::splat(1.0));
     let top = (full.center().y - size.y / 2.0).max(full.top() + STRIP + 16.0);
     Rect::from_min_size(Pos2::new(full.center().x - size.x / 2.0, top).round(), size)
@@ -139,7 +147,10 @@ impl Ui {
             ui.allocate_exact_size(full.size(), Sense::click());
             ui.painter().rect_filled(Rect::from_min_max(Pos2::new(full.left(), full.top() + STRIP), full.max), 0.0, SHADE);
             panel.rect = place(full);
-            close = self.panel_drawn(ui, &mut panel, &mut settings, actions);
+            close = match panel.which {
+                Which::Export => self.export_drawn(ui, &mut panel, &mut settings, screen, actions),
+                _ => self.panel_drawn(ui, &mut panel, &mut settings, actions),
+            };
         });
         // over the menus and fields of what is under it, which are areas of the same order
         ui.ctx().move_to_top(shown.response.layer_id);
@@ -274,7 +285,8 @@ impl Ui {
                 scrolled(ui, body, id, keys_page);
                 (false, "the same list fills the right-click menu and the buttons' hints")
             }
-            (Which::Help, _) => {
+            // help's what eyepiece does (export draws its own pages)
+            _ => {
                 scrolled(ui, body, id, |ui| what(ui, actions));
                 (false, "the readme on github says the same at length")
             }
@@ -387,7 +399,7 @@ fn license() -> String {
 }
 
 /// `add` in a column that scrolls when the window is too short for it, its place kept for each page
-fn scrolled<R>(ui: &mut egui::Ui, body: Rect, id: impl std::hash::Hash + std::fmt::Debug, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+pub(super) fn scrolled<R>(ui: &mut egui::Ui, body: Rect, id: impl std::hash::Hash + std::fmt::Debug, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(Align::Min)));
     egui::ScrollArea::vertical()
         .id_salt(id)
@@ -946,17 +958,17 @@ fn paragraphs(text: &str, heading_first: bool) -> Vec<Para> {
 }
 
 /// a row's note: a few words, or a path, which is mono
-enum Note<'a> {
+pub(super) enum Note<'a> {
     Words(&'a str),
     Path(&'a str),
 }
 
-fn words(text: &str) -> Option<Note<'_>> {
+pub(super) fn words(text: &str) -> Option<Note<'_>> {
     Some(Note::Words(text))
 }
 
 /// what stands at a row's right, from its left
-enum Part<'a> {
+pub(super) enum Part<'a> {
     Switch(bool),
     /// choices side by side, one lit
     Choices(&'a [&'a str], Option<usize>),
@@ -971,13 +983,19 @@ enum Part<'a> {
     Cap(&'a str),
     /// a figure or two, dim
     Words(String),
+    /// a word or two, dim, in the type words are set in
+    Plain(&'a str),
+    /// a slider, 0 to 1, that stops at so many places marked under it
+    Stops(f32, usize),
+    /// a wide picture drawn small, with the upright part kept from it lit: where it is, 0 to 1, or the whole of it
+    Kept(Option<f32>),
     /// "fixed": what is stated, not offered
     Fixed,
     Swatch([u8; 3]),
 }
 
 /// what a part was asked for
-enum Got {
+pub(super) enum Got {
     Pressed,
     Chose(usize),
     Typed(String),
@@ -985,7 +1003,7 @@ enum Got {
 }
 
 impl Part<'_> {
-    fn width(&self, painter: &egui::Painter) -> f32 {
+    pub(super) fn width(&self, painter: &egui::Painter) -> f32 {
         let wide = |text: &str, font_id: FontId| painter.layout_no_wrap(text.to_string(), font_id, FG).size().x;
         match self {
             Part::Switch(_) => 26.0,
@@ -996,13 +1014,16 @@ impl Part<'_> {
             Part::Meter(_) => 120.0,
             Part::Cap(key) => wide(key, font(MONO_MEDIUM, 10.0)) + 10.0,
             Part::Words(text) => wide(text, font(MONO, 11.0)),
+            Part::Plain(text) => wide(text, font(SANS, 11.0)),
+            Part::Stops(..) => 132.0,
+            Part::Kept(_) => 64.0,
             Part::Fixed => spaced_width(painter, "fixed") + 10.0,
             Part::Swatch(_) => 14.0,
         }
     }
 
     /// draws the part in `rect`, 26 high. `name` is its own among the page's.
-    fn draw(&self, ui: &mut egui::Ui, name: &str, rect: Rect) -> Option<Got> {
+    pub(super) fn draw(&self, ui: &mut egui::Ui, name: &str, rect: Rect) -> Option<Got> {
         let painter = ui.painter().clone();
         let middle = rect.center().y;
         match self {
@@ -1058,6 +1079,33 @@ impl Part<'_> {
                 painter.galley(Pos2::new(rect.left(), text_top(&painter, font(MONO, 11.0), middle)), painter.layout_no_wrap(text.clone(), font(MONO, 11.0), DIM), DIM);
                 None
             }
+            Part::Plain(text) => {
+                painter.galley(Pos2::new(rect.left(), text_top(&painter, font(SANS, 11.0), middle)), painter.layout_no_wrap(text.to_string(), font(SANS, 11.0), DIM), DIM);
+                None
+            }
+            // the slider over its marks, the two centered together on the row: 14, 2, and marks 4 high
+            Part::Stops(at, stops) => {
+                let track = Rect::from_center_size(Pos2::new(rect.center().x, middle - 3.5), Vec2::new(rect.width(), 14.0));
+                let slid = widgets::slider(ui, name, track, *at, ACCENT);
+                let (low, high) = (track.left() + 2.0, track.right() - 2.0);
+                for i in 0..*stops {
+                    let x = (low + (high - low) * i as f32 / (*stops - 1).max(1) as f32 - 0.5).round();
+                    painter.rect_filled(Rect::from_min_size(Pos2::new(x, track.bottom() + 2.0), Vec2::new(1.0, 4.0)), 0.0, DIM);
+                }
+                slid.map(Got::Slid)
+            }
+            // 64 x 36, and the part kept 20 across (an upright 9:16 of it), or all of it
+            Part::Kept(at) => {
+                let frame = Rect::from_center_size(rect.center(), Vec2::new(64.0, 36.0));
+                painter.rect_filled(frame, 0.0, KEPT_GROUND);
+                let kept = match at {
+                    Some(at) => Rect::from_min_size(Pos2::new(frame.left() + 1.0 + (frame.width() - 2.0 - 20.0) * at.clamp(0.0, 1.0), frame.top() + 1.0), Vec2::new(20.0, frame.height() - 2.0)),
+                    None => frame.shrink(1.0),
+                };
+                painter.rect_filled(kept.round(), 0.0, FILL);
+                painter.rect_stroke(frame, 0.0, (1.0, LINE), egui::StrokeKind::Inside);
+                None
+            }
             Part::Fixed => {
                 let tag = Rect::from_center_size(rect.center(), Vec2::new(rect.width(), 15.0));
                 painter.rect_stroke(tag, 0.0, (1.0, TAG_LINE), egui::StrokeKind::Inside);
@@ -1079,12 +1127,17 @@ impl Part<'_> {
 /// a page's rows, as the design draws them: a label and its note at the left, the parts at the right, a faint rule
 /// between one row and the next, and a group's name over the rows it heads
 #[derive(Default)]
-struct Rows {
+pub(super) struct Rows {
     after_row: bool,
 }
 
 impl Rows {
-    fn group(&mut self, ui: &mut egui::Ui, name: &str) {
+    /// rows under something else on their page, with the rule before the first of them too (export's from and to)
+    pub(super) fn ruled() -> Rows {
+        Rows { after_row: true }
+    }
+
+    pub(super) fn group(&mut self, ui: &mut egui::Ui, name: &str) {
         ui.add_space(14.0);
         let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 9.5), Sense::hover());
         spaced(ui.painter(), rect.min, name, GROUP);
@@ -1093,7 +1146,7 @@ impl Rows {
     }
 
     /// a row. returns the part asked for, by its place, and what it was asked for.
-    fn row(&mut self, ui: &mut egui::Ui, name: &str, label: &str, note: Option<Note>, parts: &[Part]) -> Option<(usize, Got)> {
+    pub(super) fn row(&mut self, ui: &mut egui::Ui, name: &str, label: &str, note: Option<Note>, parts: &[Part]) -> Option<(usize, Got)> {
         self.line(ui, name, (label, FG), note, parts)
     }
 
@@ -1141,7 +1194,7 @@ impl Rows {
 }
 
 /// a switch's row pressed: it turns over
-fn toggle(got: Option<(usize, Got)>, on: &mut bool) {
+pub(super) fn toggle(got: Option<(usize, Got)>, on: &mut bool) {
     if got.is_some() {
         *on = !*on;
     }
@@ -1155,12 +1208,12 @@ fn typed(got: Option<(usize, Got)>) -> Option<f32> {
     }
 }
 
-fn number(c: char) -> bool {
+pub(super) fn number(c: char) -> bool {
     c.is_ascii_digit() || c == '.'
 }
 
 /// a number or a ratio, as a rate is typed
-fn ratio(c: char) -> bool {
+pub(super) fn ratio(c: char) -> bool {
     number(c) || c == '/'
 }
 
@@ -1173,7 +1226,7 @@ fn hex_of([r, g, b]: [u8; 3]) -> String {
 }
 
 /// words wrapped to `width`, their lines `line` times their size apart
-fn wrapped(text: &str, font_id: FontId, color: Color32, width: f32, line: f32) -> LayoutJob {
+pub(super) fn wrapped(text: &str, font_id: FontId, color: Color32, width: f32, line: f32) -> LayoutJob {
     let mut job = LayoutJob::default();
     job.wrap.max_width = width;
     let size = font_id.size;
@@ -1182,7 +1235,7 @@ fn wrapped(text: &str, font_id: FontId, color: Color32, width: f32, line: f32) -
 }
 
 /// a name in small spaced capitals, mono, with its left top at `at`: a sidebar's heading, a group's name
-fn spaced(painter: &egui::Painter, at: Pos2, text: &str, color: Color32) {
+pub(super) fn spaced(painter: &egui::Painter, at: Pos2, text: &str, color: Color32) {
     let mut job = LayoutJob::default();
     job.append(&text.to_uppercase(), 0.0, TextFormat { font_id: font(MONO_MEDIUM, 9.5), color, extra_letter_spacing: 9.5 * 0.16, ..Default::default() });
     painter.galley(Pos2::new(at.x, text_top(painter, font(MONO_MEDIUM, 9.5), at.y + 4.75)), painter.layout_job(job), color);
