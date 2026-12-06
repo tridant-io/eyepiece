@@ -47,6 +47,8 @@ pub enum Unkeyed {
 pub enum BarRow {
     Row(&'static str, Chosen),
     Slider(Slider),
+    /// open recent: the files opened last, filled in as the menu opens
+    Recent,
 }
 
 /// what a slider of the menu bar sets
@@ -128,6 +130,28 @@ impl Slider {
 pub enum Chosen {
     Key(Key, Mods),
     Unkeyed(Unkeyed),
+    /// one of the files opened last, by its place in the list, the newest first
+    Recent(usize),
+}
+
+/// the commands the menus put under file, out of their own sections: open, the files opened last, and export (the
+/// owner's ask, 2026-12-06). help's table of keys keeps them where they are
+const FILE: [(Key, Mods); 2] = [(Key::O, NONE), (Key::E, CTRL)];
+
+/// the menus' sections: file first, then the table's sections without what file took
+fn menu_sections() -> Vec<(&'static str, Vec<&'static Command>)> {
+    let filed = |c: &Command| c.send.is_some_and(|send| FILE.contains(&send));
+    let file = FILE.iter().filter_map(|&send| commands().find(|c| c.send == Some(send) && c.name.is_some())).collect();
+    std::iter::once(("file", file)).chain(SECTIONS.iter().map(|(section, commands)| (*section, commands.iter().filter(|c| !filed(c)).collect()))).collect()
+}
+
+/// how many of the files opened last the right-click menu lists
+const RECENT_ROWS: usize = 5;
+
+/// a row of the right-click menu: a command, or one of the files opened last
+enum Row<'a> {
+    Command(&'static Command),
+    Recent(usize, &'a str),
 }
 
 /// a command on the table of keys and in the menu
@@ -346,11 +370,11 @@ pub fn sections() -> Vec<(&'static str, Vec<(String, &'static str)>)> {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn bar() -> Vec<(&'static str, Vec<BarRow>)> {
     let mut menus: Vec<(&'static str, Vec<BarRow>)> = Vec::new();
-    for (section, commands) in SECTIONS {
-        for c in commands.iter() {
+    for (section, commands) in menu_sections() {
+        for c in commands {
             let Some(name) = c.name else { continue };
             let Some(does) = c.send.map(|(key, mods)| Chosen::Key(key, mods)).or(c.does.map(Chosen::Unkeyed)) else { continue };
-            let menu = match *section {
+            let menu = match section {
                 "loop and speed" if matches!(c.send, Some((Key::R | Key::A, NONE))) => "loop",
                 "loop and speed" => "speed",
                 other => other,
@@ -363,6 +387,9 @@ pub fn bar() -> Vec<(&'static str, Vec<BarRow>)> {
             // the second of a pair is in the slider already
             if !rows.contains(&row) {
                 rows.push(row);
+            }
+            if c.send == Some((Key::O, NONE)) {
+                rows.push(BarRow::Recent);
             }
         }
     }
@@ -388,7 +415,7 @@ pub fn line(key: Key, mods: Mods) -> Option<(String, String)> {
 /// time; `notes` says a copy takes the clip's notes, and `marks` that marks are selected in markup mode. returns where
 /// it was drawn, and the row chosen.
 #[allow(clippy::too_many_arguments)]
-pub fn menu(ui: &egui::Ui, corner: Pos2, room: Rect, last: Rect, opened: bool, find: &mut String, still: bool, held: bool, (notes, marks): (bool, bool)) -> (Rect, Option<Chosen>) {
+pub fn menu(ui: &egui::Ui, corner: Pos2, room: Rect, last: Rect, opened: bool, find: &mut String, still: bool, held: bool, (notes, marks): (bool, bool), recent: &[std::path::PathBuf]) -> (Rect, Option<Chosen>) {
     let at = Pos2::new(corner.x.min(room.right() - last.width()).max(room.left()), corner.y.min(room.bottom() - last.height()).max(room.top()));
     let mut chosen = None;
     let drawn = widgets::menu(ui, "commands", at, Align2::LEFT_TOP, MENU_WIDTH, 1.0, |ui| {
@@ -416,9 +443,29 @@ pub fn menu(ui: &egui::Ui, corner: Pos2, room: Rect, last: Rect, opened: bool, f
         let found = |c: &Command| act(c).is_some() && shown_name(c, notes, marks).is_some_and(|n| wanted.is_empty() || c.key.to_lowercase().contains(&wanted) || n.contains(&wanted));
         let kept = |c: &Command| held && (c.send == Some((Key::Space, NONE)) || c.send == Some((Key::R, NONE)));
         let timeless = |section: &str, c: &Command| still && (matches!(section, "play" | "loop and speed" | "trim" | "sound") || c.send == Some((Key::T, NONE))) && !kept(c);
-        let shown: Vec<(&str, Vec<&Command>)> = SECTIONS.iter().map(|(section, commands)| (*section, commands.iter().filter(|c| found(c) && !timeless(section, c)).collect::<Vec<_>>())).filter(|(_, commands)| !commands.is_empty()).collect();
+        // the files opened last follow open, by name, and are found by it
+        let names: Vec<String> = recent.iter().take(RECENT_ROWS).map(|path| path.file_name().map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy()).into_owned()).collect();
+        let mut shown: Vec<(&str, Vec<Row>)> = Vec::new();
+        for (section, commands) in menu_sections() {
+            let mut rows = Vec::new();
+            for c in commands {
+                if found(c) && !timeless(section, c) {
+                    rows.push(Row::Command(c));
+                }
+                if c.send == Some((Key::O, NONE)) {
+                    rows.extend(names.iter().enumerate().filter(|(_, name)| wanted.is_empty() || name.to_lowercase().contains(&wanted)).map(|(i, name)| Row::Recent(i, name.as_str())));
+                }
+            }
+            if !rows.is_empty() {
+                shown.push((section, rows));
+            }
+        }
+        let does = |row: &Row| match row {
+            Row::Command(c) => act(c),
+            Row::Recent(i, _) => Some(Chosen::Recent(*i)),
+        };
         if entered {
-            chosen = shown.first().and_then(|(_, commands)| commands.first()).and_then(|c| act(c));
+            chosen = shown.first().and_then(|(_, rows)| rows.first()).and_then(does);
         }
         // the sections in two columns, split where the left holds about half the rows; a heading counts as one
         let weight: Vec<usize> = shown.iter().map(|(_, commands)| commands.len() + 2).collect();
@@ -449,17 +496,21 @@ pub fn menu(ui: &egui::Ui, corner: Pos2, room: Rect, last: Rect, opened: bool, f
                             }
                             widgets::heading(ui, section, &[]);
                             ui.add_space(4.0);
-                            for c in commands {
-                                let (Some(name), Some(does)) = (shown_name(c, notes, marks), act(c)) else { continue };
+                            for shown_row in commands {
+                                let (name, key) = match shown_row {
+                                    Row::Command(c) => (shown_name(c, notes, marks), c.key),
+                                    Row::Recent(_, name) => (Some(*name), ""),
+                                };
+                                let (Some(name), Some(does)) = (name, does(shown_row)) else { continue };
                                 let row = widgets::row(ui, MENU_ROW);
-                                let response = ui.interact(row, ui.scope_id().with(name), Sense::click());
+                                let response = ui.interact(row, ui.scope_id().with(name).with(matches!(shown_row, Row::Recent(..)).then_some(row.top() as i32)), Sense::click());
                                 if response.hovered() {
                                     ui.painter().rect_filled(row, 3.0, HOVER);
                                 }
                                 let galley = ui.painter().layout_no_wrap(name.to_string(), font(SANS, 12.0), FG);
                                 ui.painter().galley(Pos2::new(row.left() + 6.0, text_top(ui.painter(), font(SANS, 12.0), row.center().y)), galley, FG);
-                                if !c.key.is_empty() {
-                                    widgets::key_cap(ui, Pos2::new(row.right() - 6.0, row.center().y), c.key, false, DIM);
+                                if !key.is_empty() {
+                                    widgets::key_cap(ui, Pos2::new(row.right() - 6.0, row.center().y), key, false, DIM);
                                 }
                                 if response.clicked() {
                                     chosen = Some(does);
@@ -530,8 +581,8 @@ mod tests {
     fn the_menu_bar_has_the_right_click_menus_rows() {
         let bar = bar();
         let names: Vec<_> = bar.iter().map(|(section, _)| *section).collect();
-        assert_eq!(names, ["play", "zoom", "tabs", "loop", "speed", "trim", "view", "screenshot", "sound", "window"]);
-        assert_eq!(bar.iter().map(|(_, rows)| rows.len()).sum::<usize>(), 57 + 1 - 6 + 3, "every keyed row and the one with no key, three pairs as sliders");
+        assert_eq!(names, ["file", "play", "zoom", "tabs", "loop", "speed", "trim", "view", "screenshot", "sound", "window"]);
+        assert_eq!(bar.iter().map(|(_, rows)| rows.len()).sum::<usize>(), 57 + 1 - 6 + 3 + 1, "every keyed row and the one with no key, three pairs as sliders, and open recent");
         let rows = |menu: &str| bar.iter().find(|(name, _)| *name == menu).unwrap().1.clone();
         let row = |name: &str| bar.iter().flat_map(|(_, rows)| rows).find_map(|row| match row {
             BarRow::Row(n, chosen) if *n == name => Some(*chosen),
@@ -545,6 +596,18 @@ mod tests {
         assert_eq!(rows("loop").len(), 2);
         assert_eq!(rows("sound"), [BarRow::Row("mute", Chosen::Key(Key::M, NONE)), BarRow::Slider(Slider::Volume)]);
         assert!(rows("zoom").contains(&BarRow::Slider(Slider::Zoom)) && row("zoom in").is_none());
+    }
+
+    /// the menus' file section (the owner's ask, 2026-12-06): open, the files opened last, export. help keeps them
+    /// where they were, and the other sections no longer have them.
+    #[test]
+    fn file_has_open_the_files_opened_last_and_export() {
+        let menus = menu_sections();
+        let (name, file) = &menus[0];
+        assert_eq!((*name, file.iter().map(|c| c.send).collect::<Vec<_>>()), ("file", vec![Some((Key::O, NONE)), Some((Key::E, CTRL))]));
+        assert!(menus[1..].iter().flat_map(|(_, commands)| commands).all(|c| !FILE.iter().any(|&send| c.send == Some(send))));
+        assert_eq!(bar()[0].1, [BarRow::Row("open", Chosen::Key(Key::O, NONE)), BarRow::Recent, BarRow::Row("export", Chosen::Key(Key::E, CTRL))]);
+        assert!(sections().iter().any(|(name, _)| *name == "tabs") && line(Key::O, NONE).is_some(), "help's table is as it was");
     }
 
     /// a slider's place and its level go back and forth, and say what they set.

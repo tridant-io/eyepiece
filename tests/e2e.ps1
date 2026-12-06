@@ -1620,6 +1620,9 @@ Confirm-That 'and brings the minimized window back, its clip as it was' ((-not [
 Stop-Player
 $kept = Get-Content -LiteralPath $settings
 Confirm-That 'the arrows on the images left the volume as it was' ((@($kept -match '^volume') -join '') -eq ($volume -join '')) "the settings say: $($kept -match '^volume'), before: $volume"
+# the image dropped is the newest of the files last opened, for the file menu; the images the arrows went to are not
+$recent = @($kept -match '^recent_files = ') -join ''
+Confirm-That 'a dropped file is the newest of the files last opened, and an arrow adds none' ($recent.StartsWith("recent_files = $(Join-Path $dropped 'a.png')") -and $recent -notmatch 'b\.jpg|c\.png') "the settings say: $recent"
 # the dropped folder's copies, then the folder, each named before it goes. nothing recursive
 foreach ($made in @($images.Keys) + $dropped) {
     if (Test-Path -LiteralPath $made) { Write-Host "removing $made"; Remove-Item -LiteralPath $made }

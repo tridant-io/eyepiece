@@ -2186,6 +2186,10 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
     for path in std::env::args().skip(2) {
         tabs.open(&gpu, path, &wake, false);
     }
+    // the files given at launch join the files last opened, for the file menu
+    for path in std::env::args().skip(1).map(std::path::PathBuf::from).filter(|path| path.is_file()) {
+        settings.opened(&std::path::absolute(&path).unwrap_or(path));
+    }
     let mut updating = Updating::new();
     // the look for a newer release waits for a frame to have reached the display
     // where the pointer is, in physical pixels, while it is in the window; and physical pixels for one of the design's
@@ -2293,6 +2297,7 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                     tabs.tab().browse();
                 }
                 Event::Open(path) => {
+                    settings.opened(Path::new(&path));
                     tabs.open(&gpu, path, &wake, false);
                 }
                 Event::Changed(path) => tabs.reload(&path, Why::Changed, &gpu, &wake),
@@ -2552,6 +2557,7 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
         let size = (gpu.w as f32, gpu.h as f32);
         let (speed, zoom) = tabs.view().map_or((1.0, 1.0), |v| (v.transport.speed(), v.framing.scale(size)));
         window::levels(speed, settings.volume, zoom);
+        window::recent(&settings.recent_files);
         // what the exports said since the last look: one done is said as a screenshot is, with its file to reveal
         for (said, file) in exports.tick() {
             toast = match file {
@@ -2748,10 +2754,12 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 }
                 // from the browser: in place of what the tab shows, or in a tab of its own, as the settings say
                 Action::Open(path) => {
+                    settings.opened(path);
                     tabs.open(&gpu, path.to_string_lossy().into_owned(), &wake, settings.browser_opens_in == settings::Opens::ThisTab);
                 }
                 // the other way, asked for in the browser's right-click menu
                 Action::OpenIn(path, new_tab) => {
+                    settings.opened(path);
                     tabs.open(&gpu, path.to_string_lossy().into_owned(), &wake, !new_tab);
                 }
                 Action::Reveal(file) => window::reveal(file, wake.clone()),

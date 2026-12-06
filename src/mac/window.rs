@@ -59,6 +59,9 @@ thread_local! {
     static ROWS: RefCell<Vec<Chosen>> = const { RefCell::new(Vec::new()) };
     /// the menu bar's sliders, by their tag, each with the words beside it
     static SLIDERS: RefCell<Vec<(Slider, Retained<NSSlider>, Retained<NSTextField>)>> = const { RefCell::new(Vec::new()) };
+    /// open recent's menu, and the files it lists now, by their tag
+    static RECENT_MENU: RefCell<Option<Retained<NSMenu>>> = const { RefCell::new(None) };
+    static RECENT_LISTED: RefCell<Vec<std::path::PathBuf>> = const { RefCell::new(Vec::new()) };
 }
 
 /// the window's metal layer, which may cross to the render thread: a layer is drawn into from any thread.
@@ -253,7 +256,11 @@ define_class!(
     unsafe impl NSMenuDelegate for Delegate {
         // a menu with a slider is opening: the slider goes to where its number is now
         #[unsafe(method(menuWillOpen:))]
-        fn menu_will_open(&self, _menu: &NSMenu) {
+        fn menu_will_open(&self, menu: &NSMenu) {
+            if RECENT_MENU.with_borrow(|recent| recent.as_deref().is_some_and(|recent| std::ptr::eq(recent, menu))) {
+                let target: &AnyObject = self.as_ref();
+                return list_recent(self.mtm(), menu, target);
+            }
             SLIDERS.with_borrow(|sliders| {
                 for (slider, bar, said) in sliders {
                     let now = level(*slider);
@@ -265,6 +272,14 @@ define_class!(
     }
 
     impl Delegate {
+        // a file of open recent: it opens as a file dropped on the window does
+        #[unsafe(method(recentPicked:))]
+        fn recent_picked(&self, item: &NSMenuItem) {
+            if let Some(file) = RECENT_LISTED.with_borrow(|files| files.get(item.tag() as usize).cloned()) {
+                send(Event::Open(file.to_string_lossy().into_owned()));
+            }
+        }
+
         // a slider of the menu bar moved: what it sets is done as the right-click menu's rows are
         #[unsafe(method(sliderMoved:))]
         fn slider_moved(&self, bar: &NSSlider) {
@@ -290,7 +305,8 @@ define_class!(
             match ROWS.with_borrow(|rows| rows.get(item.tag() as usize).copied()) {
                 Some(Chosen::Key(key, mods)) => send(Event::Key { key, mods }),
                 Some(Chosen::Unkeyed(does)) => send(Event::Unkeyed(does)),
-                None => {}
+                // open recent's files have their own action (`recentPicked:`)
+                Some(Chosen::Recent(_)) | None => {}
             }
         }
     }
@@ -582,13 +598,23 @@ fn menu_bar(mtm: MainThreadMarker, delegate: &Delegate) -> Retained<NSMenu> {
                 BarRow::Row(name, does) => {
                     let shown = match does {
                         Chosen::Key(key, held) => equivalent(key, held),
-                        Chosen::Unkeyed(_) => (String::new(), NSEventModifierFlags::empty()),
+                        Chosen::Unkeyed(_) | Chosen::Recent(_) => (String::new(), NSEventModifierFlags::empty()),
                     };
                     let row = item(name, sel!(menuPicked:), shown);
                     unsafe { row.setTarget(Some(target)) };
                     row.setTag(rows.len() as isize);
                     rows.push(does);
                     menu.addItem(&row);
+                }
+                BarRow::Recent => {
+                    // filled in each time it opens (`menuWillOpen:`)
+                    let recent = NSMenu::initWithTitle(mtm.alloc(), &NSString::from_str("open recent"));
+                    recent.setDelegate(Some(ProtocolObject::from_ref(delegate)));
+                    let row = NSMenuItem::new(mtm);
+                    row.setTitle(&NSString::from_str("open recent"));
+                    row.setSubmenu(Some(&recent));
+                    menu.addItem(&row);
+                    RECENT_MENU.set(Some(recent));
                 }
                 BarRow::Slider(slider) => {
                     // set where the speed, volume or zoom is each time its menu opens (`menuWillOpen:`)
@@ -628,6 +654,36 @@ fn slider_row(mtm: MainThreadMarker, slider: Slider, target: &AnyObject, tag: us
         view.addSubview(part);
     }
     (view, bar, said)
+}
+
+/// the files last opened, the newest first, for open recent. any thread.
+static RECENT: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
+
+/// the files last opened, which open recent lists when it opens. any thread.
+pub fn recent(files: &[std::path::PathBuf]) {
+    let mut kept = RECENT.lock().unwrap();
+    if *kept != files {
+        *kept = files.to_vec();
+    }
+}
+
+/// open recent's rows: each file by its name, the newest first, or a row that says there is none.
+fn list_recent(mtm: MainThreadMarker, menu: &NSMenu, target: &AnyObject) {
+    menu.removeAllItems();
+    let files = RECENT.lock().unwrap().clone();
+    if files.is_empty() {
+        let none = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &NSString::from_str("no recent files"), None, &NSString::from_str("")) };
+        menu.addItem(&none);
+    }
+    for (i, file) in files.iter().enumerate() {
+        let name = file.file_name().map_or_else(|| file.to_string_lossy(), |name| name.to_string_lossy());
+        let row = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &NSString::from_str(&name), Some(sel!(recentPicked:)), &NSString::from_str("")) };
+        unsafe { row.setTarget(Some(target)) };
+        row.setTag(i as isize);
+        row.setToolTip(Some(&NSString::from_str(&file.to_string_lossy())));
+        menu.addItem(&row);
+    }
+    RECENT_LISTED.set(files);
 }
 
 /// what the speed, the volume and the zoom are now, as f32 bits, for the menu bar's sliders

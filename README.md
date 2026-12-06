@@ -33,7 +33,7 @@ eyepiece uses code of [FFmpeg](https://ffmpeg.org) licensed under the [LGPLv2.1]
 3. **step:** **F** and **G**, or **←** and **→**. **shift** with an arrow steps ten. the wheel scrubs.
 4. **fullscreen:** **P** or a double-click. **esc** leaves.
 5. **controls** show when the pointer moves. the pin at the left of the bar keeps them up.
-6. **find a key:** **?** for help, or right-click for every command and type to find one. on a mac the menu bar has the same commands, in the same sections, each with its key.
+6. **find a key:** **?** for help, or right-click for every command and type to find one. its first section, **file**, has open, the last five files you opened (by a drop, the browser, the command line or this menu; not a played folder going on), and export. on a mac the menu bar has the same commands, each with its key: file with **open recent** (the last ten), loop and speed as menus of their own, and sliders for speed, volume and zoom.
 
 ## features
 

@@ -68,6 +68,9 @@ pub struct Settings {
     pub browser_folder: Option<PathBuf>,
     /// the folders the browser last opened files from, the newest first
     pub browser_recent: Vec<PathBuf>,
+    /// the files last opened, the newest first: by a launch, a drop, the browser or the file menu, not a played
+    /// folder going on or an arrow stepping (`opened`)
+    pub recent_files: Vec<PathBuf>,
     /// what the browser shows of a folder: its column and its cards, the cards, or the column
     pub browser_view: crate::browse::View,
     /// how the browser orders a folder's entries
@@ -133,6 +136,7 @@ impl Default for Settings {
             copy_notes: true,
             browser_folder: None,
             browser_recent: Vec::new(),
+            recent_files: Vec::new(),
             browser_view: crate::browse::View::Both,
             browser_sort: crate::browse::Sort::default(),
             browser_widths: crate::browse::Widths::default(),
@@ -171,6 +175,13 @@ impl Settings {
     }
 
     /// writes beside the file and renames over it, so a crash cannot leave half a file. keys this build does not know are kept.
+    /// a file opened: the newest of the files last opened, ten of them kept.
+    pub fn opened(&mut self, file: &std::path::Path) {
+        self.recent_files.retain(|kept| kept != file);
+        self.recent_files.insert(0, file.to_path_buf());
+        self.recent_files.truncate(10);
+    }
+
     pub fn save(&self) -> io::Result<()> {
         self.save_to(&file().ok_or_else(|| io::Error::other("the system names no settings folder"))?)
     }
@@ -202,10 +213,11 @@ impl Settings {
     }
 
     /// every value as it is written, in the file's order
-    fn pairs(&self) -> [(&'static str, String); 42] {
+    fn pairs(&self) -> [(&'static str, String); 43] {
         let wxh = |(w, h): (u32, u32)| format!("{w}x{h}");
         let path = |p: &Option<PathBuf>| p.as_ref().map_or(String::new(), |p| p.to_string_lossy().into_owned());
         let recent: Vec<_> = self.browser_recent.iter().map(|p| p.to_string_lossy()).collect();
+        let files: Vec<_> = self.recent_files.iter().map(|p| p.to_string_lossy()).collect();
         let hex = |[r, g, b]: [u8; 3]| format!("#{r:02x}{g:02x}{b:02x}");
         [
             ("readout", word(&READOUT, self.timecode)),
@@ -239,6 +251,7 @@ impl Settings {
             ("browser_folder", path(&self.browser_folder)),
             ("browser_start", path(&self.browser_start)),
             ("browser_recent", recent.join(" | ")),
+            ("recent_files", files.join(" | ")),
             ("browser_view", word(&VIEWS, self.browser_view)),
             ("browser_sort", format!("{} {}", word(&crate::browse::SORTS, self.browser_sort.by), word(&crate::browse::WAYS, self.browser_sort.descending))),
             // the sidebar, the columns as far as the last one dragged, the metadata column
@@ -293,6 +306,7 @@ impl Settings {
             "browser_start" => self.browser_start = folder(v),
             // a bar cannot be in a windows path
             "browser_recent" => self.browser_recent = v.split('|').filter_map(|p| folder(p.trim())).collect(),
+            "recent_files" => self.recent_files = v.split('|').filter_map(|p| folder(p.trim())).collect(),
             "browser_view" => self.browser_view = pick(&VIEWS, v)?,
             // what it is sorted by, then which way: "date modified descending". a date this system does not keep reads
             // as nothing
@@ -394,6 +408,18 @@ fn folder(v: &str) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
+    /// a file opened goes first among the files last opened, once, and ten are kept.
+    #[test]
+    fn a_file_opened_is_the_newest_of_ten() {
+        let mut settings = Settings::default();
+        for n in 0..12 {
+            settings.opened(Path::new(&format!("{n}.mov")));
+        }
+        settings.opened(Path::new("5.mov"));
+        let names: Vec<_> = settings.recent_files.iter().map(|p| p.to_string_lossy().into_owned()).collect();
+        assert_eq!(names, ["5.mov", "11.mov", "10.mov", "9.mov", "8.mov", "7.mov", "6.mov", "4.mov", "3.mov", "2.mov"]);
+    }
+
     /// a folder of its own for one test, not made yet: `save_to` makes it
     fn scratch(test: &str) -> PathBuf {
         std::env::temp_dir().join(format!("eyepiece-settings-{test}-{}", std::process::id()))
@@ -441,6 +467,7 @@ mod tests {
             copy_notes: false,
             browser_folder: Some(PathBuf::from(r"D:\delivery 2026-11-20\wall")),
             browser_recent: vec![PathBuf::from(r"D:\delivery 2026-11-20\wall"), PathBuf::from(r"\\nas\renders = out\totems")],
+            recent_files: vec![PathBuf::from(r"D:\delivery 2026-11-20\wall\a.mov"), PathBuf::from(r"\\nas\renders = out\b.png")],
             browser_view: crate::browse::View::List,
             browser_sort: crate::browse::Sort { by: crate::browse::By::Size, descending: true },
             browser_widths: { let mut w = crate::browse::Widths { side: 180.0, main: 96.5, meta: 300.0, ..Default::default() }; w.set_column(2, 200.5); w },

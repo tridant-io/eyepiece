@@ -1442,19 +1442,20 @@ impl Ui {
             if opened {
                 self.commands_find.clear();
             }
-            let (drawn, picked) = keys::menu(ui, at, room, self.commands_rect, opened, &mut self.commands_find, !framed(model), model.held.is_some(), (model.copy_notes, marks));
+            let (drawn, picked) = keys::menu(ui, at, room, self.commands_rect, opened, &mut self.commands_find, !framed(model), model.held.is_some(), (model.copy_notes, marks), &screen.settings.recent_files);
             self.commands_rect = drawn;
             if picked.is_some() {
                 (chosen, self.commands) = (picked, None);
             }
         }
         if let Some(chosen) = chosen {
-            actions.push(match chosen {
-                keys::Chosen::Key(key, mods) => Action::Key(key, mods),
-                keys::Chosen::Unkeyed(keys::Unkeyed::CopyNotes) => Action::CopyNotes(!model.copy_notes),
-                keys::Chosen::Unkeyed(keys::Unkeyed::Speed(speed)) => Action::Speed(speed),
-                keys::Chosen::Unkeyed(keys::Unkeyed::Volume(to)) => Action::Volume(to),
-                keys::Chosen::Unkeyed(keys::Unkeyed::Zoom(zoom)) => Action::Zoom(Some(zoom)),
+            actions.extend(match chosen {
+                keys::Chosen::Recent(i) => screen.settings.recent_files.get(i).cloned().map(Action::Open),
+                keys::Chosen::Key(key, mods) => Some(Action::Key(key, mods)),
+                keys::Chosen::Unkeyed(keys::Unkeyed::CopyNotes) => Some(Action::CopyNotes(!model.copy_notes)),
+                keys::Chosen::Unkeyed(keys::Unkeyed::Speed(speed)) => Some(Action::Speed(speed)),
+                keys::Chosen::Unkeyed(keys::Unkeyed::Volume(to)) => Some(Action::Volume(to)),
+                keys::Chosen::Unkeyed(keys::Unkeyed::Zoom(zoom)) => Some(Action::Zoom(Some(zoom))),
             });
         }
 
@@ -4231,6 +4232,22 @@ pub(super) mod tests {
         [(x, y, None), (x, y, Some((Right, true))), (x, y, Some((Right, false))), (x, y, None), (x, y, None)]
     }
 
+    /// the right-click menu's file section lists the files opened last under open, by name, and one chosen opens as
+    /// the browser opens a file (the owner's ask, 2026-12-06)
+    #[test]
+    fn a_file_opened_last_opens_from_the_right_click_menu() {
+        use crate::event::Button::Left;
+        let file = PathBuf::from(r"D:\shots\a.mov");
+        let settings = Settings { recent_files: vec![file.clone()], ..Settings::default() };
+        let screen = Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model()), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &settings };
+        let mut ui = Ui::new((640, 360), 1.0, false, None, None);
+        drive_on(&mut ui, &screen, &right_click(100.0, 60.0));
+        std::thread::sleep(Duration::from_millis(350));
+        // file's heading, then open (77 to 101 down) and the file (101 to 125)
+        let at = [(200.0, 113.0, None), (200.0, 113.0, Some((Left, true))), (200.0, 113.0, Some((Left, false)))];
+        assert_eq!(drive_on(&mut ui, &screen, &at), vec![Action::Open(file)]);
+    }
+
     /// a right click on the picture opens every command where it was made; a click on a row sends that row's key and
     /// does nothing else (the window neither moves nor fills the display), and the menu closes. a second click at once
     /// on the picture under it is no double click.
@@ -4239,15 +4256,15 @@ pub(super) mod tests {
         use crate::event::Button::Left;
         let mut ui = Ui::new((640, 360), 1.0, false, None, None);
         // the menu is laid out once unseen, then stands 8 in from the top, too tall for the window: under its field
-        // (26, and 10 after it), the left column's third row (next frame) is 125 to 149 down
+        // (26, and 10 after it) and the file section (a heading and two rows), play's third row (next frame) is 203 to 227 down
         let mut actions = drive(&mut ui, &right_click(100.0, 60.0));
         assert!(ui.commands.is_some(), "the right click opened the menu");
         // long enough for the right click not to count with the clicks after it
         std::thread::sleep(Duration::from_millis(350));
-        actions.extend(drive(&mut ui, &[(200.0, 137.0, None), (200.0, 137.0, Some((Left, true))), (200.0, 137.0, Some((Left, false)))]));
+        actions.extend(drive(&mut ui, &[(200.0, 215.0, None), (200.0, 215.0, Some((Left, true))), (200.0, 215.0, Some((Left, false)))]));
         assert_eq!(actions, vec![Action::Key(Key::G, keys::NONE)]);
         assert!(ui.commands.is_none(), "the menu closes once a row is chosen");
-        let again = drive(&mut ui, &[(200.0, 137.0, None), (200.0, 137.0, Some((Left, true))), (200.0, 137.0, Some((Left, false)))]);
+        let again = drive(&mut ui, &[(200.0, 215.0, None), (200.0, 215.0, Some((Left, true))), (200.0, 215.0, Some((Left, false)))]);
         assert_eq!(again, vec![]);
     }
 
