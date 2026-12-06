@@ -253,7 +253,7 @@ if ($parts.Count) {
     if ($runtime.Count) { Add-Line "  the compiler's $($runtime -join ' and '), linked into each library, whose licenses are in section 4" }
     Add-Line ''
 }
-Add-Line "ffmpeg is not part of $exe. it is the separate $libs: eyepiece loads the libraries",
+Add-Line "ffmpeg is not part of $exe. it is the separate $libs`: eyepiece loads the libraries",
     'when it starts and runs the program to export. you may replace them with ffmpeg built your own way, changed or not:',
     "build release $release, or a later one whose libraries keep the same major versions (the number in each file name), as",
     'shared libraries with its program, and put your files in place of these. eyepiece needs nothing else to use them.'
