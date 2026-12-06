@@ -1204,6 +1204,14 @@ impl Tab {
         Tab { path: None, view: None, error: None, browsing: false, facts: None, mode: settings::Loop::One, played: None, coming: None, parked: Vec::new(), held: 0, label: String::new(), watch: None, notes: None }
     }
 
+    /// the browser laid over what the tab holds, which stops playing under it: O, and what goes to the browser as O does.
+    fn browse(&mut self) {
+        self.browsing = true;
+        if let Some(v) = &mut self.view {
+            v.set_playing(false);
+        }
+    }
+
     /// a tab for a file: its clip, or why there is none.
     fn open(gpu: &Gpu, path: String, clip: Result<Clip, String>, hz: f64, settings: &Settings, wake: &Sender<Event>) -> Tab {
         let (facts, watch) = (Some(read_facts(&path, wake)), Some(Watching::start(&path, wake)));
@@ -1468,13 +1476,13 @@ impl Tabs {
         (coming.played, coming.play) = (Some(Played::new(title, folder, files.to_vec(), wake, local, true)), true);
     }
 
-    /// `play_folder` for a folder asked for by name: in the browser, dropped on the window, or handed to the player,
-    /// which `again` names (`folder::ask`). the clips of one that had to be asked about are kept in `asking` for a
-    /// few seconds, and play when they are asked for again in that time.
-    fn play_folder_or_ask(&mut self, gpu: &Gpu, folder: &Path, clips: Result<folder::Clips, String>, wake: &Sender<Event>, replace: bool, asking: &mut Option<(Vec<std::path::PathBuf>, Instant)>, again: &str) -> Option<String> {
+    /// `play_folder` for a folder asked for by name in the browser, which `again` names (`folder::ask`). the clips of
+    /// one that had to be asked about are kept in `asking` for a few seconds, and play when they are asked for again
+    /// in that time.
+    fn play_folder_or_ask(&mut self, gpu: &Gpu, folder: &Path, clips: Result<folder::Clips, String>, wake: &Sender<Event>, asking: &mut Option<(Vec<std::path::PathBuf>, Instant)>, again: &str) -> Option<String> {
         let items = clips.as_ref().map(|clips| clips.items.clone()).unwrap_or_default();
         let asked = folder::answered(asking.take(), &items, Instant::now());
-        let said = self.play_folder(gpu, folder, clips, wake, replace, asked, again)?;
+        let said = self.play_folder(gpu, folder, clips, wake, asked, again)?;
         *asking = (!asked).then(|| (items, Instant::now() + folder::ASKED_FOR));
         Some(said)
     }
@@ -1483,12 +1491,12 @@ impl Tabs {
     /// first, with the folder's loop mode. on a network volume it first asks, once, with the count of clips it will
     /// open (`asked` says that has just been done); there each clip is opened only when it is played. returns what
     /// there is to say about it.
-    fn play_folder(&mut self, gpu: &Gpu, folder: &Path, clips: Result<folder::Clips, String>, wake: &Sender<Event>, replace: bool, asked: bool, again: &str) -> Option<String> {
+    fn play_folder(&mut self, gpu: &Gpu, folder: &Path, clips: Result<folder::Clips, String>, wake: &Sender<Event>, asked: bool, again: &str) -> Option<String> {
         let clips = match clips {
             Ok(clips) => clips,
             Err(why) => return Some(why),
         };
-        let none = if clips.deep { "no video or sound file in this folder or its subfolders" } else { "no video or sound file in this folder" };
+        let none = if clips.deep { "no video, sound file or image in this folder or its subfolders" } else { "no video, sound file or image in this folder" };
         let Some(first) = clips.items.first().map(|first| first.to_string_lossy().into_owned()) else { return Some(none.into()) };
         let network = browse::volume_of(folder) == browse::Volume::Network;
         if let Some(ask) = folder::ask(browse::volume_of(folder), clips.items.len(), again, asked) {
@@ -1496,7 +1504,7 @@ impl Tabs {
         }
         let title = folder.file_name().map_or_else(|| folder.to_string_lossy().into_owned(), |n| n.to_string_lossy().into_owned());
         let said = clips.said();
-        let coming = self.open(gpu, first, wake, replace);
+        let coming = self.open(gpu, first, wake, true);
         (coming.played, coming.play) = (Some(Played::new(title, folder, clips.items, wake, !network, clips.stills)), true);
         said
     }
@@ -1615,6 +1623,30 @@ impl Tabs {
         if let Some(to) = folder::step(played.items.len(), from, by) {
             self.go_item(to, Why::Stepped, gpu, wake);
         }
+    }
+
+    /// an arrow on a still, which has no frames to step (the owner's ask, 2026-12-06): in a played folder the clip
+    /// before or after, as control with an arrow goes; a still opened alone gives its place to the still before or
+    /// after it among its folder's, in name order and round the ends, counted from the one on its way. false where
+    /// the tab shows no still.
+    fn step_still(&mut self, by: i64, gpu: &Gpu, wake: &Sender<Event>) -> bool {
+        let tab = self.tab();
+        if !tab.view.as_ref().is_some_and(|v| matches!(v.clip.lane, Lane::Stills(_)) && v.clip.timeline.frames() == 1) {
+            return false;
+        }
+        if tab.played.is_some() {
+            self.step_item(by, gpu, wake);
+            return true;
+        }
+        let Some(from) = tab.coming.as_ref().map(|c| c.path.clone()).or_else(|| tab.path.clone()) else { return false };
+        let from = std::path::PathBuf::from(from);
+        // the folder's listing alone, as the browser reads it (adr 0004): only the still stepped to is opened
+        let Some(stills) = from.parent().and_then(|folder| browse::list(folder).ok()).map(|entries| folder::stills(&entries).0) else { return true };
+        let to = stills.iter().position(|still| still.file_name() == from.file_name()).and_then(|at| folder::step(stills.len(), at, by));
+        if let Some(to) = to.and_then(|to| stills.get(to)) {
+            self.open(gpu, to.to_string_lossy().into_owned(), wake, true);
+        }
+        true
     }
 
     /// play ran off the end of the folder's clip: the next takes over, when the loop mode has one.
@@ -2009,18 +2041,6 @@ fn cache_bytes(settings: &Settings) -> u64 {
     (settings.cache_limit as f64 * (1u64 << 30) as f64) as u64
 }
 
-/// walks a folder and its subfolders (`folder::walk`, with its lone stills when `stills`) on a thread of its own, and
-/// wakes the player when that is done.
-fn walk_off(folder: std::path::PathBuf, stills: bool, wake: &Sender<Event>) -> (std::path::PathBuf, Receiver<Result<folder::Clips, String>>) {
-    let (done, walked) = std::sync::mpsc::channel();
-    let (at, wake) = (folder.clone(), wake.clone());
-    std::thread::spawn(move || {
-        let _ = done.send(folder::walk(&at, stills));
-        let _ = wake.send(Event::Wake);
-    });
-    (folder, walked)
-}
-
 fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Option<(String, Result<Clip, String>)>, settings: &mut Settings) {
     let (w, h) = window::client_size(window);
     // declared before the tabs on purpose: a clip, and with it any decoder writing to this device, goes first
@@ -2063,7 +2083,7 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
     // when the controls want another look with nothing new from the window: they are due to fade
     let mut ui_due: Option<Instant> = None;
     // the file given at launch is open already, unless its frames have to be counted: that is done from here
-    // a folder given at launch is no clip: it plays as a played folder once the tabs are there
+    // a folder given at launch is no clip: the browser shows it once there is one
     let folder = first.as_ref().map(|(path, _)| std::path::PathBuf::from(path)).filter(|path| path.is_dir());
     let (first, to_count) = match first {
         Some(_) if folder.is_some() => (Tab::empty(), None),
@@ -2095,9 +2115,10 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
     if let Some(path) = to_count {
         tabs.open(&gpu, path, &wake, true);
     }
-    // a folder dropped on the window, given at launch or handed over plays with its subfolders' clips (the owner's
-    // word, 2026-11-26): a drop cannot ask for them. the walk is off this thread, as a big tree would hold the window
-    let mut walking = folder.map(|folder| walk_off(folder, settings.folder_stills, &wake));
+    // a folder given at launch opens in the browser, as a dropped one does
+    if let Some(folder) = &folder {
+        ui.browse_to(folder);
+    }
     // more files given at launch, as an update's restart gives the files that were open: each in a tab of its own
     for path in std::env::args().skip(2) {
         tabs.open(&gpu, path, &wake, false);
@@ -2202,9 +2223,12 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                     pointer = None;
                     ui.pointer_leave();
                 }
-                // a folder dropped on the window or handed over by another launch plays as a played folder, in a tab
-                // of its own as a file gets one (the owner's ask, 2026-11-24), once its walk is done
-                Event::Open(path) if Path::new(&path).is_dir() => walking = Some(walk_off(path.into(), settings.folder_stills, &wake)),
+                // a folder dropped on the window or handed over by another launch opens in the browser, over the tab
+                // that is up, as O does (the owner's ask, 2026-12-06, in place of playing it with its subfolders)
+                Event::Open(path) if Path::new(&path).is_dir() => {
+                    ui.browse_to(Path::new(&path));
+                    tabs.tab().browse();
+                }
                 Event::Open(path) => {
                     tabs.open(&gpu, path, &wake, false);
                 }
@@ -2318,6 +2342,8 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 // control with an arrow: the played folder's clip before or after (the owner's word, 2026-11-24, in place
                 // of page up and page down)
                 Event::Key { key: key @ (Key::Left | Key::Right), mods } if mods.ctrl && !mods.alt => tabs.step_item(if key == Key::Left { -1 } else { 1 }, &gpu, &wake),
+                // an arrow on a still: the still before or after it
+                Event::Key { key: key @ (Key::Left | Key::Right), mods } if !mods.alt && tabs.step_still(if key == Key::Left { -1 } else { 1 }, &gpu, &wake) => {}
                 // the keys that are not one clip's: a new tab, the browser over this one, fullscreen (with shift, on
                 // the next display), the readout, the guides, the loop mode and loop analysis, markup mode
                 Event::Key { key, mods } if !mods.ctrl && !mods.alt && matches!(key, Key::N | Key::O | Key::P | Key::T | Key::D | Key::C | Key::R | Key::A | Key::S | Key::I | Key::M | Key::E | Key::Up | Key::Down) => match key {
@@ -2351,13 +2377,7 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                         }
                     }
                     Key::I => ui.toggle_facts(),
-                    Key::O => {
-                        let tab = tabs.tab();
-                        tab.browsing = true;
-                        if let Some(v) = &mut tab.view {
-                            v.set_playing(false);
-                        }
-                    }
+                    Key::O => tabs.tab().browse(),
                     Key::P => {
                         fullscreen = !fullscreen || mods.shift;
                         window::set_fullscreen(window, fullscreen, mods.shift);
@@ -2735,30 +2755,23 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                     let tab = tabs.tab();
                     if let Some(played) = &tab.played {
                         ui.browse_to(&played.folder);
-                        tab.browsing = true;
-                        if let Some(v) = &mut tab.view {
-                            v.set_playing(false);
-                        }
+                        tab.browse();
                     }
                 }
                 // as O does, on the tab's file, selected in its folder (the tab menu's "show in browser")
                 Action::ShowInBrowser(file) => {
                     ui.show_in_browser(file);
-                    let tab = tabs.tab();
-                    tab.browsing = true;
-                    if let Some(v) = &mut tab.view {
-                        v.set_playing(false);
-                    }
+                    tabs.tab().browse();
                 }
                 Action::PlayFiles(files) => tabs.play_files(&gpu, files, &wake),
                 Action::PlayFolder(folder) => {
-                    if let Some(said) = tabs.play_folder_or_ask(&gpu, folder, folder::listed(folder, settings.folder_stills), &wake, true, &mut asked_folder, "play folder") {
+                    if let Some(said) = tabs.play_folder_or_ask(&gpu, folder, folder::listed(folder, settings.folder_stills), &wake, &mut asked_folder, "play folder") {
                         toast = say(said);
                     }
                 }
                 // walked by the browser, off this thread
                 Action::PlayTree(folder, clips) => {
-                    if let Some(said) = tabs.play_folder_or_ask(&gpu, folder, clips.clone(), &wake, true, &mut asked_folder, "play with subfolders") {
+                    if let Some(said) = tabs.play_folder_or_ask(&gpu, folder, clips.clone(), &wake, &mut asked_folder, "play with subfolders") {
                         toast = say(said);
                     }
                 }
@@ -2902,15 +2915,6 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 }
             }
             Err(why) => toast = say(why),
-        }
-        // a dropped folder's walk is done: it plays, in a tab of its own
-        if let Some(clips) = walking.as_ref().and_then(|(_, done)| done.try_recv().ok()) {
-            if let Some((folder, _)) = walking.take() {
-                if let Some(said) = tabs.play_folder_or_ask(&gpu, &folder, clips, &wake, false, &mut asked_folder, "drop it") {
-                    toast = say(said);
-                }
-                again = true;
-            }
         }
         tabs.park(&gpu, &wake);
         again |= tabs.settle(window);
@@ -3137,6 +3141,34 @@ mod tests {
             }
         }
         assert_eq!((tabs.all.len(), coming, tabs.up), (4, 3, 3));
+    }
+
+    /// an arrow on a still opened alone brings up the still after or before it in its folder, in its place: a press
+    /// while one is on its way goes on from that one, and the ends go round. on a video the arrows step frames.
+    #[test]
+    fn an_arrow_on_a_still_goes_to_the_next_still_in_its_folder() {
+        let media = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("media");
+        let stills = folder::stills(&browse::list(&media).unwrap()).0;
+        let at = stills.iter().position(|s| s.ends_with("still_8bit.png")).expect("the still is listed");
+        let (gpu, view) = view("still_8bit.png");
+        let (wake, _woken) = std::sync::mpsc::channel();
+        let keeper = notes::Keeper::start(None, || {});
+        let path = Some(media.join("still_8bit.png").to_string_lossy().into_owned());
+        let mut tabs = Tabs { all: vec![Tab { view: Some(view), path, ..Tab::empty() }], up: 0, closed: Vec::new(), hz: 60.0, stragglers: Vec::new(), play_on_open: false, noted: HashMap::new(), keeper };
+        let coming = |tabs: &Tabs| tabs.all[0].coming.as_ref().map(|c| PathBuf::from(&c.path));
+        assert!(tabs.step_still(1, &gpu, &wake));
+        assert_eq!((tabs.all.len(), coming(&tabs)), (1, Some(stills[(at + 1) % stills.len()].clone())), "the next still, in the tab's place");
+        assert!(tabs.step_still(1, &gpu, &wake));
+        assert_eq!(coming(&tabs), Some(stills[(at + 2) % stills.len()].clone()), "on from the one on its way");
+        assert!(tabs.step_still(-(at as i64) - 3, &gpu, &wake));
+        assert_eq!(coming(&tabs), stills.last().cloned(), "round the first to the last");
+        let Tabs { all, stragglers, .. } = &mut tabs;
+        if let Some(gone) = all[0].coming.take() {
+            let_go(gone, stragglers);
+        }
+        let video = Clip::open(&media.join("h264_320.mp4").to_string_lossy()).expect("open");
+        tabs.all[0].view = Some(View::new(&gpu, video, 60.0).expect("view"));
+        assert!(!tabs.step_still(1, &gpu, &wake), "a video's arrows step its frames");
     }
 
     /// removes what a test made, a file at a time by its name, then its folders, which must then be empty

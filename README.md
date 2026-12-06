@@ -28,7 +28,7 @@ eyepiece uses code of [FFmpeg](https://ffmpeg.org) licensed under the [LGPLv2.1]
 
 ## quick start
 
-1. **open:** drop a file or folder on the window, or press **O** for the browser.
+1. **open:** drop a file on the window, or a folder to open it in the browser, or press **O** for the browser.
 2. **play:** **space** or a click plays and pauses.
 3. **step:** **F** and **G**, or **←** and **→**. **shift** with an arrow steps ten. the wheel scrubs.
 4. **fullscreen:** **P** or a double-click. **esc** leaves.
@@ -164,15 +164,15 @@ wav, w64, aif, aiff, caf, mp3, flac, m4a, aac, ogg, opus, wma, ac3, eac3 and dts
 ![a played folder's clip list, odd rates and size in amber](docs/images/played-folder.png)
 *a played folder's clip list, odd rates and size in amber*
 
-a folder's clips, played in name order in one tab. press **open folder** in the browser, or drop a folder on the window.
+a folder's clips, played in name order in one tab. press **open folder** in the browser.
 
 - **R** goes round loop all, one and off. **ctrl+←** and **ctrl+→** go to the clip before and after.
 - every clip starts from its first frame, whether play runs on to it or you step to it.
 - click the tab to list the clips. a size or rate unlike the first clip's is amber.
 - nothing jumps at a cut: the window is sized once and the next clip is ready.
 - **play with subfolders** (right-click a folder, or **ctrl+shift+enter**) plays its own clips, then each subfolder's, depth first. the list names each by its path from the folder. it stops at 2000 videos or 10000 folders, and says so.
-- a folder dropped on the window, or given to eyepiece at launch, plays with its subfolders the same way.
-- **stills:** a played folder plays its videos and sequences. turn on settings > playback > **play stills in a played folder** and its lone stills play too, in name order with the rest: each holds for 5 seconds while play runs (**hold a still for** sets 0.5 to 60), then play goes on as at a clip's end. paused, a still stays. a still among files picked together in the browser holds the same way, whatever the setting.
+- a folder dropped on the window, or given to eyepiece at launch, opens in the browser, laid over the tab that is up, as **O** does.
+- **stills:** a folder of images alone, with no video or sound file, plays its images, each held as below. otherwise a played folder plays its videos and sequences. turn on settings > playback > **play stills in a played folder** and its lone stills play too, in name order with the rest: each holds for 5 seconds while play runs (**hold a still for** sets 0.5 to 60), then play goes on as at a clip's end. paused, a still stays. a still among files picked together in the browser holds the same way, whatever the setting.
 
 ---
 
@@ -285,7 +285,7 @@ on a Mac, command does what control does.
 | | key | does |
 |---|---|---|
 | **play** | space | play / pause |
-| | F · G, or ← · → | previous / next frame |
+| | F · G, or ← · → | previous / next frame; on an image, the image before / after in its folder |
 | | shift+F · shift+G, or home · end | first / last frame (with a trim set, first is its in frame) |
 | | shift+← · shift+→ | ten frames back / forward |
 | | J · K · L | reverse · stop · forward (J and L double the speed each press) |

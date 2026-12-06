@@ -1223,12 +1223,14 @@ Assert-Title 'which play then stays in' '^x_roll\.mov . \d / 3 . .* . loop one .
 Send-Key 0x52
 Wait-Title 'and R again is all: nothing about the loop in the title' { param($t) $t -match ' . clip 3 of 4' -and $t -notmatch ' loop ' } 'clip 3 of 4 and no loop mode'
 Stop-Player
-# a folder given to the player at launch plays as a played folder too, with its subfolders' clips, as a drop does:
-# its own four, then the two in shots
-Start-Player $tree
-Start-Sleep -Milliseconds 1500; Send-Key 0x20
-Assert-Title 'a folder given at launch plays as a played folder, with its subfolders' ' . clip [1-5] of 6( . \d+ held at cuts)?$'
+# a folder given to the player at launch opens in the browser, as a dropped one does: here the folder of shots, while
+# the settings name the tree. the browser keeps the folder it is in between runs, which is how this is read back
+Start-Player $shots
+Assert-Title 'a folder given at launch opens the browser' '^eyepiece$'
+Start-Sleep -Milliseconds 500
 Stop-Player
+$kept = Get-Content -LiteralPath (Join-Path $env:APPDATA 'eyepiece\settings.txt')
+Confirm-That 'on that folder' ($kept -contains "browser_folder = $shots") "the settings say: $($kept -match 'browser_folder')"
 # what the section made, file by file, then its folders, each named before it goes. nothing recursive
 foreach ($made in @($copies.Keys) + (Join-Path $tree 'notes.txt'), (Join-Path $tree 'y_broken.mov'), $shots, $tree, $above, $wrap) {
     if (Test-Path -LiteralPath $made) { Write-Host "removing $made"; Remove-Item -LiteralPath $made }
@@ -1497,27 +1499,32 @@ public static class EyepieceDrop {
 [void][EyepieceE2e]::PostMessage($script:h, 0x233, [EyepieceDrop]::Files((Join-Path $media 'h264_64.mp4')), [IntPtr]::Zero)
 $script:name = 'h264_64.mp4'; Assert-Frame 'a file dropped on the window opens' 0 12
 Send-Key 0xDD; $script:name = 'hapq_64.mov'; Assert-Frame 'in a tab of its own: what was open is still there, on its frame' 2 3
-# a folder dropped on the window plays as a played folder, in a tab of its own: here the tests' own clips
-[void][EyepieceE2e]::PostMessage($script:h, 0x233, [EyepieceDrop]::Files($media), [IntPtr]::Zero)
-Start-Sleep -Milliseconds 1500; Send-Key 0x20
-Assert-Title 'a folder dropped on the window plays as a played folder' ' . clip \d+ of \d+'
-Send-Key 0xDD; $script:name = 'hapq_64.mov'; Assert-Frame 'in a tab of its own: the clip that was up is still there, on its frame' 2 3
-# a drop cannot ask for a folder's subfolders, so it takes them: a folder with its clips only in a subfolder plays them
-$dropped = Join-Path $env:APPDATA 'dropped'; $within = Join-Path $dropped 'within'
-New-Item -ItemType Directory $dropped, $within | Out-Null
-Copy-Item (Join-Path $media 'hap_64.mov'), (Join-Path $media 'hapq_64.mov') $within
+# a folder dropped on the window opens in the browser, laid over the clip that is up (the owner's ask, 2026-12-06):
+# here a folder of three images and nothing else
+$dropped = Join-Path $env:APPDATA 'dropped'
+New-Item -ItemType Directory $dropped | Out-Null
+$images = [ordered]@{ (Join-Path $dropped 'a.png') = 'still_8bit.png'; (Join-Path $dropped 'b.jpg') = 'still.jpg'; (Join-Path $dropped 'c.png') = 'still_16bit.png' }
+foreach ($to in $images.Keys) { Copy-Item -LiteralPath (Join-Path $media $images[$to]) -Destination $to }
 [void][EyepieceE2e]::PostMessage($script:h, 0x233, [EyepieceDrop]::Files($dropped), [IntPtr]::Zero)
-# it plays at once, and the title follows only a clip that stands still: paused, as above
-Start-Sleep -Milliseconds 1500; Send-Key 0x20
-Assert-Title 'a folder dropped on the window plays the clips of its subfolders' ' . clip \d+ of 2'
+Assert-Title 'a folder dropped on the window opens in the browser, over the clip' '^hapq_64\.mov . .* . browser$'
+# a folder of images alone plays them, with stills in a played folder off: shift + enter. a held still's transport
+# stands still, so the title follows it while it plays
+Start-Sleep -Milliseconds 800; Send-Key 0x0D 1 1
+Assert-Title 'shift + enter plays a folder of images alone, each held' '^a\.png . 0 / 1 . .* . clip 1 of 3( . \d+ held at cuts)?$'
+Send-Key 0x27; Assert-Title 'the right arrow on a played image goes to the next' '^b\.jpg . 0 / 1 . .* . clip 2 of 3( . \d+ held at cuts)?$'
+# an image opened alone: the arrows go through its folder's images in its place, round the ends
+[void][EyepieceE2e]::PostMessage($script:h, 0x233, [EyepieceDrop]::Files((Join-Path $dropped 'a.png')), [IntPtr]::Zero)
+Wait-Title 'a dropped image opens alone' { param($t) $t -match '^a\.png . 0 / 1' -and $t -notmatch ' clip \d' } 'a.png, no folder'
+Send-Key 0x27; Wait-Title 'the right arrow on an image alone opens the next in its folder' { param($t) $t -match '^b\.jpg . 0 / 1' -and $t -notmatch ' clip \d' } 'b.jpg, no folder'
+Send-Key 0x25 2; Assert-Title 'and the left arrow goes back, round the first to the last' '^c\.png . 0 / 1'
 [void][EyepieceE2e]::ShowWindow($script:h, 6); Start-Sleep -Milliseconds 400
 $before = Get-Title
 Start-Again 'a launch with no file exits at once' @{}
 Start-Sleep -Milliseconds 400
 Confirm-That 'and brings the minimized window back, its clip as it was' ((-not [EyepieceE2e]::IsIconic($script:h)) -and (Get-Title) -eq $before) "minimized: $([EyepieceE2e]::IsIconic($script:h)), title '$(Get-Title)', was '$before'"
 Stop-Player
-# the dropped folder's copies, then its two folders, each named before it goes. nothing recursive
-foreach ($made in (Join-Path $within 'hap_64.mov'), (Join-Path $within 'hapq_64.mov'), $within, $dropped) {
+# the dropped folder's copies, then the folder, each named before it goes. nothing recursive
+foreach ($made in @($images.Keys) + $dropped) {
     if (Test-Path -LiteralPath $made) { Write-Host "removing $made"; Remove-Item -LiteralPath $made }
 }
 
@@ -1528,8 +1535,10 @@ $held = Join-Path $env:APPDATA 'held'
 New-Item -ItemType Directory $held | Out-Null
 Copy-Item -LiteralPath (Join-Path $media 'still_8bit.png') -Destination (Join-Path $held 'a_still.png')
 Copy-Item -LiteralPath (Join-Path $media 'hapq_64.mov') -Destination (Join-Path $held 'b_clip.mov')
-Set-Content -LiteralPath $settings -Value 'mute = on', 'play_on_open = off', "browser_folder = $env:APPDATA", 'loop_folder = off', 'folder_stills = on', 'still_seconds = 3'
-Start-Player $held
+Set-Content -LiteralPath $settings -Value 'mute = on', 'play_on_open = off', "browser_folder = $held", 'loop_folder = off', 'folder_stills = on', 'still_seconds = 3'
+# the browser starts in the folder, and shift + enter plays it
+Start-Player
+Start-Sleep -Milliseconds 800; Send-Key 0x0D 1 1
 # a held still's transport stands still, only its hold runs, so the title follows it while it plays
 Assert-Title 'with stills on, a played folder''s lone still is one of its clips, and plays' '^a_still\.png . 0 / 1 . .* . loop off . clip 1 of 2$'
 Assert-Title 'held its seconds, play goes on to the next clip, and stops at its end' '^b_clip\.mov . 2 / 3 . .* . loop off . clip 2 of 2( . \d+ held at cuts)?$'

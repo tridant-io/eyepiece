@@ -52,13 +52,15 @@ pub fn walk(folder: &Path, stills: bool) -> Result<Clips, String> {
 /// `walk`, or the folder alone, stopping at `most` clips or `folders` folders listed.
 fn gather(folder: &Path, deep: bool, stills: bool, most: usize, folders: usize) -> Result<Clips, String> {
     let mut clips = Clips { items: Vec::new(), left_out: 0, deep, cut: false, stills };
-    // what plays instead where there is no video: the sound files, gathered the same way
+    // what plays instead where there is no video: the sound files, gathered the same way, and where there is no
+    // sound file either, the lone stills, each held as the setting would hold it (the owner's ask, 2026-12-06)
     let mut heard = Clips { items: Vec::new(), left_out: 0, deep, cut: false, stills };
+    let mut seen = Clips { items: Vec::new(), left_out: 0, deep, cut: false, stills: true };
     let mut next = vec![folder.to_path_buf()];
     let mut listed = 0;
     while let Some(at) = next.pop() {
         if clips.items.len() >= most || listed == folders {
-            (clips.cut, heard.cut) = (true, true);
+            (clips.cut, heard.cut, seen.cut) = (true, true, true);
             break;
         }
         listed += 1;
@@ -75,13 +77,18 @@ fn gather(folder: &Path, deep: bool, stills: bool, most: usize, folders: usize) 
             heard.items.extend(items);
             heard.left_out += away;
         }
+        if clips.items.is_empty() && heard.items.is_empty() && seen.items.len() < most {
+            let (items, away) = self::stills(&entries);
+            seen.items.extend(items);
+            seen.left_out += away;
+        }
         if deep {
             // the last on the stack is walked next: the first subfolder by name
             next.extend(entries.iter().rev().filter(|e| e.kind == Kind::Folder && !e.link).map(|e| e.path.clone()));
         }
     }
-    if clips.items.is_empty() && !heard.items.is_empty() {
-        clips = heard;
+    if clips.items.is_empty() {
+        clips = if heard.items.is_empty() { seen } else { heard };
     }
     clips.cut |= clips.items.len() > most;
     clips.items.truncate(most);
@@ -109,6 +116,12 @@ pub fn items(entries: &[Entry], stills: bool) -> (Vec<PathBuf>, usize) {
 /// or has no video to play
 pub fn sounds(entries: &[Entry]) -> (Vec<PathBuf>, usize) {
     on_disk(entries, |e| e.kind == Kind::Clip && browse::is_sound(&e.name))
+}
+
+/// the lone stills of a folder, as `sounds` gives its sound files: what a folder plays when it has no video or sound
+/// file, and what the arrows go through on a still
+pub fn stills(entries: &[Entry]) -> (Vec<PathBuf>, usize) {
+    on_disk(entries, |e| e.kind == Kind::Clip && browse::is_still(&e.name))
 }
 
 fn on_disk(entries: &[Entry], plays: impl Fn(&Entry) -> bool) -> (Vec<PathBuf>, usize) {
@@ -339,6 +352,24 @@ mod tests {
         s.files(&["in/v.mov"]);
         assert_eq!(walk(&s.dir, false).unwrap().items, [s.dir.join("in").join("v.mov")]);
         assert_eq!(listed(&s.dir, false).unwrap().items.len(), 2, "the folder alone has no video of its own");
+    }
+
+    /// a folder of images alone plays them, each held for a time, with stills in a played folder off: there is
+    /// nothing else to play. a video or a sound file in it plays in their place, as before.
+    #[test]
+    fn a_folder_of_images_alone_plays_them() {
+        let mut s = Scratch::new("images");
+        s.folder("in");
+        s.files(&["10.png", "2.jpg", "in/c.exr", "notes.txt"]);
+        let alone = listed(&s.dir, false).unwrap();
+        assert_eq!((alone.items, alone.stills), (vec![s.dir.join("2.jpg"), s.dir.join("10.png")], true));
+        assert_eq!(walk(&s.dir, false).unwrap().items, [s.dir.join("2.jpg"), s.dir.join("10.png"), s.dir.join("in").join("c.exr")]);
+        assert_eq!(stills(&browse::list(&s.dir).unwrap()).0, [s.dir.join("2.jpg"), s.dir.join("10.png")]);
+        s.files(&["in/a.wav"]);
+        assert_eq!(walk(&s.dir, false).unwrap().items, [s.dir.join("in").join("a.wav")], "a sound file plays in their place");
+        s.files(&["v.mov"]);
+        let with_video = listed(&s.dir, false).unwrap();
+        assert_eq!((with_video.items, with_video.stills), (vec![s.dir.join("v.mov")], false), "a video plays in their place");
     }
 
     /// a still held in a played folder goes by the clock, not by refreshes: standing still it holds where it is; at
