@@ -1900,10 +1900,12 @@ fn over_picture(pointer: Option<(f32, f32)>, window: (f32, f32), scale: f32) -> 
 }
 
 /// the update, driven from the loop: a look for a newer release on a thread of its own, the download and its
-/// checks on another, and what they find coming back here, for the controls to show (`ui::Updates`). only windows
-/// looks: a mac build's updates come with an app bundle, which is not built yet.
+/// checks on another, and what they find coming back here, for the controls to show (`ui::Updates`). a mac looks
+/// too, and its button opens the release's page.
 struct Updating {
     state: ui::Updates,
+    /// when it last looked: it looks when eyepiece starts, then once a day while it is open (the owner, 2026-12-06)
+    asked: Option<Instant>,
     news: Receiver<News>,
     send: Sender<News>,
     stop: Arc<AtomicBool>,
@@ -1922,21 +1924,22 @@ fn install() -> Result<std::path::PathBuf, String> {
     exe.parent().map(Path::to_path_buf).ok_or_else(|| "eyepiece runs from no folder".to_string())
 }
 
-fn seconds_now() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
-}
-
 impl Updating {
     fn new() -> Updating {
         let (send, news) = mpsc::channel();
-        Updating { state: ui::Updates::Unchecked, news, send, stop: Arc::new(AtomicBool::new(false)) }
+        Updating { state: ui::Updates::Unchecked, asked: None, news, send, stop: Arc::new(AtomicBool::new(false)) }
+    }
+
+    /// a look is due: the switch is on, and it has not looked since it started, or not in the last day.
+    fn due(&self, on: bool) -> bool {
+        on && self.asked.is_none_or(|at| at.elapsed() >= Duration::from_secs(24 * 60 * 60))
     }
 
     fn check(&mut self, wake: &Sender<Event>) {
-        if cfg!(not(windows)) || matches!(self.state, ui::Updates::Checking | ui::Updates::Found(..)) {
+        if matches!(self.state, ui::Updates::Checking | ui::Updates::Found(..)) {
             return;
         }
-        self.state = ui::Updates::Checking;
+        (self.state, self.asked) = (ui::Updates::Checking, Some(Instant::now()));
         let (send, wake) = (self.send.clone(), wake.clone());
         std::thread::spawn(move || {
             let _ = send.send(News::Checked(crate::update::check(env!("CARGO_PKG_VERSION"))));
@@ -1974,14 +1977,11 @@ impl Updating {
     }
 
     /// takes in what the threads found. true once a release is in place, and the new build is to be started.
-    fn take(&mut self, settings: &mut Settings) -> bool {
+    fn take(&mut self) -> bool {
         let mut restart = false;
         while let Ok(news) = self.news.try_recv() {
             match news {
                 News::Checked(found) => {
-                    if found.is_ok() {
-                        settings.update_checked = Some(seconds_now());
-                    }
                     self.state = match found {
                         Ok(Some(release)) => ui::Updates::Found(release, ui::Applying::No),
                         Ok(None) => ui::Updates::Current(window::clock()),
@@ -2134,7 +2134,6 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
     }
     let mut updating = Updating::new();
     // the look for a newer release waits for a frame to have reached the display
-    let mut looked = false;
     // where the pointer is, in physical pixels, while it is in the window; and physical pixels for one of the design's
     let (mut pointer, mut scale) = (None, window::scale(window));
     // the picture area fills a display; the pointer is shown (it hides in fullscreen while the controls are away)
@@ -2486,13 +2485,10 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
         if !toast_held && toast.as_ref().is_some_and(|t| Instant::now() >= t.until) {
             toast = None;
         }
-        if !looked && gpu.reached() {
-            looked = true;
-            if settings.update_due(seconds_now()) {
-                updating.check(&wake);
-            }
+        if gpu.reached() && updating.due(settings.update_check) {
+            updating.check(&wake);
         }
-        if updating.take(settings) {
+        if updating.take() {
             // the new build starts on the files open now, once this one has closed
             let args: Vec<std::ffi::OsString> = tabs.all.iter().filter_map(|tab| tab.path.clone()).map(Into::into).collect();
             match install().and_then(|install| crate::update::relaunch(&install, &args)) {
@@ -3156,6 +3152,17 @@ mod tests {
 
     /// an arrow on a still opened alone brings up the still after or before it in its folder, in its place: a press
     /// while one is on its way goes on from that one, and the ends go round. on a video the arrows step frames.
+    #[test]
+    fn it_looks_for_an_update_at_start_and_then_once_a_day() {
+        let mut updating = Updating::new();
+        assert!(updating.due(true), "at start, whenever it last looked");
+        assert!(!updating.due(false), "not with the switch off");
+        updating.asked = Some(Instant::now());
+        assert!(!updating.due(true), "not again within the day");
+        updating.asked = Instant::now().checked_sub(Duration::from_secs(24 * 60 * 60 + 1));
+        assert!(updating.due(true), "once a day has gone by");
+    }
+
     #[test]
     fn an_arrow_on_a_still_goes_to_the_next_still_in_its_folder() {
         let media = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("media");

@@ -419,7 +419,7 @@ fn general(ui: &mut egui::Ui, s: &mut Settings, actions: &mut Vec<Action>) {
         s.controls_after = to.clamp(1.0, 10.0);
     }
     toggle(rows.row(ui, "size", "remember the window's size", None, &[Part::Switch(s.remember_size)]), &mut s.remember_size);
-    toggle(rows.row(ui, "updates", "check for updates when eyepiece starts", words("one request to github, at most once a day. nothing else is sent."), &[Part::Switch(s.update_check)]), &mut s.update_check);
+    toggle(rows.row(ui, "updates", "check for updates when eyepiece starts", words("one request to github when eyepiece starts, and once a day while it is open. nothing else is sent."), &[Part::Switch(s.update_check)]), &mut s.update_check);
     let file = crate::settings::file();
     let shown = file.as_ref().map_or_else(|| "the system names no settings folder".to_string(), |file| file.display().to_string());
     if rows.row(ui, "file", "the settings file", Some(Note::Path(&shown)), &[Part::Button("reveal", file.is_some())]).is_some() {
