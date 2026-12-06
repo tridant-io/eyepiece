@@ -1748,7 +1748,7 @@ impl State {
         }
         let cards: Vec<&Entry> = self.nav.cards().collect();
         if cards.is_empty() {
-            say(if self.grid_of.iter().all(|folder| self.nav.listings.contains_key(folder)) { "no video or sound file here" } else { "reading…" });
+            say(if self.grid_of.iter().all(|folder| self.nav.listings.contains_key(folder)) { "no video, sound file or image here" } else { "reading…" });
             return self.want(Vec::new());
         }
         let inner = rect.width() - 28.0;
@@ -2261,7 +2261,7 @@ fn spec(entry: &Entry) -> (String, bool) {
     (parts.join(" · "), fault)
 }
 
-/// what a folder holds, as the path line says it: "4 folders · 3 videos · 1 sequence · 2 sound files"
+/// what a folder holds, as the path line says it: "4 folders · 3 videos · 1 sequence · 2 images · 2 sound files"
 fn holds<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> String {
     let entries: Vec<&Entry> = entries.into_iter().collect();
     if entries.is_empty() {
@@ -2270,8 +2270,9 @@ fn holds<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> String {
     let count = |kind: fn(&Entry) -> bool| entries.iter().filter(|e| kind(e)).count();
     let counts = [
         (count(|e| e.kind == Kind::Folder), "folder"),
-        (count(|e| e.kind == Kind::Clip && !browse::is_sound(&e.name)), "video"),
+        (count(|e| e.kind == Kind::Clip && !browse::is_sound(&e.name) && !browse::is_still(&e.name)), "video"),
         (count(|e| matches!(e.kind, Kind::Sequence { .. })), "sequence"),
+        (count(|e| e.kind == Kind::Clip && browse::is_still(&e.name)), "image"),
         (count(|e| e.kind == Kind::Clip && browse::is_sound(&e.name)), "sound file"),
     ];
     counts.iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}{}", if *n == 1 { "" } else { "s" })).collect::<Vec<_>>().join(" · ")
@@ -2451,6 +2452,8 @@ mod tests {
         let named = |names: &[&str]| names.iter().map(|name| made(name, if name.contains('.') { Kind::Clip } else { Kind::Folder })).collect::<Vec<_>>();
         assert_eq!(holds(&named(&["a.mov", "b.mp4", "c.wav", "d.MP3"])), "2 videos · 2 sound files");
         assert_eq!(holds(&named(&["a.wav", "b.flac", "c.m4a"])), "3 sound files");
+        // an image alone is an image, not a video
+        assert_eq!(holds(&named(&["a.png", "b.jpg", "c.exr", "d.mov"])), "1 video · 3 images");
         assert_eq!(holds(&named(&["dome", "a.mov", "c.aiff"])), "1 folder · 1 video · 1 sound file");
         assert_eq!(holds(&[]), "empty");
     }
