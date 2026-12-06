@@ -1505,6 +1505,8 @@ $dropped = Join-Path $env:APPDATA 'dropped'
 New-Item -ItemType Directory $dropped | Out-Null
 $images = [ordered]@{ (Join-Path $dropped 'a.png') = 'still_8bit.png'; (Join-Path $dropped 'b.jpg') = 'still.jpg'; (Join-Path $dropped 'c.png') = 'still_16bit.png' }
 foreach ($to in $images.Keys) { Copy-Item -LiteralPath (Join-Path $media $images[$to]) -Destination $to }
+# the volume as it stands, which the arrows on the images below must leave as it is
+$volume = @((Get-Content -LiteralPath $settings) -match '^volume')
 [void][EyepieceE2e]::PostMessage($script:h, 0x233, [EyepieceDrop]::Files($dropped), [IntPtr]::Zero)
 Assert-Title 'a folder dropped on the window opens in the browser, over the clip' '^hapq_64\.mov . .* . browser$'
 # a folder of images alone plays them, with stills in a played folder off: shift + enter. a held still's transport
@@ -1517,12 +1519,17 @@ Send-Key 0x27; Assert-Title 'the right arrow on a played image goes to the next'
 Wait-Title 'a dropped image opens alone' { param($t) $t -match '^a\.png . 0 / 1' -and $t -notmatch ' clip \d' } 'a.png, no folder'
 Send-Key 0x27; Wait-Title 'the right arrow on an image alone opens the next in its folder' { param($t) $t -match '^b\.jpg . 0 / 1' -and $t -notmatch ' clip \d' } 'b.jpg, no folder'
 Send-Key 0x25 2; Assert-Title 'and the left arrow goes back, round the first to the last' '^c\.png . 0 / 1'
+# up and down go through the images too, and turn no volume: an image has no sound
+Send-Key 0x28; Assert-Title 'the down arrow on an image goes to the next, round the last to the first' '^a\.png . 0 / 1'
+Send-Key 0x26; Assert-Title 'and the up arrow back' '^c\.png . 0 / 1'
 [void][EyepieceE2e]::ShowWindow($script:h, 6); Start-Sleep -Milliseconds 400
 $before = Get-Title
 Start-Again 'a launch with no file exits at once' @{}
 Start-Sleep -Milliseconds 400
 Confirm-That 'and brings the minimized window back, its clip as it was' ((-not [EyepieceE2e]::IsIconic($script:h)) -and (Get-Title) -eq $before) "minimized: $([EyepieceE2e]::IsIconic($script:h)), title '$(Get-Title)', was '$before'"
 Stop-Player
+$kept = Get-Content -LiteralPath $settings
+Confirm-That 'the arrows on the images left the volume as it was' ((@($kept -match '^volume') -join '') -eq ($volume -join '')) "the settings say: $($kept -match '^volume'), before: $volume"
 # the dropped folder's copies, then the folder, each named before it goes. nothing recursive
 foreach ($made in @($images.Keys) + $dropped) {
     if (Test-Path -LiteralPath $made) { Write-Host "removing $made"; Remove-Item -LiteralPath $made }

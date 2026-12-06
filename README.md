@@ -285,7 +285,7 @@ on a Mac, command does what control does.
 | | key | does |
 |---|---|---|
 | **play** | space | play / pause |
-| | F · G, or ← · → | previous / next frame; on an image, the image before / after in its folder |
+| | F · G, or ← · → | previous / next frame; on an image, the image before / after in its folder (↑ · ↓ too) |
 | | shift+F · shift+G, or home · end | first / last frame (with a trim set, first is its in frame) |
 | | shift+← · shift+→ | ten frames back / forward |
 | | J · K · L | reverse · stop · forward (J and L double the speed each press) |
@@ -327,7 +327,7 @@ on a Mac, command does what control does.
 | | ctrl+click, with select | put a mark in the selection, or take it out |
 | | alt+drag, with select | drag copies of the selected marks |
 | **sound** | M | mute |
-| | ↑ · ↓ | volume up / down |
+| | ↑ · ↓ | volume up / down, but on an image: the image before / after |
 | **window** | P | fullscreen |
 | | shift+P | fullscreen on the next display |
 | | right-click | every command |

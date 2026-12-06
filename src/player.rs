@@ -2351,8 +2351,9 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 // control with an arrow: the played folder's clip before or after (the owner's word, 2026-11-24, in place
                 // of page up and page down)
                 Event::Key { key: key @ (Key::Left | Key::Right), mods } if mods.ctrl && !mods.alt => tabs.step_item(if key == Key::Left { -1 } else { 1 }, &gpu, &wake),
-                // an arrow on a still: the still before or after it
-                Event::Key { key: key @ (Key::Left | Key::Right), mods } if !mods.alt && tabs.step_still(if key == Key::Left { -1 } else { 1 }, &gpu, &wake) => {}
+                // an arrow on a still, up and down too: the still before or after it. a still has no sound for up and
+                // down to turn (the owner's ask, 2026-12-06)
+                Event::Key { key: key @ (Key::Left | Key::Right | Key::Up | Key::Down), mods } if !mods.alt && tabs.step_still(if matches!(key, Key::Left | Key::Up) { -1 } else { 1 }, &gpu, &wake) => {}
                 // the keys that are not one clip's: a new tab, the browser over this one, fullscreen (with shift, on
                 // the next display), the readout, the guides, the loop mode and loop analysis, markup mode
                 Event::Key { key, mods } if !mods.ctrl && !mods.alt && matches!(key, Key::N | Key::O | Key::P | Key::T | Key::D | Key::C | Key::R | Key::A | Key::S | Key::I | Key::M | Key::E | Key::Up | Key::Down) => match key {

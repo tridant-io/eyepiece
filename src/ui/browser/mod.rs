@@ -1785,8 +1785,10 @@ impl State {
             let area = Rect::from_min_size(Pos2::new(rect.left() + 14.0 + (i % per_row) as f32 * (width + 12.0), top), Vec2::new(width, height));
             let response = ui.interact(area.intersect(rect), ui.scope_id().with(("brw-card", i)), Sense::click());
             let pictures = self.cards.get(&card.path).filter(|c| c.stamp == stamp(card));
-            // the pointer's place across the picture scrubs it
-            let scrub = response.hover_pos().map(|p| ((p.x - area.left()) / width).clamp(0.0, 1.0));
+            // the pointer's place across the picture scrubs it. an image alone has no frames to scrub, nor to count
+            // (the owner's word, 2026-12-06)
+            let still = card.kind == Kind::Clip && browse::is_still(&card.name);
+            let scrub = response.hover_pos().filter(|_| !still).map(|p| ((p.x - area.left()) / width).clamp(0.0, 1.0));
             let outline = match (at == Some(i) || self.picked.contains(&card.path), current) {
                 (false, _) => (1.0, LINE),
                 (true, true) => (2.0, FG),
@@ -3746,6 +3748,23 @@ mod tests {
         assert_eq!(real.browser.heard(), None, "a video's card is not heard");
         real.pass(vec![egui::Event::PointerGone]);
         assert_eq!(real.browser.heard(), None);
+    }
+
+    /// an image's card has no frames to scrub: the pointer on it reads nothing more of it, as it does on a video's
+    #[test]
+    fn an_images_card_does_not_scrub() {
+        let mut made = Scratch(Vec::new());
+        let top = made.folder(std::env::temp_dir().join(format!("eyepiece-noscrub-{}", std::process::id())));
+        made.file(top.join("plate.png"));
+        made.file(top.join("shot.mov"));
+        let mut real = Real::new(&top, None);
+        let out = real.rest();
+        let card = |name: &str| drawn(&out, name).into_iter().map(|(_, seen)| seen.center()).max_by(|a, b| a.x.total_cmp(&b.x)).unwrap();
+        let (image, video) = (card("plate.png"), card("shot.mov"));
+        real.pass(vec![egui::Event::PointerMoved(video)]);
+        assert!(real.browser.state().hover.as_ref().is_some_and(|(on, _)| on == &top.join("shot.mov")), "a video's card scrubs");
+        real.pass(vec![egui::Event::PointerMoved(image)]);
+        assert_eq!(real.browser.state().hover, None, "an image's card does not");
     }
 
     /// folders reel_a to reel_e in a folder with a video of its own: two videos in the first, one each in the
