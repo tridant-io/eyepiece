@@ -34,6 +34,95 @@ pub enum Unkeyed {
     SaveWithoutSound,
     /// a copy takes the clip's notes on its frames, or none: the other way from now
     CopyNotes,
+    /// a speed, a volume or a zoom, from a slider of the mac's menu bar
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Speed(f64),
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Volume(f32),
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Zoom(f32),
+}
+
+/// a row of the mac's menu bar: a command, or a slider in place of the two that step a number up and down
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BarRow {
+    Row(&'static str, Chosen),
+    Slider(Slider),
+}
+
+/// what a slider of the menu bar sets
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Slider {
+    Speed,
+    Volume,
+    Zoom,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+impl Slider {
+    /// the two rows a slider stands in for: slower and faster, volume down and up, zoom out and in
+    fn for_keys(send: (Key, Mods)) -> Option<Slider> {
+        match send {
+            (Key::Minus | Key::Equals, SHIFT) => Some(Slider::Speed),
+            (Key::Up | Key::Down, NONE) => Some(Slider::Volume),
+            (Key::Minus | Key::Equals, NONE) => Some(Slider::Zoom),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Slider::Speed => "speed",
+            Slider::Volume => "volume",
+            Slider::Zoom => "zoom",
+        }
+    }
+
+    /// the slider's two ends, and how many stops it snaps to (0: none). speed goes by the ladder's stops; zoom is
+    /// even in powers of two, so 1:1 sits where 2x does from it
+    pub fn ends(self) -> (f64, f64, usize) {
+        match self {
+            Slider::Speed => (0.0, (crate::play::SPEEDS.len() - 1) as f64, crate::play::SPEEDS.len()),
+            Slider::Volume => (0.0, 1.0, 0),
+            Slider::Zoom => (f64::from(crate::view::LADDER[0]).log2(), f64::from(crate::view::LADDER[crate::view::LADDER.len() - 1]).log2(), 0),
+        }
+    }
+
+    /// what a place on the slider sets
+    pub fn level(self, at: f64) -> f64 {
+        match self {
+            Slider::Speed => crate::play::SPEEDS[at.round().clamp(0.0, (crate::play::SPEEDS.len() - 1) as f64) as usize],
+            Slider::Volume => at.clamp(0.0, 1.0),
+            Slider::Zoom => at.exp2(),
+        }
+    }
+
+    /// where a level sits on the slider
+    pub fn place(self, level: f64) -> f64 {
+        match self {
+            Slider::Speed => crate::play::SPEEDS.iter().enumerate().min_by(|a, b| (a.1 - level).abs().total_cmp(&(b.1 - level).abs())).map_or(0.0, |(i, _)| i as f64),
+            Slider::Volume => level,
+            Slider::Zoom => level.max(1e-3).log2(),
+        }
+    }
+
+    /// a level as the row says it: "1.5×", "80%"
+    pub fn said(self, level: f64) -> String {
+        match self {
+            Slider::Speed => format!("{level}×"),
+            Slider::Volume | Slider::Zoom => format!("{:.0}%", level * 100.0),
+        }
+    }
+
+    /// what setting the level does
+    pub fn chosen(self, level: f64) -> Unkeyed {
+        match self {
+            Slider::Speed => Unkeyed::Speed(level),
+            Slider::Volume => Unkeyed::Volume(level as f32),
+            Slider::Zoom => Unkeyed::Zoom(level as f32),
+        }
+    }
 }
 
 /// a row of the right-click menu, chosen
@@ -254,11 +343,33 @@ pub fn sections() -> Vec<(&'static str, Vec<(String, &'static str)>)> {
     SECTIONS.iter().map(|(name, commands)| (*name, grouped_of(commands.iter()).into_iter().map(|(on, words)| (joined(&on), words)).collect())).collect()
 }
 
-/// the right-click menu's rows by section, for the mac's menu bar: each row's name and what choosing it does
+/// the right-click menu's rows by section, for the mac's menu bar: each row's name and what choosing it does. a
+/// slider stands in for the two rows that step a number, and loop and speed are menus of their own (the owner,
+/// 2026-12-06)
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn bar() -> Vec<(&'static str, Vec<(&'static str, Chosen)>)> {
-    let act = |c: &Command| Some((c.name?, c.send.map(|(key, mods)| Chosen::Key(key, mods)).or(c.does.map(Chosen::Unkeyed))?));
-    SECTIONS.iter().map(|(section, commands)| (*section, commands.iter().filter_map(act).collect())).collect()
+pub fn bar() -> Vec<(&'static str, Vec<BarRow>)> {
+    let mut menus: Vec<(&'static str, Vec<BarRow>)> = Vec::new();
+    for (section, commands) in SECTIONS {
+        for c in commands.iter() {
+            let Some(name) = c.name else { continue };
+            let Some(does) = c.send.map(|(key, mods)| Chosen::Key(key, mods)).or(c.does.map(Chosen::Unkeyed)) else { continue };
+            let menu = match *section {
+                "loop and speed" if matches!(c.send, Some((Key::R | Key::A, NONE))) => "loop",
+                "loop and speed" => "speed",
+                other => other,
+            };
+            let row = c.send.and_then(Slider::for_keys).map_or(BarRow::Row(name, does), BarRow::Slider);
+            if menus.last().is_none_or(|(last, _)| *last != menu) {
+                menus.push((menu, Vec::new()));
+            }
+            let rows = &mut menus.last_mut().unwrap().1;
+            // the second of a pair is in the slider already
+            if !rows.contains(&row) {
+                rows.push(row);
+            }
+        }
+    }
+    menus
 }
 
 /// a command by its key, for a button's tooltip: what it does, and the key.
@@ -416,16 +527,40 @@ mod tests {
         }
     }
 
-    /// the mac's menu bar has the right-click menu's rows, in its sections, each doing what the row does there.
+    /// the mac's menu bar has the right-click menu's rows, in its sections, each doing what the row does there, but
+    /// loop and speed apart, and a slider for each number stepped up and down.
     #[test]
     fn the_menu_bar_has_the_right_click_menus_rows() {
         let bar = bar();
-        assert_eq!(bar.iter().map(|(section, _)| *section).collect::<Vec<_>>(), SECTIONS.iter().map(|(section, _)| *section).collect::<Vec<_>>());
-        assert_eq!(bar.iter().map(|(_, rows)| rows.len()).sum::<usize>(), 56 + 2, "every keyed row and the two with no key");
-        let row = |name: &str| bar.iter().flat_map(|(_, rows)| rows).find(|(n, _)| *n == name).map(|(_, chosen)| *chosen);
+        let names: Vec<_> = bar.iter().map(|(section, _)| *section).collect();
+        assert_eq!(names, ["play", "zoom", "tabs", "loop", "speed", "trim", "view", "screenshot", "sound", "window"]);
+        assert_eq!(bar.iter().map(|(_, rows)| rows.len()).sum::<usize>(), 56 + 2 - 6 + 3, "every keyed row and the two with no key, three pairs as sliders");
+        let rows = |menu: &str| bar.iter().find(|(name, _)| *name == menu).unwrap().1.clone();
+        let row = |name: &str| bar.iter().flat_map(|(_, rows)| rows).find_map(|row| match row {
+            BarRow::Row(n, chosen) if *n == name => Some(*chosen),
+            _ => None,
+        });
         assert_eq!(row("close tab"), Some(Chosen::Key(Key::W, CTRL)));
         assert_eq!(row("save the clip without sound"), Some(Chosen::Unkeyed(Unkeyed::SaveWithoutSound)));
         assert_eq!(row("previous / next frame"), None, "a line of the table of keys is not a row");
+        assert_eq!(rows("speed"), [BarRow::Slider(Slider::Speed), BarRow::Row("1× speed", Chosen::Key(Key::Backspace, NONE))]);
+        assert_eq!(rows("loop").len(), 2);
+        assert_eq!(rows("sound"), [BarRow::Row("mute", Chosen::Key(Key::M, NONE)), BarRow::Slider(Slider::Volume)]);
+        assert!(rows("zoom").contains(&BarRow::Slider(Slider::Zoom)) && row("zoom in").is_none());
+    }
+
+    /// a slider's place and its level go back and forth, and say what they set.
+    #[test]
+    fn a_slider_sets_what_it_says() {
+        assert_eq!(Slider::Speed.level(Slider::Speed.place(1.5)), 1.5);
+        assert_eq!(Slider::Speed.level(Slider::Speed.place(1.4)), 1.5, "speed snaps to the ladder");
+        assert_eq!(Slider::Speed.said(0.25), "0.25×");
+        assert_eq!(Slider::Speed.said(1.0), "1×");
+        assert_eq!(Slider::Zoom.ends(), (-3.0, 6.0, 0));
+        assert!((Slider::Zoom.level(Slider::Zoom.place(2.0)) - 2.0).abs() < 1e-9);
+        assert_eq!(Slider::Zoom.said(1.0), "100%");
+        assert_eq!(Slider::Volume.said(0.8), "80%");
+        assert_eq!(Slider::Volume.chosen(0.5), Unkeyed::Volume(0.5));
     }
 
     /// the menu offers every command that has a key and nothing else, and a row sends the key it shows.

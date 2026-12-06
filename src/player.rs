@@ -2488,6 +2488,10 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
         if gpu.reached() && updating.due(settings.update_check) {
             updating.check(&wake);
         }
+        // the mac's menu bar sets its sliders from these when a menu opens
+        let size = (gpu.w as f32, gpu.h as f32);
+        let (speed, zoom) = tabs.view().map_or((1.0, 1.0), |v| (v.transport.speed(), v.framing.scale(size)));
+        window::levels(speed, settings.volume, zoom);
         if updating.take() {
             // the new build starts on the files open now, once this one has closed
             let args: Vec<std::ffi::OsString> = tabs.all.iter().filter_map(|tab| tab.path.clone()).map(Into::into).collect();

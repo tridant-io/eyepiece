@@ -38,7 +38,7 @@ impl Cadence {
 }
 
 /// the speeds `-` and `=` step through (prototype `SL`). its ends are the slowest and fastest speed.
-const SPEEDS: [f64; 9] = [0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 4.0, 8.0];
+pub const SPEEDS: [f64; 9] = [0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 4.0, 8.0];
 
 /// the fastest shuttle either way (prototype `shuttle()`).
 const SHUTTLE_MOST: i32 = 8;

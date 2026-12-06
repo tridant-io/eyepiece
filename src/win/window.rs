@@ -446,6 +446,9 @@ pub fn reduce_motion() -> bool {
     asked.is_ok() && !animate.as_bool()
 }
 
+/// the mac's menu bar shows these on its sliders; windows has no menu bar.
+pub fn levels(_speed: f64, _volume: f32, _zoom: f32) {}
+
 /// the time of day on the user's clock, as hours and minutes: 14:32.
 pub fn clock() -> String {
     let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };

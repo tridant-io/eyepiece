@@ -4,7 +4,7 @@
 //! it; what the render thread asks of the window is done on the main thread, a moment later.
 
 use crate::event::{Button, Event, Key, Mods};
-use crate::ui::keys::{self, Chosen};
+use crate::ui::keys::{self, BarRow, Chosen, Slider};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::runtime::AnyObject;
@@ -12,7 +12,7 @@ use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThr
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSApplicationPresentationOptions, NSApplicationTerminateReply, NSBackingStoreType, NSColor, NSCursor, NSDragOperation, NSDraggingInfo, NSEvent,
     NSEventMask, NSEventModifierFlags, NSEventType, NSPasteboard, NSPasteboardTypeFileURL, NSPasteboardTypePNG, NSPasteboardTypeString, NSScreen, NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow, NSWindowDelegate,
-    NSAutoresizingMaskOptions, NSButton, NSImage, NSMenu, NSMenuItem, NSWindowButton, NSWindowOcclusionState, NSWindowStyleMask, NSWorkspace,
+    NSAutoresizingMaskOptions, NSButton, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSSlider, NSTextField, NSWindowButton, NSWindowOcclusionState, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_core_foundation::CGSize;
 use objc2_foundation::{NSArray, NSCalendar, NSCalendarUnit, NSData, NSDate, NSDefaultRunLoopMode, NSNotification, NSObject, NSObjectProtocol, NSOperationQueue, NSPoint, NSRect, NSSize, NSString, NSURL};
@@ -50,6 +50,8 @@ thread_local! {
     static WINDOW: RefCell<Option<(Retained<NSWindow>, Retained<PictureView>)>> = const { RefCell::new(None) };
     /// what each row of the menu bar does, by its tag
     static ROWS: RefCell<Vec<Chosen>> = const { RefCell::new(Vec::new()) };
+    /// the menu bar's sliders, by their tag, each with the words beside it
+    static SLIDERS: RefCell<Vec<(Slider, Retained<NSSlider>, Retained<NSTextField>)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// the window's metal layer, which may cross to the render thread: a layer is drawn into from any thread.
@@ -241,7 +243,35 @@ define_class!(
         }
     }
 
+    unsafe impl NSMenuDelegate for Delegate {
+        // a menu with a slider is opening: the slider goes to where its number is now
+        #[unsafe(method(menuWillOpen:))]
+        fn menu_will_open(&self, _menu: &NSMenu) {
+            SLIDERS.with_borrow(|sliders| {
+                for (slider, bar, said) in sliders {
+                    let now = level(*slider);
+                    bar.setDoubleValue(slider.place(now));
+                    said.setStringValue(&NSString::from_str(&slider.said(now)));
+                }
+            });
+        }
+    }
+
     impl Delegate {
+        // a slider of the menu bar moved: what it sets is done as the right-click menu's rows are
+        #[unsafe(method(sliderMoved:))]
+        fn slider_moved(&self, bar: &NSSlider) {
+            let moved = SLIDERS.with_borrow(|sliders| {
+                let (slider, _, said) = sliders.get(bar.tag() as usize)?;
+                let to = slider.level(bar.doubleValue());
+                said.setStringValue(&NSString::from_str(&slider.said(to)));
+                Some(slider.chosen(to))
+            });
+            if let Some(does) = moved {
+                send(Event::Unkeyed(does));
+            }
+        }
+
         // a row of the menu bar: by its command key, as that key does in the view; by a click, as its row in the
         // right-click menu does
         #[unsafe(method(menuPicked:))]
@@ -537,24 +567,80 @@ fn menu_bar(mtm: MainThreadMarker, delegate: &Delegate) -> Retained<NSMenu> {
     own.addItem(&item("quit eyepiece", sel!(terminate:), ("q".into(), command)));
     add(own);
     let target: &AnyObject = delegate.as_ref();
-    let mut rows = Vec::new();
+    let (mut rows, mut sliders) = (Vec::new(), Vec::new());
     for (section, chosen) in keys::bar() {
         let menu = NSMenu::initWithTitle(mtm.alloc(), &NSString::from_str(section));
-        for (name, does) in chosen {
-            let shown = match does {
-                Chosen::Key(key, held) => equivalent(key, held),
-                Chosen::Unkeyed(_) => (String::new(), NSEventModifierFlags::empty()),
-            };
-            let row = item(name, sel!(menuPicked:), shown);
-            unsafe { row.setTarget(Some(target)) };
-            row.setTag(rows.len() as isize);
-            rows.push(does);
-            menu.addItem(&row);
+        for row in chosen {
+            match row {
+                BarRow::Row(name, does) => {
+                    let shown = match does {
+                        Chosen::Key(key, held) => equivalent(key, held),
+                        Chosen::Unkeyed(_) => (String::new(), NSEventModifierFlags::empty()),
+                    };
+                    let row = item(name, sel!(menuPicked:), shown);
+                    unsafe { row.setTarget(Some(target)) };
+                    row.setTag(rows.len() as isize);
+                    rows.push(does);
+                    menu.addItem(&row);
+                }
+                BarRow::Slider(slider) => {
+                    // set where the speed, volume or zoom is each time its menu opens (`menuWillOpen:`)
+                    menu.setDelegate(Some(ProtocolObject::from_ref(delegate)));
+                    let (view, bar, said) = slider_row(mtm, slider, target, sliders.len());
+                    let row = NSMenuItem::new(mtm);
+                    row.setView(Some(&view));
+                    menu.addItem(&row);
+                    sliders.push((slider, bar, said));
+                }
+            }
         }
         add(menu);
     }
     ROWS.set(rows);
+    SLIDERS.set(sliders);
     bar
+}
+
+/// a slider's row of the menu bar: its name, the slider and what it is at, as wide as a menu's row
+fn slider_row(mtm: MainThreadMarker, slider: Slider, target: &AnyObject, tag: usize) -> (Retained<NSView>, Retained<NSSlider>, Retained<NSTextField>) {
+    let view = NSView::initWithFrame(mtm.alloc(), NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(260.0, 26.0)));
+    let name = NSTextField::labelWithString(&NSString::from_str(slider.name()), mtm);
+    name.setFrame(NSRect::new(NSPoint::new(20.0, 4.0), NSSize::new(56.0, 18.0)));
+    let (low, high, stops) = slider.ends();
+    let bar = unsafe { NSSlider::sliderWithValue_minValue_maxValue_target_action(low, low, high, Some(target), Some(sel!(sliderMoved:)), mtm) };
+    bar.setFrame(NSRect::new(NSPoint::new(76.0, 3.0), NSSize::new(124.0, 20.0)));
+    bar.setTag(tag as isize);
+    bar.setContinuous(true);
+    if stops > 0 {
+        bar.setNumberOfTickMarks(stops as isize);
+        bar.setAllowsTickMarkValuesOnly(true);
+    }
+    let said = NSTextField::labelWithString(&NSString::from_str(""), mtm);
+    said.setFrame(NSRect::new(NSPoint::new(204.0, 4.0), NSSize::new(52.0, 18.0)));
+    for part in [&*name as &NSView, &bar, &said] {
+        view.addSubview(part);
+    }
+    (view, bar, said)
+}
+
+/// what the speed, the volume and the zoom are now, as f32 bits, for the menu bar's sliders
+static LEVELS: [AtomicU32; 3] = [AtomicU32::new(0), AtomicU32::new(0), AtomicU32::new(0)];
+
+/// the speed, the volume and the zoom the menu bar's sliders show when a menu opens. any thread.
+pub fn levels(speed: f64, volume: f32, zoom: f32) {
+    for (level, value) in LEVELS.iter().zip([speed as f32, volume, zoom]) {
+        level.store(value.to_bits(), Ordering::Relaxed);
+    }
+}
+
+/// a slider's level now
+fn level(slider: Slider) -> f64 {
+    let at = match slider {
+        Slider::Speed => 0,
+        Slider::Volume => 1,
+        Slider::Zoom => 2,
+    };
+    f64::from(f32::from_bits(LEVELS[at].load(Ordering::Relaxed)))
 }
 
 /// a key as the menu bar shows it: appkit's character for it, and what is held. none for a key it has no character for.

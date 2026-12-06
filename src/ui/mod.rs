@@ -1394,6 +1394,9 @@ impl Ui {
                 keys::Chosen::Key(key, mods) => Action::Key(key, mods),
                 keys::Chosen::Unkeyed(keys::Unkeyed::SaveWithoutSound) => Action::Save { trim: has_trim, sound: false, replace: false },
                 keys::Chosen::Unkeyed(keys::Unkeyed::CopyNotes) => Action::CopyNotes(!model.copy_notes),
+                keys::Chosen::Unkeyed(keys::Unkeyed::Speed(speed)) => Action::Speed(speed),
+                keys::Chosen::Unkeyed(keys::Unkeyed::Volume(to)) => Action::Volume(to),
+                keys::Chosen::Unkeyed(keys::Unkeyed::Zoom(zoom)) => Action::Zoom(Some(zoom)),
             });
         }
 
