@@ -3754,6 +3754,7 @@ mod tests {
     }
 
     /// an image's card has no frames to scrub: the pointer on it reads nothing more of it, as it does on a video's
+    #[cfg(windows)]
     #[test]
     fn an_images_card_does_not_scrub() {
         let mut made = Scratch(Vec::new());

@@ -100,6 +100,9 @@ pub enum Event {
     Toast(String),
     /// a screenshot was saved: what to say of it, and the file, which the toast offers to reveal
     Saved(String, std::path::PathBuf),
+    /// a row of the menu with no key, chosen in the mac's menu bar
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    Unkeyed(crate::ui::keys::Unkeyed),
     /// work done in the background is ready to be looked at
     Wake,
     Close,

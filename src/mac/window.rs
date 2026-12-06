@@ -4,6 +4,7 @@
 //! it; what the render thread asks of the window is done on the main thread, a moment later.
 
 use crate::event::{Button, Event, Key, Mods};
+use crate::ui::keys::{self, Chosen};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::runtime::AnyObject;
@@ -11,7 +12,7 @@ use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThr
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate, NSApplicationPresentationOptions, NSApplicationTerminateReply, NSBackingStoreType, NSColor, NSCursor, NSDragOperation, NSDraggingInfo, NSEvent,
     NSEventMask, NSEventModifierFlags, NSEventType, NSPasteboard, NSPasteboardTypeFileURL, NSPasteboardTypePNG, NSPasteboardTypeString, NSScreen, NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow, NSWindowDelegate,
-    NSAutoresizingMaskOptions, NSButton, NSImage, NSWindowButton, NSWindowOcclusionState, NSWindowStyleMask, NSWorkspace,
+    NSAutoresizingMaskOptions, NSButton, NSImage, NSMenu, NSMenuItem, NSWindowButton, NSWindowOcclusionState, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_core_foundation::CGSize;
 use objc2_foundation::{NSArray, NSCalendar, NSCalendarUnit, NSData, NSDate, NSDefaultRunLoopMode, NSNotification, NSObject, NSObjectProtocol, NSOperationQueue, NSPoint, NSRect, NSSize, NSString, NSURL};
@@ -47,6 +48,8 @@ static STILL: AtomicBool = AtomicBool::new(false);
 thread_local! {
     /// the window and its view, on the main thread. what changes between events is the view's own (`ViewState`)
     static WINDOW: RefCell<Option<(Retained<NSWindow>, Retained<PictureView>)>> = const { RefCell::new(None) };
+    /// what each row of the menu bar does, by its tag
+    static ROWS: RefCell<Vec<Chosen>> = const { RefCell::new(Vec::new()) };
 }
 
 /// the window's metal layer, which may cross to the render thread: a layer is drawn into from any thread.
@@ -238,6 +241,23 @@ define_class!(
         }
     }
 
+    impl Delegate {
+        // a row of the menu bar: by its command key, as that key does in the view; by a click, as its row in the
+        // right-click menu does
+        #[unsafe(method(menuPicked:))]
+        fn menu_picked(&self, item: &NSMenuItem) {
+            let key = NSApplication::sharedApplication(self.mtm()).currentEvent().filter(|event| event.r#type() == NSEventType::KeyDown && event.modifierFlags().contains(NSEventModifierFlags::Command));
+            if let Some(event) = key {
+                return typed(&event);
+            }
+            match ROWS.with_borrow(|rows| rows.get(item.tag() as usize).copied()) {
+                Some(Chosen::Key(key, mods)) => send(Event::Key { key, mods }),
+                Some(Chosen::Unkeyed(does)) => send(Event::Unkeyed(does)),
+                None => {}
+            }
+        }
+    }
+
     unsafe impl NSWindowDelegate for Delegate {
         #[unsafe(method(windowDidChangeOcclusionState:))]
         fn occlusion_changed(&self, _notification: &NSNotification) {
@@ -369,24 +389,18 @@ define_class!(
 
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
-            let held = mods(event);
-            let key = key(event);
-            // command + Q, as everywhere on a mac
-            if key == Some(Key::Q) && event.modifierFlags().contains(NSEventModifierFlags::Command) {
-                return close(Handle(std::ptr::null()));
+            typed(event);
+        }
+
+        // a key without command is the view's, never the menu bar's: the bar's menu would flash at each step, and a
+        // field being typed into would lose the letter
+        #[unsafe(method(performKeyEquivalent:))]
+        fn perform_key_equivalent(&self, event: &NSEvent) -> objc2::runtime::Bool {
+            if event.r#type() != NSEventType::KeyDown || event.modifierFlags().contains(NSEventModifierFlags::Command) {
+                return objc2::runtime::Bool::NO;
             }
-            if let Some(key) = key {
-                send(Event::Key { key, mods: held });
-            }
-            // what the key types, for the few fields that take text: not with command or control held, and not the
-            // private characters appkit gives the arrows and their like
-            if !held.ctrl {
-                for c in event.characters().map(|typed| typed.to_string()).unwrap_or_default().chars() {
-                    if !c.is_control() && !('\u{f700}'..='\u{f8ff}').contains(&c) {
-                        send(Event::Char(c));
-                    }
-                }
-            }
+            typed(event);
+            objc2::runtime::Bool::YES
         }
 
         // shift, option, control or command went down or came up: shift keeps a box being drawn square, at once
@@ -477,6 +491,109 @@ impl PictureView {
             send(Event::Resize { w, h });
         }
     }
+}
+
+/// a key pressed: the key, and what it types for the few fields that take text.
+fn typed(event: &NSEvent) {
+    let held = mods(event);
+    let key = key(event);
+    // command + Q, as everywhere on a mac
+    if key == Some(Key::Q) && event.modifierFlags().contains(NSEventModifierFlags::Command) {
+        return close(Handle(std::ptr::null()));
+    }
+    if let Some(key) = key {
+        send(Event::Key { key, mods: held });
+    }
+    // not with command or control held, and not the private characters appkit gives the arrows and their like
+    if !held.ctrl {
+        for c in event.characters().map(|typed| typed.to_string()).unwrap_or_default().chars() {
+            if !c.is_control() && !('\u{f700}'..='\u{f8ff}').contains(&c) {
+                send(Event::Char(c));
+            }
+        }
+    }
+}
+
+/// the menu bar: the program's own menu, then the right-click menu's sections and rows (`keys::bar`), each with its key.
+fn menu_bar(mtm: MainThreadMarker, delegate: &Delegate) -> Retained<NSMenu> {
+    let bar = NSMenu::new(mtm);
+    let add = |menu: Retained<NSMenu>| {
+        let item = NSMenuItem::new(mtm);
+        item.setSubmenu(Some(&menu));
+        bar.addItem(&item);
+    };
+    let item = |title: &str, action: objc2::runtime::Sel, (equivalent, mask): (String, NSEventModifierFlags)| {
+        let item = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &NSString::from_str(title), Some(action), &NSString::from_str(&equivalent)) };
+        item.setKeyEquivalentModifierMask(mask);
+        item
+    };
+    // the program's: appkit titles it with the program's name
+    let own = NSMenu::new(mtm);
+    let command = NSEventModifierFlags::Command;
+    own.addItem(&item("hide eyepiece", sel!(hide:), ("h".into(), command)));
+    own.addItem(&item("hide others", sel!(hideOtherApplications:), ("h".into(), command | NSEventModifierFlags::Option)));
+    own.addItem(&item("show all", sel!(unhideAllApplications:), (String::new(), NSEventModifierFlags::empty())));
+    own.addItem(&NSMenuItem::separatorItem(mtm));
+    own.addItem(&item("quit eyepiece", sel!(terminate:), ("q".into(), command)));
+    add(own);
+    let target: &AnyObject = delegate.as_ref();
+    let mut rows = Vec::new();
+    for (section, chosen) in keys::bar() {
+        let menu = NSMenu::initWithTitle(mtm.alloc(), &NSString::from_str(section));
+        for (name, does) in chosen {
+            let shown = match does {
+                Chosen::Key(key, held) => equivalent(key, held),
+                Chosen::Unkeyed(_) => (String::new(), NSEventModifierFlags::empty()),
+            };
+            let row = item(name, sel!(menuPicked:), shown);
+            unsafe { row.setTarget(Some(target)) };
+            row.setTag(rows.len() as isize);
+            rows.push(does);
+            menu.addItem(&row);
+        }
+        add(menu);
+    }
+    ROWS.set(rows);
+    bar
+}
+
+/// a key as the menu bar shows it: appkit's character for it, and what is held. none for a key it has no character for.
+fn equivalent(key: Key, held: Mods) -> (String, NSEventModifierFlags) {
+    let c = match key {
+        Key::Space => ' ',
+        Key::Enter => '\r',
+        Key::Escape => '\u{1b}',
+        Key::Backspace => '\u{8}',
+        Key::Delete => '\u{f728}',
+        Key::Tab => '\t',
+        Key::Left => '\u{f702}',
+        Key::Right => '\u{f703}',
+        Key::Up => '\u{f700}',
+        Key::Down => '\u{f701}',
+        Key::Home => '\u{f729}',
+        Key::End => '\u{f72b}',
+        Key::PageUp => '\u{f72c}',
+        Key::PageDown => '\u{f72d}',
+        Key::F5 => '\u{f708}',
+        Key::Digit0 => '0',
+        Key::Digit1 => '1',
+        Key::Digit2 => '2',
+        Key::Minus => '-',
+        Key::Equals => '=',
+        Key::BracketLeft => '[',
+        Key::BracketRight => ']',
+        Key::Comma => ',',
+        Key::Slash => '/',
+        Key::BrowserBack | Key::BrowserForward | Key::Other => return (String::new(), NSEventModifierFlags::empty()),
+        letter => format!("{letter:?}").to_ascii_lowercase().chars().next().unwrap_or(' '),
+    };
+    let mut mask = NSEventModifierFlags::empty();
+    for (on, flag) in [(held.shift, NSEventModifierFlags::Shift), (held.alt, NSEventModifierFlags::Option), (held.ctrl, NSEventModifierFlags::Command)] {
+        if on {
+            mask |= flag;
+        }
+    }
+    (c.to_string(), mask)
 }
 
 /// which of shift, option and control or command are held: command does here what control does on windows.
@@ -629,6 +746,7 @@ pub fn create(client: (u32, u32), events: Sender<Event>) -> Result<Handle, Strin
     // lives as long as the program: the application and the window hold it without keeping it
     let delegate: Retained<Delegate> = unsafe { msg_send![Delegate::alloc(mtm), init] };
     app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    app.setMainMenu(Some(&menu_bar(mtm, &delegate)));
     // the dock's picture of the program: a bare program, with no bundle round it, has none of its own
     if let Some(icon) = NSImage::initWithData(objc2::AllocAnyThread::alloc(), &NSData::with_bytes(include_bytes!("../../assets/icon/eyepiece.png"))) {
         unsafe { app.setApplicationIconImage(Some(&icon)) };

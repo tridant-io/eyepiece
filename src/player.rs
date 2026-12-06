@@ -2228,6 +2228,7 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                     ui.pointer_button(button, down, x, y);
                 }
                 Event::Held(mods) => ui.keys_held(mods),
+                Event::Unkeyed(does) => ui.choose(does),
                 Event::PointerLeave => {
                     pointer = None;
                     ui.pointer_leave();

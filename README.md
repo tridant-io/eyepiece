@@ -33,7 +33,7 @@ eyepiece uses code of [FFmpeg](https://ffmpeg.org) licensed under the [LGPLv2.1]
 3. **step:** **F** and **G**, or **←** and **→**. **shift** with an arrow steps ten. the wheel scrubs.
 4. **fullscreen:** **P** or a double-click. **esc** leaves.
 5. **controls** show when the pointer moves. the pin at the left of the bar keeps them up.
-6. **find a key:** **?** for help, or right-click for every command and type to find one.
+6. **find a key:** **?** for help, or right-click for every command and type to find one. on a mac the menu bar has the same commands, in the same sections, each with its key.
 
 ## features
 

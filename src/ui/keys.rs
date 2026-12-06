@@ -254,6 +254,13 @@ pub fn sections() -> Vec<(&'static str, Vec<(String, &'static str)>)> {
     SECTIONS.iter().map(|(name, commands)| (*name, grouped_of(commands.iter()).into_iter().map(|(on, words)| (joined(&on), words)).collect())).collect()
 }
 
+/// the right-click menu's rows by section, for the mac's menu bar: each row's name and what choosing it does
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn bar() -> Vec<(&'static str, Vec<(&'static str, Chosen)>)> {
+    let act = |c: &Command| Some((c.name?, c.send.map(|(key, mods)| Chosen::Key(key, mods)).or(c.does.map(Chosen::Unkeyed))?));
+    SECTIONS.iter().map(|(section, commands)| (*section, commands.iter().filter_map(act).collect())).collect()
+}
+
 /// a command by its key, for a button's tooltip: what it does, and the key.
 pub fn named(key: Key, mods: Mods) -> Option<(String, String)> {
     commands().filter(|c| c.send == Some((key, mods))).find_map(|c| Some((c.name?.to_string(), c.key.to_string())))
@@ -407,6 +414,18 @@ mod tests {
                 assert_eq!(shown(send), c.key, "the row shows {} and sends {send:?}", c.key);
             }
         }
+    }
+
+    /// the mac's menu bar has the right-click menu's rows, in its sections, each doing what the row does there.
+    #[test]
+    fn the_menu_bar_has_the_right_click_menus_rows() {
+        let bar = bar();
+        assert_eq!(bar.iter().map(|(section, _)| *section).collect::<Vec<_>>(), SECTIONS.iter().map(|(section, _)| *section).collect::<Vec<_>>());
+        assert_eq!(bar.iter().map(|(_, rows)| rows.len()).sum::<usize>(), 56 + 2, "every keyed row and the two with no key");
+        let row = |name: &str| bar.iter().flat_map(|(_, rows)| rows).find(|(n, _)| *n == name).map(|(_, chosen)| *chosen);
+        assert_eq!(row("close tab"), Some(Chosen::Key(Key::W, CTRL)));
+        assert_eq!(row("save the clip without sound"), Some(Chosen::Unkeyed(Unkeyed::SaveWithoutSound)));
+        assert_eq!(row("previous / next frame"), None, "a line of the table of keys is not a row");
     }
 
     /// the menu offers every command that has a key and nothing else, and a row sends the key it shows.

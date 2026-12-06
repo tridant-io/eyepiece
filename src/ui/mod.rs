@@ -5,7 +5,7 @@
 mod brand;
 mod browser;
 mod icons;
-mod keys;
+pub mod keys;
 mod markup;
 mod menus;
 mod panel;
@@ -595,6 +595,8 @@ pub struct Ui {
     commands_rect: Rect,
     /// what has been typed into the right-click menu's field, to find a command
     commands_find: String,
+    /// a row with no key chosen in the mac's menu bar, waiting for the next frame
+    chosen: Option<keys::Unkeyed>,
     /// a tab's right-click menu is open: for which tab, from where it was asked for, and where it was drawn last
     tab_menu: Option<(usize, Pos2)>,
     tab_menu_rect: Rect,
@@ -682,6 +684,7 @@ impl Ui {
             commands: None,
             commands_rect: Rect::NOTHING,
             commands_find: String::new(),
+            chosen: None,
             tab_menu: None,
             tab_menu_rect: Rect::NOTHING,
             taken: [false; 2],
@@ -820,6 +823,11 @@ impl Ui {
     /// puts a mark in the selection or takes it out, and alt with a drag moves copies.
     pub fn keys_held(&mut self, mods: Mods) {
         self.markup.keys = mods;
+    }
+
+    /// a row of the menu with no key, chosen in the mac's menu bar: done at the next frame, as the right-click menu does
+    pub fn choose(&mut self, does: keys::Unkeyed) {
+        self.chosen = Some(does);
     }
 
     pub fn pointer_button(&mut self, button: crate::event::Button, down: bool, x: f32, y: f32) {
@@ -1128,7 +1136,8 @@ impl Ui {
             }
             // no clip to look at: the strip stays up, and under it the browser, or why the file did not open
             _ => {
-                (self.menu, self.shown, self.commands) = (None, true, None);
+                // a row chosen in the mac's menu bar has no clip to act on
+                (self.menu, self.shown, self.commands, self.chosen) = (None, true, None, None);
                 let body = Rect::from_min_max(strip.left_bottom(), full.max);
                 match (screen.error.filter(|_| !screen.browsing), screen.opening.filter(|_| !screen.browsing)) {
                     (Some(why), _) => {
@@ -1366,23 +1375,26 @@ impl Ui {
         }
         // the right-click menu, whether the controls are up or not, 8 in from the window's edges and, while a chip is
         // up, under the chips as the pinned metadata panel stands: a row chosen is its key, pressed
+        let (has_trim, marks) = (trimmed(model).is_some(), self.mark_selected());
+        let mut chosen = self.chosen.take().map(keys::Chosen::Unkeyed);
         if let Some(at) = self.commands {
             let chipped = left > full.left() + 10.0 || model.zoomed || model.fault.is_some();
             let room = Rect::from_min_max(Pos2::new(full.left() + 8.0, if chipped { top + 34.0 } else { full.top() + 8.0 }), full.max - Vec2::splat(8.0));
             if opened {
                 self.commands_find.clear();
             }
-            let (has_trim, marks) = (trimmed(model).is_some(), self.mark_selected());
-            let (drawn, chosen) = keys::menu(ui, at, room, self.commands_rect, opened, &mut self.commands_find, !framed(model), model.held.is_some(), (has_trim, model.copy_notes, marks));
+            let (drawn, picked) = keys::menu(ui, at, room, self.commands_rect, opened, &mut self.commands_find, !framed(model), model.held.is_some(), (has_trim, model.copy_notes, marks));
             self.commands_rect = drawn;
-            if let Some(chosen) = chosen {
-                actions.push(match chosen {
-                    keys::Chosen::Key(key, mods) => Action::Key(key, mods),
-                    keys::Chosen::Unkeyed(keys::Unkeyed::SaveWithoutSound) => Action::Save { trim: has_trim, sound: false, replace: false },
-                    keys::Chosen::Unkeyed(keys::Unkeyed::CopyNotes) => Action::CopyNotes(!model.copy_notes),
-                });
-                self.commands = None;
+            if picked.is_some() {
+                (chosen, self.commands) = (picked, None);
             }
+        }
+        if let Some(chosen) = chosen {
+            actions.push(match chosen {
+                keys::Chosen::Key(key, mods) => Action::Key(key, mods),
+                keys::Chosen::Unkeyed(keys::Unkeyed::SaveWithoutSound) => Action::Save { trim: has_trim, sound: false, replace: false },
+                keys::Chosen::Unkeyed(keys::Unkeyed::CopyNotes) => Action::CopyNotes(!model.copy_notes),
+            });
         }
 
         if panel {
