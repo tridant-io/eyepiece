@@ -36,9 +36,9 @@ $dist = Join-Path $repo 'dist\eyepiece'
 New-Item -ItemType Directory -Force $dist | Out-Null
 Copy-Item (Join-Path $repo 'target\release\eyepiece.exe') $dist -Force
 # only what the program loads: avformat, avcodec and avutil, and swresample, which avcodec loads and the audio code
-# calls; and for export, ffmpeg's program and the three it loads besides: avdevice, avfilter and swscale (38 MB more,
-# measured 2026-11-27, adr 0011)
-foreach ($file in 'avformat-63.dll', 'avcodec-63.dll', 'avutil-61.dll', 'swresample-7.dll', 'ffmpeg.exe', 'avdevice-63.dll', 'avfilter-12.dll', 'swscale-10.dll') { Copy-Item (Join-Path $ffmpeg "bin\$file") $dist -Force }
+# calls; and for export, ffmpeg's program and the two it loads besides: avfilter and swscale. our ffmpeg has no
+# avdevice (scripts\ffmpeg-win.sh)
+foreach ($file in 'avformat-63.dll', 'avcodec-63.dll', 'avutil-61.dll', 'swresample-7.dll', 'ffmpeg.exe', 'avfilter-12.dll', 'swscale-10.dll') { Copy-Item (Join-Path $ffmpeg "bin\$file") $dist -Force }
 # ffmpeg is lgpl: its license travels with its libraries, which stay separate files a user may replace
 Copy-Item (Join-Path $ffmpeg 'LICENSE.txt') (Join-Path $dist 'ffmpeg-LICENSE.txt') -Force
 # the two typefaces drawn in the controls are built into the program; the open font license asks that it travel with them

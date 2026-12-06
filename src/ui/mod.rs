@@ -598,6 +598,8 @@ pub struct Ui {
     tabs_over: Option<Rect>,
     /// room kept at the strip's left for the system's own window buttons, where a system draws them itself (a mac)
     buttons_room: Option<f32>,
+    /// how round the window's corners are (`set_corner`)
+    corner: f32,
     /// the keys held with the last press of a pointer button
     held: egui::Modifiers,
     /// the frame under the pointer on the timebar, or the frame of the trim's marker it is on or has in hand, whose
@@ -703,6 +705,7 @@ impl Ui {
             tab_seen: (0, 0, 0),
             tabs_over: None,
             buttons_room: None,
+            corner: 0.0,
             held: egui::Modifiers::NONE,
             time_hover: None,
             time_exact: false,
@@ -788,6 +791,12 @@ impl Ui {
 
     /// where the system draws the window's buttons itself, at the strip's left (a mac): the strip keeps `room` for
     /// them there, draws none of its own, and the tabs start after it.
+    /// how round the window's corners are, in the design's pixels: a mac's window is rounded as the system rounds
+    /// its own, and what is drawn near a corner keeps clear of it. 0 on windows and in fullscreen
+    pub fn set_corner(&mut self, corner: f32) {
+        self.corner = corner;
+    }
+
     pub fn set_buttons_room(&mut self, room: Option<f32>) {
         self.buttons_room = room;
     }
@@ -2170,7 +2179,9 @@ impl Ui {
         }
 
         if timed {
-            self.timebar(ui, Rect::from_min_max(Pos2::new(bar.left(), middle + TEXT_BUTTON / 2.0), bar.max), bar.top(), model, actions);
+            // edge to edge, but in a round window clear of its corners, which would cut off its ends and a first frame
+            let area = Rect::from_min_max(Pos2::new(bar.left() + self.corner, middle + TEXT_BUTTON / 2.0), Pos2::new(bar.right() - self.corner, bar.bottom()));
+            self.timebar(ui, area, bar.top(), model, actions);
         } else {
             (self.time_hover, self.time_exact) = (None, false);
         }
@@ -4224,6 +4235,52 @@ pub(super) mod tests {
         said(&mut ui, "a.mov", 3);
         assert_eq!(said(&mut ui, "plate.png", 1).as_deref(), Some("plate.png · 64 × 64"));
         assert_eq!(said(&mut ui, "b.mov", 3).as_deref(), Some("b.mov · 64 × 64 · 60 fps"));
+    }
+
+    /// what is drawn where a window rounded by `corner` cuts it off, at the window's `size`: every point of a word, a
+    /// mark, a line or the track, but not of the strip's and the bar's own grounds and lines, which the corner may cut
+    fn cut_off(ui: &mut Ui, screen: &Screen, size: (f32, f32), corner: f32) -> Vec<(Pos2, Color32)> {
+        // the controls come up with the pointer in the middle; the corners are looked at in the last pass
+        for _ in 0..3 {
+            ui.pointer_move(size.0 / 2.0, size.1 / 2.0);
+            ui.run(screen).textures.clear();
+        }
+        let mut out = ui.run(screen);
+        out.textures.clear();
+        let ground = [BAR, STRIP_SOLID, LINE, HOVER, PRESSED];
+        let outside = |p: Pos2| {
+            let near = Pos2::new(p.x.clamp(corner, size.0 - corner), p.y.clamp(corner, size.1 - corner));
+            p.distance(near) > corner + 0.5
+        };
+        let mut cut = Vec::new();
+        for primitive in &out.primitives {
+            if let egui::epaint::Primitive::Mesh(mesh) = &primitive.primitive {
+                for v in &mesh.vertices {
+                    if v.color.a() > 8 && !ground.contains(&v.color) && primitive.clip_rect.contains(v.pos) && outside(v.pos) {
+                        cut.push((v.pos, v.color));
+                    }
+                }
+            }
+        }
+        cut
+    }
+
+    /// a mac's window is rounded as the system rounds its own (the owner's ask, 2026-12-06): nothing of the strip or
+    /// the bar is cut off by its corners, at the smallest window and at larger ones, over a video and a sound file
+    #[test]
+    fn nothing_is_cut_off_by_a_round_corner() {
+        for size in [(640.0, 360.0), (1180.0, 720.0), (1920.0, 1080.0)] {
+            for (what, clip) in [("a video", model()), ("a sound file", Model { frames: 24, sound_only: true, rate: Some((24, 1)), clock: Some(Timecode::counted(24)), rate_from: RateFrom::Assumed, ..model() })] {
+                let mut ui = Ui::new((size.0 as u32, size.1 as u32), 1.0, false, None, None);
+                ui.set_buttons_room(Some(78.0));
+                ui.set_corner(16.0);
+                let screen = Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(clip), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS };
+                let cut = cut_off(&mut ui, &screen, size, 16.0);
+                assert!(cut.is_empty(), "{what} at {size:?}: {} points cut off, the first {:?}", cut.len(), &cut[..cut.len().min(6)]);
+                // and the check sees the controls: corners far rounder than any system's would cut them
+                assert!(!cut_off(&mut ui, &screen, size, 60.0).is_empty(), "{what} at {size:?}: nothing seen near the corners");
+            }
+        }
     }
 
     /// a right click and the passes after it, at one place

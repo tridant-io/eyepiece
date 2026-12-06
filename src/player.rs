@@ -2557,6 +2557,7 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
         let size = (gpu.w as f32, gpu.h as f32);
         let (speed, zoom) = tabs.view().map_or((1.0, 1.0), |v| (v.transport.speed(), v.framing.scale(size)));
         window::levels(speed, settings.volume, zoom);
+        ui.set_corner(window::corner());
         window::recent(&settings.recent_files);
         // what the exports said since the last look: one done is said as a screenshot is, with its file to reveal
         for (said, file) in exports.tick() {

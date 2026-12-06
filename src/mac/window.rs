@@ -64,6 +64,50 @@ thread_local! {
     static RECENT_LISTED: RefCell<Vec<std::path::PathBuf>> = const { RefCell::new(Vec::new()) };
 }
 
+/// how round the system makes a window's corners, in points, as f32 bits (`system_corner`); and whether the window
+/// fills a display, where it is square
+static CORNER: AtomicU32 = AtomicU32::new(0);
+static FULL: AtomicBool = AtomicBool::new(false);
+
+/// how round the window's corners are now, in points: the system's own rounding, or none while it fills a display.
+/// any thread.
+pub fn corner() -> f32 {
+    if FULL.load(Ordering::Relaxed) {
+        0.0
+    } else {
+        f32::from_bits(CORNER.load(Ordering::Relaxed))
+    }
+}
+
+/// how round the system draws a window with a title bar, which a window with none is not: asked of one made for the
+/// purpose and never shown (16 on macos 26). appkit has no public word for it; 10, the rounding before macos 26, if
+/// it will not say.
+fn system_corner(mtm: MainThreadMarker) -> f64 {
+    let titled = NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Miniaturizable | NSWindowStyleMask::Resizable;
+    let probe: Retained<NSWindow> = unsafe { msg_send![NSWindow::alloc(mtm), initWithContentRect: NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(400.0, 300.0)), styleMask: titled, backing: NSBackingStoreType::Buffered, defer: true] };
+    unsafe { probe.setReleasedWhenClosed(false) };
+    if probe.respondsToSelector(sel!(_cornerRadius)) {
+        let radius: f64 = unsafe { msg_send![&*probe, _cornerRadius] };
+        if radius.is_finite() && (0.0..=64.0).contains(&radius) {
+            return radius;
+        }
+    }
+    10.0
+}
+
+/// rounds the window's picture area as the system rounds a window, or squares it while it fills a display.
+fn round(view: &PictureView, on: bool) {
+    FULL.store(!on, Ordering::Relaxed);
+    if let Some(layer) = view.layer() {
+        layer.setCornerRadius(if on { f64::from(corner()) } else { 0.0 });
+        layer.setMasksToBounds(true);
+        layer.setCornerCurve(unsafe { objc2_quartz_core::kCACornerCurveContinuous });
+    }
+    if let Some(window) = view.window() {
+        window.invalidateShadow();
+    }
+}
+
 /// the window's metal layer, which may cross to the render thread: a layer is drawn into from any thread.
 #[derive(Clone, Copy)]
 pub struct Handle(pub *const CAMetalLayer);
@@ -910,8 +954,11 @@ pub fn create(client: (u32, u32), events: Sender<Event>) -> Result<Handle, Strin
     window.setTitle(&NSString::from_str("eyepiece"));
     window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     std::mem::forget(delegate);
-    // black until the first frame, not the system's window gray
-    window.setBackgroundColor(Some(&NSColor::blackColor()));
+    // round as the system's own windows are: the window clear, and its picture area's layer rounded (`round`), so the
+    // corners and the shadow follow the rounding. the first frame comes at once
+    CORNER.store((system_corner(mtm) as f32).to_bits(), Ordering::Relaxed);
+    window.setOpaque(false);
+    window.setBackgroundColor(Some(&NSColor::clearColor()));
     window.setHasShadow(true);
     window.setContentMinSize(NSSize::new(MIN_CLIENT.0, MIN_CLIENT.1));
     window.setAcceptsMouseMovedEvents(true);
@@ -935,6 +982,7 @@ pub fn create(client: (u32, u32), events: Sender<Event>) -> Result<Handle, Strin
     view.addTrackingArea(&area);
     view.registerForDraggedTypes(&NSArray::from_slice(&[unsafe { NSPasteboardTypeFileURL }]));
     window.setContentView(Some(&view));
+    round(&view, true);
     window.makeFirstResponder(Some(&view));
     let buttons = Buttons::new(mtm);
     buttons.place(&window);
@@ -1046,6 +1094,7 @@ pub fn set_fullscreen(_window: Handle, on: bool, next_display: bool) {
                 window.setStyleMask(NSWindowStyleMask::Borderless | NSWindowStyleMask::Resizable | NSWindowStyleMask::Miniaturizable);
                 window.setHasShadow(true);
                 window.setFrame_display(was, true);
+                round(view, true);
                 if let Some(buttons) = view.ivars().buttons.borrow().as_ref() {
                     buttons.place(window);
                 }
@@ -1068,6 +1117,7 @@ pub fn set_fullscreen(_window: Handle, on: bool, next_display: bool) {
         // no edges that resize and no shadow while it fills the display
         window.setStyleMask(NSWindowStyleMask::Borderless | NSWindowStyleMask::Miniaturizable);
         window.setHasShadow(false);
+        round(view, false);
         window.setFrame_display(screen.frame(), true);
         if let Some(buttons) = view.ivars().buttons.borrow().as_ref() {
             buttons.place(window);

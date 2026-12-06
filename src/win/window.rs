@@ -317,6 +317,12 @@ pub fn buttons_room() -> Option<f32> {
     None
 }
 
+/// how round the window's corners are, for what is drawn near them: windows draws its own and the controls keep
+/// clear of nothing.
+pub fn corner() -> f32 {
+    0.0
+}
+
 /// shows or hides the system's own window buttons: there are none here.
 pub fn show_buttons(_window: Handle, _shown: bool) {}
 
