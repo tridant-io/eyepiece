@@ -266,9 +266,10 @@ impl Browser {
         self.state().click(Click::Retrace(by));
     }
 
-    /// goes to `folder`, as the address does when it is typed there.
+    /// goes to `folder`, as a place in the sidebar is gone to: never opened, whatever the folder is called (one named
+    /// `plates.exr` too).
     pub fn go(&mut self, folder: &Path) {
-        self.state().click(Click::Go(folder.to_path_buf()));
+        self.state().click(Click::Place(folder.to_path_buf()));
     }
 
     /// goes to `file`'s folder with the file selected in it, as a press on its row selects it: a tab's "show in browser".

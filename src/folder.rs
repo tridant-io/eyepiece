@@ -190,7 +190,7 @@ impl Hold {
 /// what is asked before a folder is played: on a network volume, once, that it means opening its clips, with how
 /// many (the design: "play folder on a network path asks once, with the count"). None when there is nothing to ask:
 /// any other volume, or a folder that has just been asked about (`asked`). `again` is what asked for it, which
-/// asks again to go on: "play folder", "play with subfolders", "drop it".
+/// asks again to go on: "play folder", "play with subfolders".
 pub fn ask(volume: Volume, clips: usize, again: &str, asked: bool) -> Option<String> {
     let opens = if clips == 1 { "its 1 clip, and nothing else".to_string() } else { format!("its {clips} clips, each when it plays") };
     (volume == Volume::Network && !asked).then(|| format!("network folder · playing it opens {opens}. {again} again to go on"))

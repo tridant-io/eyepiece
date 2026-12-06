@@ -1627,19 +1627,28 @@ impl Tabs {
 
     /// an arrow on a still, which has no frames to step (the owner's ask, 2026-12-06): in a played folder the clip
     /// before or after, as control with an arrow goes; a still opened alone gives its place to the still before or
-    /// after it among its folder's, in name order and round the ends, counted from the one on its way. false where
-    /// the tab shows no still.
+    /// after it among its folder's, in name order and round the ends, counted from the one on its way. one that did
+    /// not open is stepped on from as well. false where the tab shows no still.
     fn step_still(&mut self, by: i64, gpu: &Gpu, wake: &Sender<Event>) -> bool {
         let tab = self.tab();
-        if !tab.view.as_ref().is_some_and(|v| matches!(v.clip.lane, Lane::Stills(_)) && v.clip.timeline.frames() == 1) {
+        let still = match &tab.view {
+            Some(v) => matches!(v.clip.lane, Lane::Stills(_)) && v.clip.timeline.frames() == 1,
+            None => tab.error.is_some() && tab.path.as_deref().is_some_and(browse::is_still),
+        };
+        if !still {
             return false;
+        }
+        // a folder on its way to play is not left for a still alone
+        if tab.coming.as_ref().is_some_and(|c| c.played.is_some()) {
+            return true;
         }
         if tab.played.is_some() {
             self.step_item(by, gpu, wake);
             return true;
         }
         let Some(from) = tab.coming.as_ref().map(|c| c.path.clone()).or_else(|| tab.path.clone()) else { return false };
-        let from = std::path::PathBuf::from(from);
+        // a path given at launch can be relative to where it was launched
+        let from = std::path::absolute(&from).unwrap_or_else(|_| from.into());
         // the folder's listing alone, as the browser reads it (adr 0004): only the still stepped to is opened
         let Some(stills) = from.parent().and_then(|folder| browse::list(folder).ok()).map(|entries| folder::stills(&entries).0) else { return true };
         let to = stills.iter().position(|still| still.file_name() == from.file_name()).and_then(|at| folder::step(stills.len(), at, by));
@@ -2084,7 +2093,7 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
     let mut ui_due: Option<Instant> = None;
     // the file given at launch is open already, unless its frames have to be counted: that is done from here
     // a folder given at launch is no clip: the browser shows it once there is one
-    let folder = first.as_ref().map(|(path, _)| std::path::PathBuf::from(path)).filter(|path| path.is_dir());
+    let folder = first.as_ref().map(|(path, _)| std::path::PathBuf::from(path)).filter(|path| path.is_dir()).map(|path| std::path::absolute(&path).unwrap_or(path));
     let (first, to_count) = match first {
         Some(_) if folder.is_some() => (Tab::empty(), None),
         Some((path, Err(why))) if why.ends_with(crate::media::clip::UNCOUNTED) => (Tab::empty(), Some(path)),
@@ -3166,6 +3175,16 @@ mod tests {
         if let Some(gone) = all[0].coming.take() {
             let_go(gone, stragglers);
         }
+        // a still that did not open is stepped on from, as one on screen is
+        let failed = tabs.all[0].view.take();
+        (tabs.all[0].error, tabs.all[0].path) = (Some("cannot be read".into()), Some(stills[at].to_string_lossy().into_owned()));
+        assert!(tabs.step_still(1, &gpu, &wake));
+        assert_eq!(coming(&tabs), Some(stills[(at + 1) % stills.len()].clone()), "on from a still that did not open");
+        let Tabs { all, stragglers, .. } = &mut tabs;
+        if let Some(gone) = all[0].coming.take() {
+            let_go(gone, stragglers);
+        }
+        drop(failed);
         let video = Clip::open(&media.join("h264_320.mp4").to_string_lossy()).expect("open");
         tabs.all[0].view = Some(View::new(&gpu, video, 60.0).expect("view"));
         assert!(!tabs.step_still(1, &gpu, &wake), "a video's arrows step its frames");
