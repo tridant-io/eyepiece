@@ -310,6 +310,8 @@ pub enum Pointer {
     Cross,
     /// two ways, left and right: on an edge that resizes a part of the browser
     Resize,
+    /// four ways: on a panel's header, which drags the panel
+    Move,
 }
 
 /// room at the strip's left for window buttons the system draws itself: none here, where the strip draws its own.
@@ -337,6 +339,7 @@ unsafe fn cursor(pointer: usize) -> Option<HCURSOR> {
         0 => None,
         2 => LoadCursorW(None, IDC_CROSS).ok(),
         3 => LoadCursorW(None, IDC_SIZEWE).ok(),
+        4 => LoadCursorW(None, IDC_SIZEALL).ok(),
         _ => LoadCursorW(None, IDC_ARROW).ok(),
     }
 }

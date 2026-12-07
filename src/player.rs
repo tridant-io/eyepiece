@@ -2116,6 +2116,7 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
     ui.set_browser_sort(settings.browser_sort);
     ui.set_browser_widths(settings.browser_widths);
     ui.set_pinned(settings.pin_controls);
+    ui.set_places((settings.metadata_place, settings.meters_place));
     ui.set_buttons_room(window::buttons_room());
     ui.set_still(window::reduce_motion());
     crate::preview::set_limit(cache_bytes(settings));
@@ -2722,6 +2723,7 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
             settings.browser_recent = ui.browser_recent().to_vec();
         }
         settings.pin_controls = ui.pinned();
+        (settings.metadata_place, settings.meters_place) = ui.places();
         if let Some(text) = &out.copied {
             window::copy_text(text);
         }
@@ -2985,6 +2987,7 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
             (true, _) => window::Pointer::Cross,
             (false, true) => window::Pointer::Hidden,
             (false, false) if out.resize => window::Pointer::Resize,
+            (false, false) if out.moves => window::Pointer::Move,
             (false, false) => window::Pointer::Arrow,
         };
         if pointer_shown != pointer_now {

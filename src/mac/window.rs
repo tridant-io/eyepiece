@@ -530,6 +530,7 @@ define_class!(
             let cursor = match self.ivars().pointer.get() {
                 Pointer::Cross => NSCursor::crosshairCursor(),
                 Pointer::Resize => NSCursor::resizeLeftRightCursor(),
+                Pointer::Move => NSCursor::openHandCursor(),
                 _ => NSCursor::arrowCursor(),
             };
             self.addCursorRect_cursor(self.bounds(), &cursor);
@@ -1144,6 +1145,8 @@ pub enum Pointer {
     Cross,
     /// two ways, left and right: on an edge that resizes a part of the browser
     Resize,
+    /// a hand: on a panel's header, which drags the panel
+    Move,
 }
 
 /// room at the strip's left for the system's window buttons, in the design's pixels.

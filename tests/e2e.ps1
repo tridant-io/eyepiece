@@ -668,30 +668,31 @@ Stop-Player
 Start-Player (Join-Path $media 'tone48_mono.wav')
 Assert-Title 'a wav states its length exactly: 24 frames at 24' '^tone48_mono\.wav . 0 / 24 . 48 kHz . 1 ch . pcm . 24 fps assumed$'
 Stop-Player
-# ---- a video's meters (the owner's ask, 2026-12-06): very small bars on the bar, just left of fullscreen, a bar a
-# channel with no scale. they move as the clip plays (muted, they still read what plays) and fall away when it stops,
-# and the buttons beside them do not move or change. a click on them pins the meters' panel at the top right, 240 wide
-# and 10 in, 34 under the chips' line: it is kept, the metadata panel stands to its left, a second click lets it go,
-# and a view saved as shown is the same with it or without. the controls are pinned, so nothing comes or goes with the
-# pointer, which rests in the middle of the picture
+# ---- a video's meters (the owner's ask, 2026-12-06): very small ladders on the bar, just left of fullscreen, a ladder
+# a channel with no scale, lit from the bottom. they light as the clip plays (muted, they still read what plays) and
+# go dark when it stops, and the buttons beside them do not move or change. a click on them pins the meters' panel at
+# the top right, 240 wide and 10 in, 34 under the chips' line: it is kept, the metadata panel stands to its left, its
+# header drags it to a place that is kept and a double click there puts it back, a second click lets it go, and a view
+# saved as shown is the same with it or without. the controls are pinned, so nothing comes or goes with the pointer,
+# which rests in the middle of the picture
 function Wait-File([string]$file) { foreach ($i in 1..50) { if (Test-Path -LiteralPath $file) { return $true }; Start-Sleep -Milliseconds 100 }; $false }
 $was = Get-Content -LiteralPath $settings
 $meterShots = Join-Path $env:APPDATA 'meter-shots'
 New-Item -ItemType Directory $meterShots | Out-Null
 Set-Content -LiteralPath $settings -Value 'mute = on', 'play_on_open = off', 'pin_controls = on', 'loop_file = one', "screenshot_folder = $meterShots"
-# the bars' box, 18 x 14 at the middle of the button; the sound button and fullscreen either side; the panel's place,
-# and where the metadata panel stands left of it
+# the ladders' box, at the middle of the button; the sound button and fullscreen either side; the panel's place, where
+# the metadata panel stands left of it, and where the panel stands dragged 200 left and 60 down by its header
 $bars = @(-66, -36, -44, -18); $mute = @(-102, -41, -72, -13); $full = @(-38, -41, -8, -13)
-$panel = @(-248, 80, -12, 250); $beside = @(-620, 80, -270, 140)
+$panel = @(-248, 80, -12, 250); $beside = @(-620, 80, -270, 140); $dragged = @(-448, 140, -212, 310)
 Start-Player (Join-Path $media 'tone48_stereo.mov')
 Assert-Frame 'a clip with sound is open, for its meters' 0 24
 $mid = Get-Middle; Move-Pointer $mid[0] $mid[1]; Start-Sleep -Milliseconds 500
-$quiet = Get-Bright @bars; $sides = (Get-Pixels @mute), (Get-Pixels @full); $before = Get-Pixels @panel
+$quiet = Get-Bright @bars; $sides = (Get-Pixels @mute), (Get-Pixels @full); $before = Get-Pixels @panel; $there = Get-Pixels @dragged
 Send-Key 0x20; Start-Sleep -Milliseconds 700
 $loud = Get-Bright @bars; $moved = (Get-Changed $sides[0] (Get-Pixels @mute)) + (Get-Changed $sides[1] (Get-Pixels @full))
 Send-Key 0x20; Send-Key 0x24; Start-Sleep -Milliseconds 3500
 $fallen = Get-Bright @bars
-Confirm-That 'the meters on the bar move as the clip plays, and fall away when it stops' ($quiet -eq 0 -and $loud -gt (Get-Area 20) -and $fallen -eq 0) "bright pixels in their box: $quiet still, $loud playing, $fallen stopped"
+Confirm-That 'the meters on the bar light as the clip plays, and go dark when it stops' ($quiet -eq 0 -and $loud -gt (Get-Area 20) -and $fallen -eq 0) "bright pixels in their box: $quiet still, $loud playing, $fallen stopped"
 Confirm-That 'the buttons beside the meters do not move or change as they move' ($moved -eq 0) "$moved pixels changed"
 Click-At -55 -32; Move-Pointer $mid[0] $mid[1]
 $pinned = Get-Pixels @panel
@@ -710,6 +711,17 @@ $left = Get-Pixels @beside
 Send-Key 0x49; Start-Sleep -Milliseconds 400
 Confirm-That 'I pins the metadata panel to the meters'' left, and the meters'' panel stays as it was' (((Get-Changed $left (Get-Pixels @beside)) -gt (Get-Area 2000)) -and ((Get-Changed $up (Get-Pixels @panel)) -eq 0)) "beside it $(Get-Changed $left (Get-Pixels @beside)) changed, in it $(Get-Changed $up (Get-Pixels @panel))"
 Send-Key 0x49; Start-Sleep -Milliseconds 400
+Drag-On -210 90 -410 150; Move-Pointer $mid[0] $mid[1]
+$put = Get-Pixels @dragged
+Confirm-That 'a drag on the panel''s header moves it' ((Get-Changed $there $put) -gt (Get-Area 5000)) "$(Get-Changed $there $put) pixels changed where it was put"
+Stop-Player
+Confirm-That 'where the panel was put is kept' ((Get-Content -LiteralPath $settings) -match '^meters_place = \d') "settings: $((Get-Content -LiteralPath $settings | Select-String 'place') -join ', ')"
+Start-Player (Join-Path $media 'tone48_stereo.mov')
+Assert-Frame 'the clip opens a third time' 0 24
+Move-Pointer $mid[0] $mid[1]; Start-Sleep -Milliseconds 1500
+Confirm-That 'the panel comes up where it was put' ((Get-Changed $put (Get-Pixels @dragged)) -eq 0) "$(Get-Changed $put (Get-Pixels @dragged)) pixels differ from where it was put"
+DoubleClick-At -410 150; Move-Pointer $mid[0] $mid[1]
+Confirm-That 'a double click on its header puts it back' ((Get-Changed $up (Get-Pixels @panel)) -eq 0) "$(Get-Changed $up (Get-Pixels @panel)) pixels differ from its own place"
 Click-At -55 -32; Move-Pointer $mid[0] $mid[1]
 Confirm-That 'a second click lets the panel go' ((Get-Changed $before (Get-Pixels @panel)) -eq 0) "$(Get-Changed $before (Get-Pixels @panel)) pixels differ from before it was pinned"
 $without = Join-Path $meterShots 'tone48_stereo.f000000.view (2).png'

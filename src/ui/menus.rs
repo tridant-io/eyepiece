@@ -94,9 +94,10 @@ pub fn show(ui: &mut egui::Ui, menu: Menu, corner: Pos2, alpha: f32, model: &Mod
     })
 }
 
-/// the metadata panel, with the corner `pivot` names on `corner`, no taller than `room`. returns where it was drawn.
-pub fn facts(ui: &mut egui::Ui, corner: Pos2, pivot: Align2, alpha: f32, room: f32, model: &Model, actions: &mut Vec<Action>) -> Rect {
-    widgets::menu(ui, "facts", corner, pivot, FACTS_WIDTH, alpha, |ui| {
+/// the metadata panel, with the corner `pivot` names on `corner`, no taller than `room`. returns where it was drawn,
+/// and its header's grip.
+pub fn facts(ui: &mut egui::Ui, corner: Pos2, pivot: Align2, alpha: f32, room: f32, model: &Model, actions: &mut Vec<Action>) -> (Rect, Option<egui::Response>) {
+    widgets::panel(ui, "facts", corner, pivot, FACTS_WIDTH, alpha, |ui| {
         ui.spacing_mut().item_spacing.y = 9.0;
         let copy = widgets::heading_button(ui, "metadata", "copy all");
         match &model.facts {
@@ -135,10 +136,10 @@ pub fn facts(ui: &mut egui::Ui, corner: Pos2, pivot: Align2, alpha: f32, room: f
     })
 }
 
-/// the meters' panel (the owner's ask, 2026-12-06), with its right top corner on `corner`: the spectrum and the master
-/// meters of what plays, as a sound tab shows them. returns where it was drawn.
-pub fn meters(ui: &mut egui::Ui, corner: Pos2, now: &Now) -> Rect {
-    widgets::menu(ui, "meters", corner, Align2::RIGHT_TOP, METERS_WIDTH, 1.0, |ui| {
+/// the meters' panel (the owner's ask, 2026-12-06), with the corner `pivot` names on `corner`: the spectrum and the
+/// master meters of what plays, as a sound tab shows them. returns where it was drawn, and its header's grip.
+pub fn meters(ui: &mut egui::Ui, corner: Pos2, pivot: Align2, now: &Now) -> (Rect, Option<egui::Response>) {
+    widgets::panel(ui, "meters", corner, pivot, METERS_WIDTH, 1.0, |ui| {
         ui.spacing_mut().item_spacing.y = 9.0;
         widgets::heading(ui, "spectrum and meters", &[]);
         let body = widgets::row(ui, 128.0);

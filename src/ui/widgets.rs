@@ -15,6 +15,18 @@ pub const ROW: f32 = 26.0;
 
 /// a menu `width` wide, with the corner `pivot` names on `corner`. returns where it was drawn.
 pub fn menu(ui: &egui::Ui, name: &str, corner: Pos2, pivot: Align2, width: f32, alpha: f32, add: impl FnOnce(&mut egui::Ui)) -> Rect {
+    framed(ui, name, corner, pivot, width, alpha, false, add).0
+}
+
+/// a menu that is moved by its header (the owner's ask, 2026-12-06): its top, the line, the padding and the heading's
+/// row, is a grip, under whatever the heading holds (the metadata panel's copy all). returns where it was drawn, and
+/// the grip.
+pub fn panel(ui: &egui::Ui, name: &str, corner: Pos2, pivot: Align2, width: f32, alpha: f32, add: impl FnOnce(&mut egui::Ui)) -> (Rect, Option<egui::Response>) {
+    framed(ui, name, corner, pivot, width, alpha, true, add)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn framed(ui: &egui::Ui, name: &str, corner: Pos2, pivot: Align2, width: f32, alpha: f32, grip: bool, add: impl FnOnce(&mut egui::Ui)) -> (Rect, Option<egui::Response>) {
     let frame = egui::Frame::new()
         .fill(SOLID)
         .stroke((1.0, LINE))
@@ -23,14 +35,22 @@ pub fn menu(ui: &egui::Ui, name: &str, corner: Pos2, pivot: Align2, width: f32, 
     let area = egui::Area::new(egui::Id::unique(name)).order(egui::Order::Foreground).fixed_pos(corner).pivot(pivot);
     let shown = area.show(ui.ctx(), |ui| {
         ui.set_opacity(alpha);
-        frame.show(ui, |ui| {
-            // the design's width counts the border and the padding
-            ui.set_width(width - 26.0);
-            ui.spacing_mut().item_spacing = Vec2::new(0.0, 11.0);
-            add(ui);
-        });
+        frame
+            .show(ui, |ui| {
+                // the design's width counts the border and the padding
+                ui.set_width(width - 26.0);
+                ui.spacing_mut().item_spacing = Vec2::new(0.0, 11.0);
+                // first, so what the heading holds is over it: the heading's row of 16, and 4 under it
+                let grip = grip.then(|| {
+                    let top = Rect::from_min_size(ui.max_rect().min - Vec2::splat(13.0), Vec2::new(width, 13.0 + 16.0 + 4.0));
+                    ui.interact(top, ui.scope_id().with("grip"), Sense::click_and_drag())
+                });
+                add(ui);
+                grip
+            })
+            .inner
     });
-    shown.response.rect
+    (shown.response.rect, shown.inner)
 }
 
 /// the next row of a menu, this high.

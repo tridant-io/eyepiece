@@ -88,19 +88,38 @@ fn with_meters(painter: &Painter, area: Rect, now: &Now) -> Rect {
     left
 }
 
-/// the small meters on the bar's button: a bar a channel, at most 8, in a box 18 wide and 14 high at the middle of
-/// `button`, whatever the levels. each bar's well, and the part of it its level fills
-pub fn small(button: Rect, meters: &[Level]) -> Vec<(Rect, Rect)> {
+/// the rungs of each small meter on the bar, 12 dB each
+const RUNGS: usize = 5;
+
+/// the small meters on the bar's button (the owner's word, 2026-12-06: "more like a ladder, with different levels
+/// filling in"): a ladder a channel, at most 8, of short rungs 2 high and 1 apart, lit from the bottom as far as the
+/// level reaches, the rest faint. a rung is wider than it is high, so lit or not they never read as the pause icon's
+/// two tall bars. each edge falls on a whole pixel at `ppp` pixels a point, so they stay crisp at any display scale;
+/// the box is the same whatever the levels. each rung, and whether it is lit
+pub fn small(button: Rect, meters: &[Level], ppp: f32) -> Vec<(Rect, bool)> {
     let n = meters.len().min(8);
-    let gap = if n > 4 { 1.0 } else { 2.0 };
-    let each = ((18.0 - gap * (n as f32 - 1.0)) / n as f32).floor().clamp(1.0, 3.0);
-    let wide = n as f32 * each + (n as f32 - 1.0) * gap;
-    let (left, bottom) = ((button.center().x - wide / 2.0).round(), button.center().y + 7.0);
-    meters.iter().take(n).enumerate().map(|(j, meter)| {
-        let x = left + j as f32 * (each + gap);
-        let well = Rect::from_min_max(Pos2::new(x, bottom - 14.0), Pos2::new(x + each, bottom));
-        (well, Rect::from_min_max(Pos2::new(x, bottom - 14.0 * height_of(meter.now, METER_FLOOR)), well.max))
-    }).collect()
+    // in the display's pixels: a ladder's width and the gap between ladders, a rung's height and the gap between rungs
+    let px = |points: f32| (points * ppp).round().max(1.0);
+    let (wide, apart) = match n {
+        0..=2 => (px(5.0), px(2.0)),
+        3..=4 => (px(3.0), px(1.0)),
+        _ => (px(2.0), px(1.0)),
+    };
+    let (rung, between) = (px(2.0), px(1.0));
+    let across = n as f32 * wide + n.saturating_sub(1) as f32 * apart;
+    let high = RUNGS as f32 * rung + (RUNGS - 1) as f32 * between;
+    let center = button.center() * ppp;
+    let (left, bottom) = ((center.x - across / 2.0).round(), (center.y + high / 2.0).round());
+    let mut rungs = Vec::new();
+    for (j, meter) in meters.iter().take(n).enumerate() {
+        let x = left + j as f32 * (wide + apart);
+        let lit = (height_of(meter.now, METER_FLOOR) * RUNGS as f32).round() as usize;
+        for k in 0..RUNGS {
+            let y = bottom - k as f32 * (rung + between);
+            rungs.push((Rect::from_min_max(Pos2::new(x, y - rung) / ppp, Pos2::new(x + wide, y) / ppp), k < lit));
+        }
+    }
+    rungs
 }
 
 /// the area less the meters' column at its right, and that column
@@ -288,30 +307,41 @@ mod tests {
         }
     }
 
-    /// the small meters on the bar are a bar a channel, at most 8, side by side and never touching, in the same box
-    /// whatever the levels and however many channels: the button never changes size as they move
+    /// the small meters on the bar are ladders, a channel each, at most 8, of 5 rungs: every rung a rect of its own on
+    /// whole pixels at 100%, 150% and 200%, none touching another, wider than high for one or two channels (the pause
+    /// icon is two bars five times as high as wide), lit from the bottom as far as the level reaches. the rungs stand
+    /// in one place whatever the levels, inside the button: it never changes size as they move
     #[test]
-    fn the_small_meters_keep_to_their_box() {
+    fn the_small_meters_are_ladders_of_separate_rungs() {
         let button = Rect::from_min_size(Pos2::new(570.0, 319.0), Vec2::new(30.0, 28.0));
-        let room = Rect::from_center_size(button.center(), Vec2::new(18.0, 14.0));
         let level = |now: f32| {
             let mut level = Level::default();
             level.now = now;
             level
         };
-        for channels in [0, 1, 2, 6, 8, 12] {
-            for now in [f32::NEG_INFINITY, -90.0, -30.0, 0.0, 6.0, f32::NAN] {
-                let bars = small(button, &vec![level(now); channels]);
-                assert_eq!(bars.len(), channels.min(8));
-                for (i, (well, lit)) in bars.iter().enumerate() {
-                    assert!(room.contains_rect(*well) && well.contains_rect(*lit), "{channels} channels at {now}: {well:?}, {lit:?}");
-                    assert_eq!(well.height(), 14.0);
-                    assert!(bars[i + 1..].iter().all(|(other, _)| other.min.x > well.max.x), "{channels} channels: bars touch");
+        let whole = |v: f32, ppp: f32| ((v * ppp) - (v * ppp).round()).abs() < 1e-3;
+        for ppp in [1.0, 1.5, 2.0] {
+            for channels in [0, 1, 2, 6, 8, 12] {
+                let mut places = Vec::new();
+                for (now, lit) in [(f32::NEG_INFINITY, 0), (-90.0, 0), (f32::NAN, 0), (-30.0, 3), (-6.0, 5), (0.0, 5), (6.0, 5)] {
+                    let rungs = small(button, &vec![level(now); channels], ppp);
+                    let n = channels.min(8);
+                    assert_eq!(rungs.len(), n * RUNGS, "{channels} channels");
+                    assert_eq!(rungs.iter().filter(|(_, on)| *on).count(), n * lit, "{channels} channels at {now} dB, {ppp}");
+                    for (i, (rung, on)) in rungs.iter().enumerate() {
+                        assert!([rung.min.x, rung.min.y, rung.max.x, rung.max.y].iter().all(|v| whole(*v, ppp)), "{rung:?} at {ppp}");
+                        assert!(button.shrink(2.0).contains_rect(*rung), "{rung:?} at {ppp}");
+                        assert!(rungs[i + 1..].iter().all(|(other, _)| !other.intersects(*rung)), "{channels} channels at {ppp}: rungs touch");
+                        if n <= 2 {
+                            assert!(rung.width() > rung.height());
+                        }
+                        // the rung under a lit one is lit
+                        assert!(!on || i % RUNGS == 0 || rungs[i - 1].1);
+                    }
+                    places.push(rungs.into_iter().map(|(rung, _)| rung).collect::<Vec<_>>());
                 }
+                assert!(places.windows(2).all(|w| w[0] == w[1]), "{channels} channels at {ppp}: the rungs moved with the level");
             }
         }
-        // a level fills its well as far as it stands on the meters' scale
-        let bars = small(button, &[level(-30.0), level(0.0)]);
-        assert_eq!((bars[0].1.height(), bars[1].1.height()), (7.0, 14.0));
     }
 }

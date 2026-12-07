@@ -488,6 +488,8 @@ pub struct Output {
     /// the pointer is on an edge of the browser that resizes a part, or on an end of a group's bar or a marker of the
     /// trim on the timebar: it is shown as a two-way arrow
     pub resize: bool,
+    /// the pointer is on a panel's header, which moves the panel, or has one in hand
+    pub moves: bool,
     /// the pointer is on a toast that offers to reveal a file: it stays up until the pointer leaves
     pub toast_held: bool,
     /// the trim's menu is open: how a copy of the trim is cut is wanted
@@ -585,8 +587,15 @@ pub struct Ui {
     facts_left: Option<f64>,
     facts_rect: Rect,
     facts_button: Rect,
-    /// where the meters' panel was drawn, while it is up
+    /// where the meters' panel was drawn, while it is up, and its size when it was last up
     meters_rect: Rect,
+    meters_size: Vec2,
+    /// where the metadata panel and the meters' panel were dragged to by their headers (`placed`), kept between runs:
+    /// None where one stands where it does of itself
+    facts_place: Option<(f32, f32)>,
+    meters_place: Option<(f32, f32)>,
+    /// the pointer is on a panel's header, or has one in hand: it is shown as one that moves things
+    moves: bool,
     /// where the mute button and its slider were drawn: the slider is out while the pointer is on either
     volume_rect: Rect,
     /// what a key just did, said at the lower left until then (the design's fig. 09); and what was up at the last
@@ -701,6 +710,10 @@ impl Ui {
             facts_rect: Rect::NOTHING,
             facts_button: Rect::NOTHING,
             meters_rect: Rect::NOTHING,
+            meters_size: Vec2::ZERO,
+            facts_place: None,
+            meters_place: None,
+            moves: false,
             volume_rect: Rect::NOTHING,
             flash: None,
             flash_seen: None,
@@ -1136,6 +1149,16 @@ impl Ui {
         (self.time_strip, self.time_read, self.time_picture) = (Vec::new(), None, None);
     }
 
+    /// where the metadata panel and the meters' panel were dragged to, kept between runs (`placed`): None for one
+    /// that stands where it does of itself.
+    pub fn places(&self) -> (Option<(f32, f32)>, Option<(f32, f32)>) {
+        (self.facts_place, self.meters_place)
+    }
+
+    pub fn set_places(&mut self, (facts, meters): (Option<(f32, f32)>, Option<(f32, f32)>)) {
+        (self.facts_place, self.meters_place) = (facts, meters);
+    }
+
     /// pins the metadata panel open, or lets it go.
     pub fn toggle_facts(&mut self) {
         self.facts_pinned = !self.facts_pinned;
@@ -1191,7 +1214,7 @@ impl Ui {
         // under a panel the strip stays up, though the bar steps aside: the pointer shows, and the mac's buttons stay
         let shown = self.shown || self.panel.is_some();
         let resize = (screen.browsing && self.browser.over_edge()) | self.markup.over_end() | std::mem::take(&mut self.at_marker);
-        Output { actions, primitives: ctx.tessellate(out.shapes, out.pixels_per_point), textures: out.textures_delta, scale: out.pixels_per_point, again, copied, shown, hovered: self.time_hover, exact: self.time_exact, cross: self.cross, resize, toast_held: self.toast_held, trim_menu: self.menu == Some(Menu::Trim), export_reads: std::mem::take(&mut self.export_wants) }
+        Output { actions, primitives: ctx.tessellate(out.shapes, out.pixels_per_point), textures: out.textures_delta, scale: out.pixels_per_point, again, copied, shown, hovered: self.time_hover, exact: self.time_exact, cross: self.cross, resize, moves: std::mem::take(&mut self.moves), toast_held: self.toast_held, trim_menu: self.menu == Some(Menu::Trim), export_reads: std::mem::take(&mut self.export_wants) }
     }
 
     fn draw(&mut self, ui: &mut egui::Ui, screen: &Screen, now: f64, actions: &mut Vec<Action>) {
@@ -1440,18 +1463,37 @@ impl Ui {
             self.markup.field(ui, full, actions);
             self.markup.mark_menu(ui, full, model, self.scale, actions);
         }
-        // the meters' panel, pinned over a video with sound: at the right under the chips, whether the controls are up
-        // or not. the metadata panel, pinned or up, keeps to its left: at the smallest window the two fill the width,
-        // where one under the other would not fit its height
+        // the meters' panel, pinned over a video with sound, whether the controls are up or not: where it was dragged,
+        // or at the right under the chips. there, the metadata panel, pinned or up, keeps to its left: at the smallest
+        // window the two fill the width, where one under the other would not fit its height. a panel dragged by hand
+        // stands where it was put, over the other if it was put there
         self.meters_rect = match &model.heard {
-            Some((None, now)) if model.meters => menus::meters(ui, Pos2::new(full.right() - 10.0, top + 34.0), now),
+            Some((None, now)) if model.meters => {
+                let (corner, pivot) = match self.meters_place {
+                    Some(place) => (placed(full, self.meters_size, place), Align2::LEFT_TOP),
+                    None => (Pos2::new(full.right() - 10.0, top + 34.0), Align2::RIGHT_TOP),
+                };
+                let (drawn, grip) = menus::meters(ui, corner, pivot, now);
+                self.moves |= moved(full, drawn, grip.as_ref(), &mut self.meters_place);
+                self.meters_size = drawn.size();
+                drawn
+            }
             _ => Rect::NOTHING,
         };
-        let facts_right = if self.meters_rect.is_positive() { self.meters_rect.left() - 8.0 } else { full.right() - 10.0 };
-        // the metadata panel, pinned: at the right under the chips, whether the controls are up or not
+        let facts_right = if self.meters_rect.is_positive() && self.meters_place.is_none() { self.meters_rect.left() - 8.0 } else { full.right() - 10.0 };
+        // the metadata panel, pinned: where it was dragged, or at the right under the chips, whether the controls are up
+        // or not. placed, it may be as tall as the window: how tall it is does not hang on where it stands
         if self.facts_pinned {
-            let corner = Pos2::new(facts_right, top + 34.0);
-            self.facts_rect = menus::facts(ui, corner, Align2::RIGHT_TOP, 1.0, full.bottom() - corner.y - 10.0 - (bar.height() + 7.0) * alpha, model, actions);
+            let (corner, pivot, room) = match self.facts_place {
+                Some(place) => (placed(full, size_of(self.facts_rect), place), Align2::LEFT_TOP, full.height() - 20.0),
+                None => {
+                    let corner = Pos2::new(facts_right, top + 34.0);
+                    (corner, Align2::RIGHT_TOP, full.bottom() - corner.y - 10.0 - (bar.height() + 7.0) * alpha)
+                }
+            };
+            let (drawn, grip) = menus::facts(ui, corner, pivot, 1.0, room, model, actions);
+            self.facts_rect = drawn;
+            self.moves |= moved(full, drawn, grip.as_ref(), &mut self.facts_place);
         }
         // the right-click menu, whether the controls are up or not, 8 in from the window's edges and, while a chip is
         // up, under the chips as the pinned metadata panel stands: a row chosen is its key, pressed
@@ -1496,9 +1538,12 @@ impl Ui {
         self.strip(ui, strip, screen, false, actions);
         self.bar(ui, bar, model, now, actions);
         if self.facts_up && !self.facts_pinned {
-            // as a menu: standing over its button
+            // as a menu: standing over its button. dragged by its header, it is pinned where it is put
             let corner = Pos2::new((self.facts_button.right() + 4.0).min(bar.right() - 8.0).min(facts_right), bar.top() - 7.0);
-            self.facts_rect = menus::facts(ui, corner, Align2::RIGHT_BOTTOM, alpha, corner.y - full.top() - 10.0, model, actions);
+            let (drawn, grip) = menus::facts(ui, corner, Align2::RIGHT_BOTTOM, alpha, corner.y - full.top() - 10.0, model, actions);
+            self.facts_rect = drawn;
+            self.facts_pinned |= grip.as_ref().is_some_and(|grip| grip.dragged());
+            self.moves |= moved(full, drawn, grip.as_ref(), &mut self.facts_place);
         }
         if let Some(menu) = self.menu {
             // the design stands a menu 7 above the bar, its right edge 4 past its button's, and 8 in from the window's
@@ -2072,13 +2117,12 @@ impl Ui {
                     self.hint(&mute, keys::line(Key::M, keys::NONE));
                     self.volume_rect = rect;
                 }
-                // the meters: small bars of what plays, a channel each, with no scale (the owner's word, 2026-12-06).
+                // the meters: small ladders of what plays, a channel each, with no scale (the owner's word, 2026-12-06).
                 // a click pins their panel, the spectrum and the meters in full
                 Slot::Meters => {
                     let meters = button(ui, rect, "meters", if model.meters { Lit::Active } else { Lit::No });
-                    for (well, lit) in sound::small(rect, model.heard.as_ref().map_or(&[][..], |(_, now)| now.meters)) {
-                        painter.rect_filled(well, 0.0, TRACK);
-                        painter.rect_filled(lit, 0.0, FG);
+                    for (rung, lit) in sound::small(rect, model.heard.as_ref().map_or(&[][..], |(_, now)| now.meters), painter.pixels_per_point()) {
+                        painter.rect_filled(rung, 0.0, if lit { FG } else { TRACK });
                     }
                     if meters.clicked() {
                         actions.push(Action::Meters);
@@ -2585,6 +2629,38 @@ fn message(ui: &egui::Ui, area: Rect, title: &str, why: &str) {
 /// its top to the timebar's track at rest.
 fn row_middle(bar: Rect, timed: bool) -> f32 {
     (bar.top() + 1.0 + bar.bottom() - if timed { TRACK_THIN } else { 0.0 }) / 2.0
+}
+
+/// where a panel dragged by its header stands: its left top corner, `place` of the way across and down the room the
+/// window leaves a panel of `size`. kept so, rather than in points, it stays wholly in the window at any size, and a
+/// panel put against an edge stays against it as the window changes size
+fn placed(full: Rect, size: Vec2, (x, y): (f32, f32)) -> Pos2 {
+    full.min + (full.size() - size).max(Vec2::ZERO) * Vec2::new(x, y)
+}
+
+/// the place of a panel of `size` whose left top corner is at `at`, as `placed` takes it: a panel dragged past an edge
+/// stops at it
+fn place_of(full: Rect, size: Vec2, at: Pos2) -> (f32, f32) {
+    let across = ((at - full.min) / (full.size() - size).max(Vec2::splat(1.0))).clamp(Vec2::ZERO, Vec2::splat(1.0));
+    (across.x, across.y)
+}
+
+/// a rect's size, or none for one not drawn yet
+fn size_of(rect: Rect) -> Vec2 {
+    if rect.is_positive() { rect.size() } else { Vec2::ZERO }
+}
+
+/// what a panel's header did in this pass, drawn at `drawn`: a drag puts it at a place of its own, a double click
+/// back where it stands of itself (as a browser column's edge goes back). true while the pointer is on the header or
+/// has it in hand
+fn moved(full: Rect, drawn: Rect, grip: Option<&egui::Response>, place: &mut Option<(f32, f32)>) -> bool {
+    let Some(grip) = grip else { return false };
+    if grip.double_clicked() {
+        *place = None;
+    } else if grip.dragged() && grip.drag_delta() != Vec2::ZERO {
+        *place = Some(place_of(full, drawn.size(), drawn.min + grip.drag_delta()));
+    }
+    grip.hovered() || grip.dragged()
 }
 
 /// what stands on the bar's row
@@ -4847,6 +4923,75 @@ pub(super) mod tests {
             assert!(ui.facts_up, "at {w}: the metadata panel is up on rest");
             clear(&ui, "the metadata panel on rest");
         }
+    }
+
+    /// the meters' panel and the metadata panel are dragged by their headers (the owner's ask, 2026-12-06): the drag
+    /// moves the panel and asks for nothing else (no play, no window moved), the pointer on a header says it moves,
+    /// and the header's copy all still copies. each keeps its place; a double click on its header puts it back
+    #[test]
+    fn a_panels_header_drags_it_and_nothing_else() {
+        use crate::event::Button::Left;
+        use crate::media::meta::{Row, Tone};
+        let meta = Meta { groups: vec![vec![Row { label: "codec", value: "hap q".to_string(), tone: Tone::Plain }]] };
+        let pinned = Model { meters: true, facts: Facts::Ready(&meta), ..sounding() };
+        let mut ui = Ui::new((1240, 700), 1.0, false, None, None);
+        ui.toggle_facts();
+        drive_with(&mut ui, pinned.clone(), &[(600.0, 400.0, None), (601.0, 400.0, None)]);
+        let home = (ui.meters_rect, ui.facts_rect);
+        let drag = |from: Pos2, by: Vec2| [(from.x, from.y, None), (from.x, from.y, Some((Left, true))), (from.x + by.x / 2.0, from.y + by.y / 2.0, None), (from.x + by.x, from.y + by.y, None), (from.x + by.x, from.y + by.y, Some((Left, false))), (from.x + by.x, from.y + by.y, None)];
+        for (which, by) in [(0, Vec2::new(-700.0, 200.0)), (1, Vec2::new(-500.0, 100.0))] {
+            let rect = |ui: &Ui| if which == 0 { ui.meters_rect } else { ui.facts_rect };
+            let was = rect(&ui);
+            // on its header, left of what the heading holds
+            let header = was.left_top() + Vec2::new(40.0, 8.0);
+            ui.pointer_move(header.x, header.y);
+            let mut out = ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(pinned.clone()), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS });
+            out.textures.clear();
+            assert!(out.moves, "the pointer on the header says it moves");
+            assert_eq!(drive_with(&mut ui, pinned.clone(), &drag(header, by)), vec![], "a drag on a header asks for nothing");
+            drive_with(&mut ui, pinned.clone(), &[(600.0, 400.0, None)]);
+            let moved = rect(&ui).min - was.min;
+            assert!((moved - by).length() < 1.0, "panel {which} moved {moved:?}, dragged {by:?}");
+            std::thread::sleep(Duration::from_millis(650));
+        }
+        assert!(ui.places().0.is_some() && ui.places().1.is_some());
+        // copy all, at the right of the metadata panel's header, is over the header and still copies
+        let copy = Pos2::new(ui.facts_rect.right() - 13.0 - 10.0, ui.facts_rect.top() + 13.0 + 8.0);
+        assert_eq!(drive_with(&mut ui, pinned.clone(), &click(copy.x, copy.y)), vec![Action::Copy(meta.text())]);
+        std::thread::sleep(Duration::from_millis(650));
+        // a double click on each header puts it back
+        for which in [0, 1] {
+            let header = if which == 0 { ui.meters_rect } else { ui.facts_rect }.left_top() + Vec2::new(40.0, 8.0);
+            drive_with(&mut ui, pinned.clone(), &[click(header.x, header.y), click(header.x, header.y)].concat());
+            std::thread::sleep(Duration::from_millis(650));
+        }
+        drive_with(&mut ui, pinned.clone(), &[(600.0, 400.0, None), (601.0, 400.0, None)]);
+        assert_eq!(ui.places(), (None, None));
+        assert_eq!((ui.meters_rect, ui.facts_rect), home, "back where they stand of themselves");
+    }
+
+    /// a panel put by hand keeps its place across runs (`places`), and is wholly in the window at any size: put
+    /// against the lower right of a large window, it is against the lower right of the smallest one too. dragged past
+    /// the window's edge, it stops at it
+    #[test]
+    fn a_placed_panel_stays_in_the_window() {
+        let pinned = Model { meters: true, ..sounding() };
+        let mut ui = Ui::new((1240, 700), 1.0, false, None, None);
+        ui.set_places((Some((1.0, 1.0)), Some((1.0, 1.0))));
+        ui.toggle_facts();
+        for (w, h) in [(1240.0, 700.0), (640.0, 360.0)] {
+            ui.resize(w as u32, h as u32);
+            drive_with(&mut ui, pinned.clone(), &[(100.0, 100.0, None), (101.0, 100.0, None), (100.0, 100.0, None)]);
+            let window = Rect::from_min_size(Pos2::ZERO, Vec2::new(w, h));
+            for panel in [ui.meters_rect, ui.facts_rect] {
+                assert!(window.contains_rect(panel), "at {w}: {panel:?}");
+                assert!((panel.right() - w).abs() < 0.5 && (panel.bottom() - h).abs() < 0.5, "at {w}: {panel:?} is not against the corner");
+            }
+        }
+        assert_eq!(ui.places(), (Some((1.0, 1.0)), Some((1.0, 1.0))));
+        let full = Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 360.0));
+        assert_eq!(place_of(full, Vec2::new(240.0, 180.0), Pos2::new(-50.0, 900.0)), (0.0, 1.0));
+        assert_eq!(placed(full, Vec2::new(240.0, 180.0), (0.5, 0.5)), Pos2::new(200.0, 90.0));
     }
 
     #[test]

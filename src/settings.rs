@@ -44,6 +44,10 @@ pub struct Settings {
     /// the meters' panel is pinned over a video with sound (the meters on the bar); a sound file always shows the
     /// spectrum and meters (adr 0012)
     pub meters: bool,
+    /// where the metadata panel and the meters' panel were dragged by their headers: how far across and down the room
+    /// the window leaves them, 0 to 1 (`ui::placed`). None where one stands where it does of itself
+    pub metadata_place: Option<(f32, f32)>,
+    pub meters_place: Option<(f32, f32)>,
     /// the controls are pinned up (the pin on the bar)
     pub pin_controls: bool,
     /// the guides: a grid of tiles, and center lines with a circle
@@ -121,6 +125,8 @@ impl Default for Settings {
             volume: 0.8,
             mute: false,
             meters: false,
+            metadata_place: None,
+            meters_place: None,
             pin_controls: false,
             grid: false,
             center: false,
@@ -214,8 +220,9 @@ impl Settings {
     }
 
     /// every value as it is written, in the file's order
-    fn pairs(&self) -> [(&'static str, String); 43] {
+    fn pairs(&self) -> [(&'static str, String); 45] {
         let wxh = |(w, h): (u32, u32)| format!("{w}x{h}");
+        let place = |p: Option<(f32, f32)>| p.map_or(String::new(), |(x, y)| format!("{x} {y}"));
         let path = |p: &Option<PathBuf>| p.as_ref().map_or(String::new(), |p| p.to_string_lossy().into_owned());
         let recent: Vec<_> = self.browser_recent.iter().map(|p| p.to_string_lossy()).collect();
         let files: Vec<_> = self.recent_files.iter().map(|p| p.to_string_lossy()).collect();
@@ -235,6 +242,8 @@ impl Settings {
             ("volume", self.volume.to_string()),
             ("mute", word(&SWITCH, self.mute)),
             ("meters", word(&SWITCH, self.meters)),
+            ("metadata_place", place(self.metadata_place)),
+            ("meters_place", place(self.meters_place)),
             ("pin_controls", word(&SWITCH, self.pin_controls)),
             ("grid", word(&SWITCH, self.grid)),
             ("center", word(&SWITCH, self.center)),
@@ -289,6 +298,8 @@ impl Settings {
             "volume" => self.volume = number(v, 0.0, 1.0)?,
             "mute" => self.mute = pick(&SWITCH, v)?,
             "meters" => self.meters = pick(&SWITCH, v)?,
+            "metadata_place" => self.metadata_place = place(v)?,
+            "meters_place" => self.meters_place = place(v)?,
             "pin_controls" => self.pin_controls = pick(&SWITCH, v)?,
             "grid" => self.grid = pick(&SWITCH, v)?,
             "center" => self.center = pick(&SWITCH, v)?,
@@ -387,6 +398,15 @@ fn number(v: &str, lo: f32, hi: f32) -> Option<f32> {
     v.parse().ok().filter(|n| (lo..=hi).contains(n))
 }
 
+/// a panel's place, `across down`, each 0 to 1; nothing for its own place
+fn place(v: &str) -> Option<Option<(f32, f32)>> {
+    if v.is_empty() {
+        return Some(None);
+    }
+    let (x, y) = v.split_once(' ')?;
+    Some(Some((number(x, 0.0, 1.0)?, number(y.trim(), 0.0, 1.0)?)))
+}
+
 /// `width x height`, neither of them zero
 fn size(v: &str) -> Option<(u32, u32)> {
     let (w, h) = v.split_once('x')?;
@@ -453,6 +473,8 @@ mod tests {
             volume: 0.25,
             mute: true,
             meters: true,
+            metadata_place: Some((0.25, 0.5)),
+            meters_place: Some((1.0, 0.0)),
             pin_controls: true,
             grid: true,
             center: true,
