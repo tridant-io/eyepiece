@@ -381,6 +381,8 @@ struct State {
     fill: Option<f64>,
     laid: Option<Laid>,
     slide: ([f32; 3], f64),
+    /// how wide the main area is once a slide is done (`Layout::rest`)
+    main_wide: f32,
     bar_grab: Option<f32>,
     side_scroll: f32,
     side_height: f32,
@@ -536,6 +538,9 @@ struct Layout {
     columns: Vec<Rect>,
     main: Rect,
     meta: Option<Rect>,
+    /// how wide the main area and the metadata column are once a slide is done: what is in them is laid out at that,
+    /// and only their edges slide, so nothing in them changes size on the way
+    rest: (f32, f32),
 }
 
 impl Layout {
@@ -559,6 +564,7 @@ impl Layout {
             columns,
             main: span(left + seen, area.right() - meta),
             meta: (meta > 0.0).then(|| span(area.right() - meta, area.right())),
+            rest: ((area.right() - meta - left - seen).max(0.0), meta),
         }
     }
 
@@ -661,6 +667,7 @@ impl State {
             bring: Some(Bring::End),
             fill: None,
             laid: None,
+            main_wide: 0.0,
             slide: ([0.0; 3], f64::NEG_INFINITY),
             bar_grab: None,
             side_scroll: 0.0,
@@ -905,10 +912,13 @@ impl State {
         if self.nav.view == View::List {
             self.list_pictures(ui.ctx());
         } else {
+            self.main_wide = layout.rest.0;
             self.main_area(ui, layout.main, &mut clicks);
         }
         if let Some(rect) = layout.meta {
-            self.metadata(ui, rect, &mut clicks);
+            // as wide as it will be, or was, with what is not yet in view past the window's edge
+            let wide = rect.width().max(layout.rest.1);
+            self.metadata(ui, Rect::from_min_size(rect.min, Vec2::new(wide, rect.height())), &mut clicks);
         }
         // after the parts, so an edge takes the pointer before the rows and cards under it
         self.edges(ui, &layout, area);
@@ -992,8 +1002,13 @@ impl State {
             None => {}
         }
         // with the column alone showing the columns have all the room; else the main area begins where they end
-        let seen = if self.nav.view == View::List { room } else { room.min(all - self.columns_at) };
-        let to = [self.columns_at, seen, meta];
+        let seen = |at: f32| if self.nav.view == View::List { room } else { room.min(all - at) };
+        let to = [self.columns_at, seen(self.columns_at), meta];
+        // where it all comes to rest: after the slide a press up the path has still to make, if it has one to come
+        let rest = match self.fill {
+            Some(_) => [self.columns_at.min(end), seen(self.columns_at.min(end)), meta],
+            None => to,
+        };
         // how much of a slide begun at `since` is still to go: all of it at first, then less and less
         let left = |since: f64| (1.0 - ((now - since) / SLIDE).clamp(0.0, 1.0)).powi(3) as f32;
         let direct = back || self.bar_grab.is_some();
@@ -1007,7 +1022,9 @@ impl State {
             ui.ctx().request_repaint();
         }
         self.laid = Some(Laid { area, widths: self.widths, all, end, to });
-        Layout::new(area, shown, self.widths, std::array::from_fn(|i| to[i] + self.slide.0[i] * still))
+        let mut layout = Layout::new(area, shown, self.widths, std::array::from_fn(|i| to[i] + self.slide.0[i] * still));
+        layout.rest = Layout::new(area, shown, self.widths, rest).rest;
+        layout
     }
 
     fn click(&mut self, click: Click) {
@@ -1796,7 +1813,8 @@ impl State {
             say(if self.grid_of.iter().all(|folder| self.nav.listings.contains_key(folder)) { "no video, sound file or image here" } else { "reading…" });
             return self.want(Vec::new());
         }
-        let inner = rect.width() - 28.0;
+        // the cards fit the main area as it is at the end of a slide, so they change size once, not on the way
+        let inner = self.main_wide - 28.0;
         let per_row = (((inner + 12.0) / (CARD_MIN + 12.0)).floor() as usize).max(1);
         let width = ((inner - 12.0 * (per_row - 1) as f32) / per_row as f32).floor().max(1.0);
         let thumb = (width * 9.0 / 16.0).round();
@@ -3497,6 +3515,35 @@ mod tests {
             for pass in 0..40 {
                 assert_eq!(by.map(|row| left_of(&out, row)), before, "a right click on {on} moved the columns, {pass} passes after it");
                 out = deep.pass(Vec::new());
+            }
+        }
+    }
+
+    /// a card pressed brings in the metadata column, and the columns and the main area slide to make room: the cards
+    /// take their new size once, at the press, and keep it while the edges slide, and the column's picture keeps its
+    /// size as it slides in. and the same as it slides away (the owner, 2026-12-06: "no glitches in the ui whenever any ui element is selected")
+    #[test]
+    fn a_card_pressed_takes_its_new_size_once() {
+        for view in [View::Gallery, View::Both] {
+            for wide in [1240.0, 1700.0] {
+                let mut deep = Deep::new(3, wide);
+                deep.browser.state().nav.view = view;
+                let sizes = |out: &egui::FullOutput| -> Vec<Vec2> { out.shapes.iter().filter_map(|s| if let egui::Shape::Rect(r) = &s.shape { Some(r) } else { None }).filter(|r| r.fill == PLAIN).map(|r| r.rect.size()).collect() };
+                // then the folder the cards are in, pressed in its column: the card is let go and the metadata column
+                // slides away
+                for (on, pictures) in [("a.mov", 3), ("f2", 2)] {
+                    let out = deep.rest();
+                    let (_, seen) = drawn(&out, on).into_iter().last().unwrap_or_else(|| panic!("no {on} in view"));
+                    let mut drew = vec![deep.press(seen.center(), egui::PointerButton::Primary)];
+                    drew.extend((0..40).map(|_| deep.pass(Vec::new())));
+                    let last = sizes(drew.last().unwrap());
+                    assert_eq!(last.len(), pictures, "{view:?} at {wide}, {on} pressed: the cards, and the metadata column's picture: {last:?}");
+                    // the pass the button comes up in was drawn before the press acted: from the next on
+                    for (pass, out) in drew.iter().enumerate().skip(1) {
+                        let now = sizes(out);
+                        assert!(now.iter().all(|size| last.contains(size)), "{view:?} at {wide}: {pass} passes after {on} was pressed the cards were {now:?}, and end at {last:?}");
+                    }
+                }
             }
         }
     }

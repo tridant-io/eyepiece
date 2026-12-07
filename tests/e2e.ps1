@@ -57,6 +57,17 @@ public static class EyepiecePicture {
       return all.ToArray();
     }
   }
+  // the longest run of bright pixels (every channel over 200) along row y: a white outline's width there
+  public static int LongestBright(IntPtr h, int y) {
+    Rect c; GetClientRect(h, out c);
+    using (var bmp = new Bitmap(c.R, c.B)) {
+      using (var g = Graphics.FromImage(bmp)) { var dc = g.GetHdc(); PrintWindow(h, dc, 3); g.ReleaseHdc(dc); }
+      int best = 0, n = 0;
+      if (y < 0 || y >= c.B) return 0;
+      for (int x = 0; x < c.R; x++) { var p = bmp.GetPixel(x, y); if (Math.Min(p.R, Math.Min(p.G, p.B)) > 200) { if (++n > best) best = n; } else n = 0; }
+      return best;
+    }
+  }
   // going left from x along row y, the right end of the first run of at least `run` near-white pixels, or -1
   public static int RunLeft(IntPtr h, int x, int y, int run) {
     Rect c; GetClientRect(h, out c);
@@ -1148,6 +1159,28 @@ Stop-Player
 $kept = Get-Content -LiteralPath (Join-Path $env:APPDATA 'eyepiece\settings.txt')
 Confirm-That 'the folders files were opened from are kept as the recent ones, the newest first' ($kept -contains "browser_recent = $tree | $shots") "the settings say: $($kept -match 'browser_recent')"
 # reveal (fig. 28) is not pressed here: it would put an explorer window in front of whoever is at the pc
+
+# ---- nothing glitches when something is selected (the owner, 2026-12-06): a card pressed brings in the metadata
+# column, and the main area gives it the room, as on a wide screen where every column fits: here the main area keeps
+# all it can, so the columns are the path's last two. the card's white outline, 2 above its picture, is looked at in
+# the window's own picture as often as one can be taken from the press on: it is seen at one width, the card's new
+# one, and never at another on the way
+Set-Content -LiteralPath (Join-Path $env:APPDATA 'eyepiece\settings.txt') -Value "browser_folder = $tree", 'mute = on', 'play_on_open = off', 'browser_main_width = 5000'
+Start-Player
+Assert-Title 'the browser is up, nothing selected' '^eyepiece$'
+Start-Sleep -Milliseconds 2000
+$main = 150 + 2 * 168; $inner = (Get-Width) - $main - 28
+$across = [math]::Floor(($inner + 12) / 172); $card = [math]::Floor(($inner - 12 * ($across - 1)) / $across)
+$row = [int](117 * (Get-Scale))
+$before = [EyepiecePicture]::LongestBright($script:h, $row)
+Move-Pointer ($main + 14 + $card / 2) (32 + 36 + 36 + 14 + $card * 9 / 32)
+# with no wait after the press: the slide is over in 0.18 s
+Click-At ($main + 14 + $card / 2) (32 + 36 + 36 + 14 + $card * 9 / 32) -Again
+$widths = foreach ($i in 1..40) { [EyepiecePicture]::LongestBright($script:h, $row) }
+$outlines = @($widths | Where-Object { $_ -ge 50 } | Sort-Object -Unique)
+$apart = if ($outlines.Count) { $outlines[-1] - $outlines[0] } else { -1 }
+Confirm-That 'a card pressed is outlined at its new width alone while the metadata column slides in' ($before -lt 50 -and $outlines.Count -ge 1 -and $apart -le 1) "outline widths seen, in display pixels: $($widths -join ' ') (before the press: $before)"
+Stop-Player
 
 # ---- the address: a line across the top of the browser, right of the sidebar, with every folder from the drive
 # down to the one shown. control + L makes it a field with the path selected: a folder's name typed over it goes into
