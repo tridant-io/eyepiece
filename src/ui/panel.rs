@@ -288,7 +288,7 @@ impl Ui {
             // help's what eyepiece does (export draws its own pages)
             _ => {
                 scrolled(ui, body, id, |ui| what(ui, actions));
-                (false, "the readme on github says the same at length")
+                (false, "the guide on github says the same at length")
             }
         }
     }

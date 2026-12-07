@@ -1,6 +1,6 @@
 # developing eyepiece
 
-what a contributor needs and a user does not: how the code is laid out, how to build, run and test it, what has been measured and where, what is known to be missing, the mac port, the icon, packaging and signing, and the phase 0 gates. what the player does for its user is in the [readme](../README.md).
+what a contributor needs and a user does not: how the code is laid out, how to build, run and test it, what has been measured and where, what is known to be missing, the mac port, the icon, packaging and signing, and the phase 0 gates. what the player does for its user is in the [guide](guide.md), and in short in the [readme](../README.md).
 
 the approved design is `docs/design/plan.html` (open it in a browser); settings, help, about and updates are designed in `docs/design/settings.html`. decisions that are hard to reverse are in `docs/adr/`, one file each, and the project's words in `GLOSSARY.md`. the rules the code cannot show: media is read-only, network volumes are look-only, the cache's guards, no number without a measurement, and every metadata value exact or labeled.
 
@@ -350,7 +350,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\notices.ps1 -Check
 
 ## releases and updates
 
-before a release, the readme is brought up to date with what it ships, and its screenshots are retaken (below, "the readme's screenshots"), in the release commit or before it.
+before a release, the guide (`docs/guide.md`) and the readme are brought up to date with what it ships, and the screenshots are retaken (below, "the readme's screenshots"), in the release commit or before it. the guide's line `up to date with eyepiece <version>.` says which release it was checked against, and `scriptselease.ps1` refuses to run until it names the one being released: check every bullet of the notes against the guide, and the readme's short list where a feature is new, then change the line.
 
 a release is cut from the installer with `scripts\release.ps1`. it writes `dist\eyepiece-release.txt`, the release manifest (adr 0007): the version from Cargo.toml, the day, a line for each change in the notes file, and the installer, `dist\eyepiece-<version>-windows-setup.exe`, with its size and sha-256 (adr 0008). with `-Publish` it makes the release `v<version>` on github with `gh`: the installer and the manifest as its assets, and the notes as its text. it refuses first if the installer is not signed. `-Mac` adds the mac's disk image as one more asset, as it is, kept out of the manifest. no library or text file is an asset of a release: they are inside the installer.
 

@@ -31,6 +31,11 @@ $version = $Matches[1]
 # the one file of a release the player takes, by the name it asks for (setup_name in src\update\mod.rs)
 $setup = Join-Path $Dist "eyepiece-$version-windows-setup.exe"
 if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw "no eyepiece-$version-windows-setup.exe in $Dist`: run scripts\package.ps1 first" }
+# the guide says which release it was last checked against, and a release waits until it is checked against this one
+# (the owner, 2026-12-06): every bullet of the notes in the guide, and the readme's list where a feature is new
+if ([IO.File]::ReadAllText((Join-Path $repo 'docs\guide.md')) -notmatch "(?m)^up to date with eyepiece $([regex]::Escape($version))\.") {
+    throw "docs\guide.md is not checked against $version`: put this release's notes in it and the readme, then make its line 'up to date with eyepiece $version.'"
+}
 $setup = Get-Item -LiteralPath $setup
 # ffmpeg's source, which the notices say the release carries (lgpl, adr 0005): the archive scripts/ffmpeg-win.sh made,
 # which scripts\setup.ps1 fetched beside the build. the mac's ffmpeg is built from the same commit
