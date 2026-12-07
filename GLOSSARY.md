@@ -121,12 +121,16 @@ the whole of a sound file's sound drawn as its loudness over time, one lane per 
 _Avoid_: scope, oscilloscope
 
 **spectrum**:
-the 31 third-octave bands of the sound playing now, as bars with falling peaks, under a sound tab's waveform.
+the 31 third-octave bands of the sound playing now, as bars with falling peaks, under a sound tab's waveform and in the meters' panel.
 _Avoid_: eq (an eq changes the sound; this only shows it), analyzer, visualizer
 
 **meters**:
-the master meters: the level of each channel going to the output, with a peak held and a clip lit in amber. on a sound tab always; over a video with sound when the switch on the bar is on.
+the master meters: the level of each channel going to the output, with a peak held and a clip lit in amber. on a sound tab always. a video with sound has them very small on the bar, a bar a channel with no scale, and in full in the meters' panel.
 _Avoid_: vu (they show peaks, not vu), levels
+
+**meters' panel**:
+the spectrum and the meters of a video with sound, in a panel drawn as the metadata panel is. a click on the small meters on the bar pins it at the top right, beside the metadata panel, and another lets it go; it is remembered. never in a screenshot.
+_Avoid_: equalizer, eq (it only shows the sound), mixer, audio panel
 
 **export**:
 a new file made from a clip, or from each of the videos picked in the browser, as a preset says: a copy of the file's own picture and sound, made in the player with nothing re-encoded, or every frame made again by ffmpeg's program beside it (adr 0009, 0011). the export panel asks for one; it runs in the background and joins the exports. it is written beside the clip, or in a folder chosen, under a name of its own, never over a file, and logged on its clip in `eyepiece.yaml`.
