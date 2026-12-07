@@ -288,8 +288,8 @@ const SECTIONS: &[(&str, &[Command])] = &[
         "screenshot",
         &[
             // which is which, in their names (the owner's word, 2026-11-27): the file's frame whole, or the window's view
-            both("screenshot: full frame · as shown", "screenshot, full frame", "S", Key::S, NONE),
-            both("screenshot: full frame · as shown", "screenshot, as shown", "shift S", Key::S, SHIFT),
+            both("full frame · as shown", "screenshot, full frame", "S", Key::S, NONE),
+            both("full frame · as shown", "screenshot, as shown", "shift S", Key::S, SHIFT),
             // copy and paste share markup's line: help's page has no line to spare. control + C is the marks selected
             // in markup mode or the text selected in the metadata panel, and with neither the frame
             both("markup · copy · paste", "markup mode", "E", Key::E, NONE),
