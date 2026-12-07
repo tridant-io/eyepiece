@@ -659,7 +659,7 @@ fn keys_page(ui: &mut egui::Ui) {
 }
 
 /// help's "what eyepiece does" (fig. 40): what it is, its features in eight lines, the links, the license
-// help checked against eyepiece 0.3.15. every release checks this page against every feature and changes this line
+// help checked against eyepiece 0.3.16. every release checks this page against every feature and changes this line
 // (the owner, 2026-12-06); scripts\release.ps1 refuses a release until it names it
 fn what(ui: &mut egui::Ui, actions: &mut Vec<Action>) {
     const FEATURES: [(&str, &str); 10] = [
@@ -668,10 +668,10 @@ fn what(ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         ("true pixels", "1:1 and up drawn square, with the pixel and its values under the pointer"),
         ("what the file is", "a metadata panel read from the file; what it cannot say is labeled"),
         ("loops", "loop analysis plays the end into the start and measures the seam"),
-        ("folders", "a browser with scrubbing previews; a folder's clips or images played in order"),
+        ("folders", "a browser with scrubbing previews and a picture that plays; a folder's clips or images played in order"),
         ("review", "guides, mirror and rotate, markup, screenshots with a caption, and trims saved as copies"),
         ("versions side by side", "two tabs of one size flip on the same frame, zoom and pan"),
-        ("sound files", "wav, mp3, flac and more, with waveform, spectrum and meters"),
+        ("sound", "wav, mp3, flac and more, with waveform, spectrum and meters; a video's meters on the bar"),
         ("export", "h.264, prores, hap, png sequences and presets for each platform, from a clip or its trim"),
     ];
     let width = ui.available_width();

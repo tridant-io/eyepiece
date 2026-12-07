@@ -38,9 +38,9 @@ eyepiece is listed under **Open with** for videos and sound files, and checks fo
 - **loop analysis:** **A** plays the end into the start, to check a seam.
 - **markup and notes:** **E** draws on the frame. notes are kept beside the clip, in the folder's `eyepiece.yaml`.
 - **screenshots:** **S** saves the frame at full size, **shift+S** what you see.
-- **the browser:** columns and cards you scrub with the pointer. network folders are look-only.
+- **the browser:** columns and cards you scrub with the pointer, and a picture that plays the selected file. network folders are look-only.
 - **played folders:** a folder's clips, or its images, in one tab.
-- **sound files:** waveform, spectrum and meters.
+- **sound:** a sound file's waveform, spectrum and meters; a video's meters on the bar.
 
 ![the browser: address, folder columns, cards and metadata column](docs/images/browser.png)
 
