@@ -482,7 +482,7 @@ dependencies = [
 
 [[package]]
 name = "eyepiece"
-version = "0.3.14"
+version = "0.3.15"
 dependencies = [
  "block2",
  "cpal",
