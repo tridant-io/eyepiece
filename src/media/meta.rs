@@ -581,16 +581,17 @@ fn shape(width: u64, height: u64) -> String {
 
 /// the pixel aspect and the shape it gives the picture. the container's word is taken over the stream's, as players
 /// take it; where both speak and differ, that is a fault. where neither does, square is assumed. the player draws
-/// every pixel square, as stored, and says so when the file asks for another shape.
+/// every pixel square, as stored, and says so when the file asks for another shape. the picture's shape comes first,
+/// which is what is looked for; the panel sets what follows the dot in gray (the owner, 2026-12-07).
 fn aspect_row((container, stream): (Option<(i32, i32)>, Option<(i32, i32)>), width: usize, height: usize) -> Row {
     let square = |(w, h): (i32, i32)| w == h;
     match (container, stream) {
         (Some(c), Some(s)) if c.0 as i64 * s.1 as i64 != s.0 as i64 * c.1 as i64 => row("aspect", format!("pixels {}:{} in the container, {}:{} in the stream", c.0, c.1, s.0, s.1), Tone::Fault),
-        (None, None) => row("aspect", format!("not stated in file. shown as square pixels · {}", shape(width as u64, height as u64)), Tone::Assumed),
-        (Some(p), _) | (None, Some(p)) if square(p) => row("aspect", format!("square pixels · {}", shape(width as u64, height as u64)), Tone::Plain),
+        (None, None) => row("aspect", format!("{} as square pixels · pixel shape not stated in file", shape(width as u64, height as u64)), Tone::Assumed),
+        (Some(p), _) | (None, Some(p)) if square(p) => row("aspect", format!("{} · square pixels", shape(width as u64, height as u64)), Tone::Plain),
         (Some(p), _) | (None, Some(p)) => {
             let shown = shape(width as u64 * p.0 as u64, height as u64 * p.1 as u64);
-            row("aspect", format!("pixels {}:{}, a {shown} picture · drawn here with square pixels, as stored", p.0, p.1), Tone::Plain)
+            row("aspect", format!("{shown} picture, pixels {}:{} · drawn here with square pixels, as stored", p.0, p.1), Tone::Plain)
         }
     }
 }
@@ -754,9 +755,9 @@ mod tests {
             let r = aspect_row((c, s), w, h);
             (r.value, r.tone)
         };
-        assert_eq!(aspect(None, None, 1920, 1080), ("not stated in file. shown as square pixels · 16:9".to_string(), Tone::Assumed));
-        assert_eq!(aspect(None, Some((1, 1)), 1920, 1080), ("square pixels · 16:9".to_string(), Tone::Plain));
-        assert_eq!(aspect(Some((4, 3)), None, 1440, 1080).0, "pixels 4:3, a 16:9 picture · drawn here with square pixels, as stored");
+        assert_eq!(aspect(None, None, 1920, 1080), ("16:9 as square pixels · pixel shape not stated in file".to_string(), Tone::Assumed));
+        assert_eq!(aspect(None, Some((1, 1)), 1920, 1080), ("16:9 · square pixels".to_string(), Tone::Plain));
+        assert_eq!(aspect(Some((4, 3)), None, 1440, 1080).0, "16:9 picture, pixels 4:3 · drawn here with square pixels, as stored");
         assert_eq!(aspect(Some((4, 3)), Some((8, 6)), 1440, 1080).1, Tone::Plain);
         assert_eq!(aspect(Some((4, 3)), Some((1, 1)), 1440, 1080).1, Tone::Fault);
         assert_eq!(profile_row("h264", (Some("high".into()), Some(51))).value, "high · level 5.1");
