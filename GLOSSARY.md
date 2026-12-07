@@ -125,11 +125,11 @@ the 31 third-octave bands of the sound playing now, as bars with falling peaks, 
 _Avoid_: eq (an eq changes the sound; this only shows it), analyzer, visualizer
 
 **meters**:
-the master meters: the level of each channel going to the output, with a peak held and a clip lit in amber. on a sound tab always. a video with sound has them very small on the bar, a bar a channel with no scale, and in full in the meters' panel.
+the master meters: the level of each channel going to the output, with a peak held and a clip lit in amber. on a sound tab always. a video with sound has them very small on the bar, a ladder a channel lit from the bottom, with no scale, and in full in the meters' panel.
 _Avoid_: vu (they show peaks, not vu), levels
 
 **meters' panel**:
-the spectrum and the meters of a video with sound, in a panel drawn as the metadata panel is. a click on the small meters on the bar pins it at the top right, beside the metadata panel, and another lets it go; it is remembered. never in a screenshot.
+the spectrum and the meters of a video with sound, in a panel drawn as the metadata panel is. a click on the small meters on the bar pins it at the top right, beside the metadata panel, and another lets it go; it is remembered. its header drags it, as the metadata panel's does, to a place that is remembered. never in a screenshot.
 _Avoid_: equalizer, eq (it only shows the sound), mixer, audio panel
 
 **export**:
