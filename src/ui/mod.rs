@@ -4809,7 +4809,11 @@ pub(super) mod tests {
         assert!(Rect::from_min_max(Pos2::new(0.0, STRIP), Pos2::new(640.0, 309.0 - 7.0)).contains_rect(panel), "{panel:?}");
         assert_eq!(panel.right(), 630.0);
         std::thread::sleep(Duration::from_millis(650));
-        assert_eq!(drive_with(&mut ui, pinned.clone(), &click(panel.center().x, panel.center().y)), vec![], "a click on the panel asks for nothing");
+        let (px, py) = (panel.center().x, panel.center().y);
+        assert_eq!(drive_with(&mut ui, pinned.clone(), &click(px, py)), vec![], "a click on the panel asks for nothing");
+        assert_eq!(drive_with(&mut ui, pinned.clone(), &click(px, py)), vec![], "nor a double click: no fullscreen");
+        use crate::event::Button::Left;
+        assert_eq!(drive_with(&mut ui, pinned.clone(), &[(px, py, Some((Left, true))), (px - 20.0, py, None), (px - 40.0, py, None), (px - 40.0, py, Some((Left, false)))]), vec![], "nor a drag: the window stays");
         std::thread::sleep(Duration::from_millis(650));
         assert_eq!(drive_with(&mut ui, pinned, &click(100.0, 150.0)), vec![Action::TogglePlay], "one on the picture plays");
         drive_with(&mut ui, Model { meters: true, sound_only: true, heard: Some((Some(Err(NoWave::Reading(0.0))), sounding().heard.unwrap().1)), ..sounding() }, &[(100.0, 150.0, None)]);

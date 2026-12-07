@@ -140,7 +140,7 @@ pub fn facts(ui: &mut egui::Ui, corner: Pos2, pivot: Align2, alpha: f32, room: f
 pub fn meters(ui: &mut egui::Ui, corner: Pos2, now: &Now) -> Rect {
     widgets::menu(ui, "meters", corner, Align2::RIGHT_TOP, METERS_WIDTH, 1.0, |ui| {
         ui.spacing_mut().item_spacing.y = 9.0;
-        widgets::heading(ui, "sound", &[]);
+        widgets::heading(ui, "spectrum and meters", &[]);
         let body = widgets::row(ui, 128.0);
         super::sound::panel(ui.painter(), body, now);
     })

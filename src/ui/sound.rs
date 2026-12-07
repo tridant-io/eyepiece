@@ -17,6 +17,8 @@ const MARKS: [f32; 5] = [0.0, -6.0, -12.0, -24.0, -48.0];
 const BAND_NAMES: [(usize, &str); 10] = [(2, "31"), (5, "63"), (8, "125"), (11, "250"), (14, "500"), (17, "1k"), (20, "2k"), (23, "4k"), (26, "8k"), (29, "16k")];
 /// how wide the meters' column is, two channels with their scale
 pub const METERS_WIDE: f32 = 78.0;
+/// the room the scale's numbers take after the meters
+const SCALE: f32 = 16.0;
 const PLAYED: Color32 = Color32::from_rgba_premultiplied(213, 213, 213, 230); // FG at .9
 const UNPLAYED: Color32 = Color32::from_rgba_premultiplied(62, 62, 62, 102); // DIM at .4
 const BAR: Color32 = Color32::from_rgba_premultiplied(194, 194, 194, 209); // FG at .82
@@ -191,8 +193,8 @@ fn meters_column(painter: &Painter, column: Rect, now: &Now) {
     let names = 14.0;
     let (top, bottom) = (inner.min.y + 8.0, inner.max.y - names);
     let high = (bottom - top).max(0.0);
-    let each = 12.0;
-    let gap = 6.0;
+    let pitch = meter_pitch(inner.width(), meters.len().min(8));
+    let (each, gap) = (pitch * 2.0 / 3.0, pitch / 3.0);
     for (j, meter) in meters.iter().take(8).enumerate() {
         let x = inner.min.x + j as f32 * (each + gap);
         let well = Rect::from_min_max(Pos2::new(x, top), Pos2::new(x + each, bottom));
@@ -207,15 +209,24 @@ fn meters_column(painter: &Painter, column: Rect, now: &Now) {
         painter.rect_filled(Rect::from_min_max(Pos2::new(x, top - 7.0), Pos2::new(x + each, top - 3.0)), 0.0, if now.clipped.get(j).copied().unwrap_or(false) { AMBER } else { Color32::from_rgb(0x33, 0x33, 0x33) });
         let name = if meters.len() == 2 { ["L", "R"][j] } else { "" };
         let name = if name.is_empty() { (j + 1).to_string() } else { name.to_string() };
-        painter.text(Pos2::new(x + each / 2.0, inner.max.y), Align2::CENTER_BOTTOM, name, font(MONO, 9.5), DIM);
+        // a name is a figure wide: under narrower meters names would run together
+        if pitch >= 10.0 {
+            painter.text(Pos2::new(x + each / 2.0, inner.max.y), Align2::CENTER_BOTTOM, name, font(MONO, 9.5), DIM);
+        }
     }
-    let scale_x = inner.min.x + meters.len().min(8) as f32 * (each + gap) + 2.0;
+    let scale_x = inner.min.x + meters.len().min(8) as f32 * pitch + 2.0;
     if scale_x + 14.0 < column.max.x {
         for db in MARKS {
             let y = bottom - height_of(db, METER_FLOOR) * high;
             painter.text(Pos2::new(scale_x, y), Align2::LEFT_CENTER, format!("{db:.0}"), font(MONO, 9.0), DIM);
         }
     }
+}
+
+/// how far apart `n` meters stand, each two thirds of it wide, so that they and the scale after them fit `wide`: 18
+/// at most, as two do in the column (a surround device has six or eight)
+fn meter_pitch(wide: f32, n: usize) -> f32 {
+    ((wide - SCALE) / n.max(1) as f32).min(18.0)
 }
 
 #[cfg(test)]
@@ -261,6 +272,20 @@ mod tests {
         // a narrow window keeps two thirds for the sound
         let (left, _) = split_meters(Rect::from_min_size(Pos2::ZERO, Vec2::new(120.0, 100.0)));
         assert_eq!(left.width(), 80.0);
+    }
+
+    /// the meters keep to their column, the scale after them, however many channels the device has: two stand as they
+    /// always did, and up to eight narrow to fit, in a sound tab's column and in the meters' panel's narrower one
+    #[test]
+    fn the_meters_fit_their_column_for_any_device() {
+        // the panel's body is 214 wide, of which the column takes a third
+        for column in [METERS_WIDE, 214.0 / 3.0] {
+            let wide = column - 16.0;
+            assert_eq!(meter_pitch(wide, 2), 18.0);
+            for n in 1..=8 {
+                assert!(n as f32 * meter_pitch(wide, n) + SCALE <= wide, "{n} meters in {column}");
+            }
+        }
     }
 
     /// the small meters on the bar are a bar a channel, at most 8, side by side and never touching, in the same box
