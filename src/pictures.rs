@@ -2,7 +2,6 @@
 //! one clip open at a time, read through the same lanes and shaders as the window's clips (`player::View`).
 
 use crate::audio::Audio;
-use crate::browse;
 use crate::player::View;
 use crate::sound;
 use crate::sys::Gpu;
@@ -15,7 +14,7 @@ use crate::preview::Cache;
 use std::cell::OnceCell;
 use std::mem::ManuallyDrop;
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -58,18 +57,21 @@ pub fn start_mini(wake: Sender<Event>) -> Option<Mini> {
         let told = || {
             let _ = wake.send(Event::Wake);
         };
-        mini::serve(asks, answers, told, |path| {
-            let file = path.to_str()?;
-            // a sound file has no frames to read: its sound, and its length for the place
-            if browse::is_sound(file) {
-                return Some(Opened { reader: None, sound: Some(Audio::open(file).ok()??), length: sound::length(file) });
-            }
-            let reader = Open::new(gpu.get_or_init(|| Gpu::offscreen().ok()).as_ref()?, path)?;
-            let sound = if reader.view.clip.has_sound { Audio::open(file).ok().flatten() } else { None };
-            Some(Opened { reader: Some(reader), sound, length: None })
-        });
+        mini::serve(asks, answers, told, |path| to_play(&gpu, path));
     };
     std::thread::Builder::new().name("mini player".into()).spawn(work).ok().map(|_| mini)
+}
+
+/// a file the user asked to play in the mini player: a file whose frames are not listed up front is counted, as
+/// opening it does, and a sound file (by its streams) has no frames to read, only its sound and its length
+fn to_play<'a>(gpu: &'a OnceCell<Option<Gpu>>, path: &Path) -> Option<Opened<Open<'a>>> {
+    let file = path.to_str()?;
+    let clip = Clip::open_counting(file, &AtomicUsize::new(0), &AtomicBool::new(false)).ok()?;
+    if clip.is_sound() {
+        return Some(Opened { reader: None, sound: Some(Audio::open(file).ok()??), length: sound::length(file) });
+    }
+    let sound = if clip.has_sound { Audio::open(file).ok().flatten() } else { None };
+    Some(Opened { reader: Some(Open::of(gpu.get_or_init(|| Gpu::offscreen().ok()).as_ref()?, clip)?), sound, length: None })
 }
 
 struct Open<'a> {
@@ -90,8 +92,14 @@ impl Drop for Open<'_> {
 impl<'a> Open<'a> {
     fn new(gpu: &'a Gpu, path: &Path) -> Option<Open<'a>> {
         // a file that would have to be read through to count its frames gets no picture for that
+        Open::of(gpu, Clip::open_known(path.to_str()?).ok()?)
+    }
+
+    fn of(gpu: &'a Gpu, mut clip: Clip) -> Option<Open<'a>> {
         // a sound has no picture to give
-        let mut clip = Clip::open_known(path.to_str()?).ok().filter(|clip| !clip.is_sound())?;
+        if clip.is_sound() {
+            return None;
+        }
         // one picture at a time and never a step back
         clip.keep_nothing();
         // the rate of the display is nothing to a clip that never plays
@@ -317,6 +325,24 @@ mod tests {
             let rate = Open::new(&Gpu::offscreen().expect("a graphics device"), &path).expect("it opens").rate();
             println!("{}: {rate} fps, the first picture {:.0} ms after the click, then {shown} of {:.0} frames due in 3 s, the longest gap {:.0} ms", path.display(), (first - asked).as_secs_f64() * 1000.0, rate * 3.0, gap.as_secs_f64() * 1000.0);
         }
+    }
+
+    /// the mini player plays what a tab would open: a file whose frames are counted on opening, and one that is sound
+    /// by its streams whatever its name, with its length; a video with sound has its sound, one without none. a file
+    /// that is no clip does not open
+    #[test]
+    fn the_mini_player_opens_what_a_tab_would() {
+        let gpu = OnceCell::new();
+        let frames = |path: &Path| to_play(&gpu, path).map(|o| (o.reader.map(|r| r.frames()), o.sound.is_some(), o.length.map(f64::round)));
+        assert_eq!(frames(&media("h264_64.mkv")), Some((Some(12), false, None)));
+        assert_eq!(frames(&media("tone48_stereo.mov")), Some((Some(24), true, None)));
+        assert_eq!(frames(&media("tone48_mono.wav")), Some((None, true, Some(1.0))));
+        let named = std::env::temp_dir().join(format!("eyepiece-mini-sound-{}.mov", std::process::id()));
+        std::fs::copy(media("tone48_mono.wav"), &named).expect("a copy");
+        let opened = frames(&named);
+        std::fs::remove_file(&named).expect("the copy goes");
+        assert_eq!(opened, Some((None, true, Some(1.0))));
+        assert!(frames(&PathBuf::from(format!("{}/Cargo.toml", env!("CARGO_MANIFEST_DIR")))).is_none());
     }
 
     /// clips with long groups: h.264 with a key frame every 8, shown where the file places them, and hevc from x265
