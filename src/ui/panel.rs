@@ -626,8 +626,11 @@ fn screenshots(ui: &mut egui::Ui, s: &mut Settings, shows: Option<PathBuf>, acti
     rows.fact(ui, "16 bits a channel when the file is deeper than 8", "a copy to the clipboard is the frame alone, 8 bits");
 }
 
-/// help's keys page (fig. 39): the table of keys in two columns by section, the left's keys 120 wide and the
-/// right's 100, lines 17 high
+/// help's keys page (fig. 39): the table of keys in two columns by section, lines 17 high. the left's keys are 120
+/// wide; the right's are as wide as its widest and 14 more, 100 at most, and the column stands at the design's 294
+/// or as near it as keeps its longest line inside the page: at 294 and 100 that line ended 16 past the page at the
+/// panel's full size. in a window too narrow for the two side by side the right column goes under the left, and
+/// the page scrolls (the owner, 2026-12-07: in a window 720 wide its words ran out of the panel)
 fn keys_page(ui: &mut egui::Ui) {
     ui.add_space(12.0);
     let width = ui.available_width();
@@ -637,11 +640,24 @@ fn keys_page(ui: &mut egui::Ui) {
     ui.add_space(2.0 + 4.0);
     let sections = keys::sections();
     let painter = ui.painter().clone();
+    let columns: [&[&str]; 2] = [&["play", "zoom", "tabs", "trim"], &["loop and speed", "view", "screenshot", "sound", "window"]];
+    // a column's widest keys, and its widest words for what they do
+    let widest = |column: &[&str]| {
+        sections.iter().filter(|(name, _)| column.contains(name)).flat_map(|(_, lines)| lines.iter()).fold((0.0f32, 0.0f32), |(keys_wide, does_wide), (keys, does)| {
+            (keys_wide.max(painter.layout_no_wrap(keys.clone(), font(MONO_MEDIUM, 10.5), FG).size().x), does_wide.max(painter.layout_no_wrap(does.to_string(), font(SANS, 11.5), DIM).size().x))
+        })
+    };
+    let (first, second) = (widest(columns[0]), widest(columns[1]));
+    let keys_wide = [120.0, (second.0 + 14.0).min(100.0)];
+    let (first_wide, second_wide) = (keys_wide[0] + first.1, keys_wide[1] + second.1);
+    // side by side while the right column can stand 12 clear of the left's longest line and end inside the page
+    let beside = first_wide + 12.0 + second_wide <= width;
+    let from = (first_wide + 20.0).max(274.0 + 20.0).min(width - second_wide);
     let top = ui.cursor().top();
     let mut bottom = top;
-    for (column, (from, keys_wide)) in [(&["play", "zoom", "tabs", "trim"][..], (0.0, 120.0)), (&["loop and speed", "view", "screenshot", "sound", "window"][..], (274.0 + 20.0, 100.0))] {
+    for (column, (from, keys_wide)) in columns.into_iter().zip([(0.0, keys_wide[0]), (if beside { from } else { 0.0 }, keys_wide[1])]) {
         let left = ui.cursor().left() + from;
-        let mut y = top;
+        let mut y = if beside { top } else { bottom };
         for (name, lines) in sections.iter().filter(|(name, _)| column.contains(name)) {
             y += 10.0;
             spaced(&painter, Pos2::new(left, y), name, GROUP);
@@ -1350,6 +1366,26 @@ mod tests {
             assert!(lines <= body, "the lines end {lines} down a page {body} high");
         });
         out.textures_delta.clear();
+    }
+
+    /// no line of help's table of keys runs past its page: at the panel's full size, in a window 720 wide and in the
+    /// narrowest window there is (the owner, 2026-12-07, in a window 720 wide: the right column's words ran out of
+    /// the panel; at full size its longest line ended in the page's margin)
+    #[test]
+    fn helps_keys_stay_inside_their_page() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::ui::fonts());
+        for window in [WIDTH + 32.0, 720.0, 640.0] {
+            let width = WIDTH.min(window - 32.0) - SIDE - 40.0;
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let mut page = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::ZERO, Vec2::new(width, 10_000.0))).layout(egui::Layout::top_down(Align::Min)));
+                page.spacing_mut().item_spacing = Vec2::ZERO;
+                keys_page(&mut page);
+            });
+            out.textures_delta.clear();
+            let right = out.shapes.iter().filter_map(|s| if let egui::Shape::Text(text) = &s.shape { Some(text.pos.x + text.galley.size().x) } else { None }).fold(0.0, f32::max);
+            assert!(right <= width + 0.5, "in a window {window} wide a line ends at {right}, past a page {width} wide");
+        }
     }
 
     /// the find field finds a word in any case in every paragraph, and the count follows it.
