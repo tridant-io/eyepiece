@@ -64,7 +64,7 @@ Root: HKCU; Subkey: "Software\Classes\Applications\eyepiece.exe\shell\open\comma
 Root: HKCU; Subkey: "Software\Tridant"; Flags: uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\Tridant\eyepiece"; Flags: uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\Tridant\eyepiece\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "eyepiece"; Flags: uninsdeletekey
-Root: HKCU; Subkey: "Software\Tridant\eyepiece\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "a video review player for video professionals"
+Root: HKCU; Subkey: "Software\Tridant\eyepiece\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "a video player for video professionals"
 Root: HKCU; Subkey: "Software\Tridant\eyepiece\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\eyepiece.exe,0"
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "eyepiece"; ValueData: "Software\Tridant\eyepiece\Capabilities"; Flags: uninsdeletevalue
 ; each video it plays: src\browse's clips, less mxf and avi, which do not play yet; then each sound file, src\browse's

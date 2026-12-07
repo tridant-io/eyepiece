@@ -1,6 +1,6 @@
 # eyepiece
 
-a video review player for video professionals: extremely fast, lightweight, and only what you need. the design is `docs/design/plan.html`; what the owner settled is its section 10. read it before changing behavior.
+a video player for video professionals: extremely fast, lightweight, and only what you need. the design is `docs/design/plan.html`; what the owner settled is its section 10. read it before changing behavior.
 
 use the terms in `GLOSSARY.md` and read the ADRs in `docs/adr/` for the area you touch.
 

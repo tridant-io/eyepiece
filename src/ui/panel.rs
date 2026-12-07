@@ -29,7 +29,7 @@ const GUIDE: &str = "https://github.com/tridant-io/eyepiece/blob/main/docs/guide
 /// the license's text, when no copy stands beside the program
 const LICENSE: &str = "https://spdx.org/licenses/CPAL-1.0.html";
 /// what eyepiece is, in the owner's words (2026-11-24)
-const WHAT: &str = "a video review player for video professionals: extremely fast, lightweight, and only what you need.";
+const WHAT: &str = "a video player for video professionals: extremely fast, lightweight, and only what you need.";
 const LEGAL: &str = "eyepiece uses libraries from the FFmpeg project under the LGPLv2.1. Apple ProRes and ProRes are trademarks of Apple Inc.";
 
 /// the program's icon on about: twice the design's 64 (the owner's word, 2026-11-24)
