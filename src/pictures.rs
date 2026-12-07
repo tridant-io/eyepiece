@@ -287,6 +287,38 @@ mod tests {
         }
     }
 
+    /// the mini player's pace on real clips, played silent on the wall clock as the window plays them: of the frames
+    /// due in three seconds from the first picture, how many came, and the longest gap between two. the clips are the
+    /// files in EYEPIECE_HOVER, separated by `;`: `cargo test the_mini_players_pace_is_timed -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn the_mini_players_pace_is_timed() {
+        for path in std::env::var("EYEPIECE_HOVER").expect("EYEPIECE_HOVER names the clips").split(';').map(PathBuf::from) {
+            let (mut mini, asks, answers) = Mini::new();
+            std::thread::spawn(move || {
+                let gpu = Gpu::offscreen().expect("a graphics device");
+                mini::serve(asks, answers, || {}, |path| Some(Opened { reader: Some(Open::new(&gpu, path)?), sound: None, length: None }));
+            });
+            let mut speaker = crate::audio::Speaker::new();
+            let asked = Instant::now();
+            mini.update(Some(&path), true, &mut speaker, asked);
+            let (mut first, mut last, mut shown, mut gap) = (None, None, 0, Duration::ZERO);
+            while first.is_none_or(|first: Instant| first.elapsed() < Duration::from_secs(3)) && asked.elapsed() < Duration::from_secs(20) {
+                mini.update(Some(&path), false, &mut speaker, Instant::now());
+                if mini.take_picture().is_some() {
+                    let now = Instant::now();
+                    first.get_or_insert(now);
+                    gap = gap.max(last.map_or(Duration::ZERO, |last| now - last));
+                    (last, shown) = (Some(now), shown + 1);
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let first = first.expect("a picture");
+            let rate = Open::new(&Gpu::offscreen().expect("a graphics device"), &path).expect("it opens").rate();
+            println!("{}: {rate} fps, the first picture {:.0} ms after the click, then {shown} of {:.0} frames due in 3 s, the longest gap {:.0} ms", path.display(), (first - asked).as_secs_f64() * 1000.0, rate * 3.0, gap.as_secs_f64() * 1000.0);
+        }
+    }
+
     /// clips with long groups: h.264 with a key frame every 8, shown where the file places them, and hevc from x265
     /// with one every 24, whose open groups store after each key frame but the first a picture that is shown before
     /// it and needs the group before (key frames at places 23 and 47 are frames 24 and 48). the strip (a frame every
