@@ -1240,7 +1240,8 @@ impl Ui {
         self.close_prompt(ui, full, screen.exports, actions);
         // a folder's subfolders are walked before it plays, which on a share can take a while
         self.toast_held = false;
-        if let Some((said, offer)) = screen.toast.or_else(|| self.browser.walking().then_some(("finding the videos in its subfolders…", None))) {
+        // a toast with no words is none: a clip on its way says nothing until it is slow
+        if let Some((said, offer)) = screen.toast.filter(|(said, _)| !said.is_empty()).or_else(|| self.browser.walking().then_some(("finding the videos in its subfolders…", None))) {
             self.toast_held = toast(ui, full, said, offer, actions);
         }
     }
@@ -3198,6 +3199,22 @@ pub(super) mod tests {
         assert!(held(&mut ui, Some(file), 620.0), "held while pointed at");
         assert!(!held(&mut ui, Some(file), 620.0 + 600.0), "not held once the pointer is off it");
         assert!(!held(&mut ui, None, 620.0), "a toast with no file is not held");
+    }
+
+    /// a toast with no words is not drawn: a clip on its way says nothing until it is slow, and for the frame before
+    /// it is up an empty box stood at the foot of the window (the owner's catch, 2026-12-06, stepping through images)
+    #[test]
+    fn a_toast_with_no_words_draws_nothing() {
+        let drawn = |toast: Option<&'static str>| {
+            let mut ui = Ui::new((1240, 700), 1.0, false, None, None);
+            let screen = Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model()), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: toast.map(|said| (said, None)), exports: &[], close_asked: false, settings: &DEFAULTS };
+            ui.run(&screen).textures.clear();
+            let mut out = ui.run(&screen);
+            out.textures.clear();
+            out.primitives.iter().map(|p| match &p.primitive { egui::epaint::Primitive::Mesh(mesh) => mesh.vertices.len(), _ => 0 }).sum::<usize>()
+        };
+        assert!(drawn(Some("opening a.png")) > drawn(None), "a toast with words is drawn");
+        assert_eq!(drawn(Some("")), drawn(None), "a toast with no words draws nothing");
     }
 
     /// zoomed in past the window, the navigator stands at the lower left, clear of the bar: a plan of the whole

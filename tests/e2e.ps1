@@ -1181,6 +1181,30 @@ $off = @($outlines | Where-Object { [math]::Abs($_ - $wanted) -gt 1 })
 Confirm-That 'a card pressed keeps its size while the metadata column slides in, and after' ($before -lt 50 -and $outlines.Count -ge 20 -and $off.Count -eq 0) "outline widths seen, in display pixels: $($widths -join ' '), where a card is $wanted (before the press: $before)"
 Stop-Player
 
+# ---- an arrow to the next image shows nothing for a frame (the owner's catch, 2026-12-06): the image on its way said
+# nothing yet, and an empty toast stood at the foot of the window for the frame before it was up. three copies of one
+# image, so the window's picture does not change as they are stepped through; where a toast stands is looked at as
+# often as it can be from each press, both ways, five times
+$steps = Join-Path $env:APPDATA 'steps'
+New-Item -ItemType Directory $steps | Out-Null
+foreach ($n in 'a', 'b', 'c') { Copy-Item -LiteralPath (Join-Path $media 'still_8bit.png') -Destination (Join-Path $steps "$n.png") }
+Set-Content -LiteralPath (Join-Path $env:APPDATA 'eyepiece\settings.txt') -Value 'mute = on', 'play_on_open = off'
+Start-Player (Join-Path $steps 'a.png')
+Start-Sleep -Milliseconds 1500
+$spot = @(((Get-Width) / 2 - 10), -(64 + 30), ((Get-Width) / 2 + 10), -64)
+$calm = Get-Pixels @spot
+$flashed = 0
+foreach ($key in 0x27, 0x25, 0x27, 0x25, 0x27) {
+    [void][EyepieceE2e]::PostMessage($script:h, 0x100, [IntPtr]$key, [IntPtr]0)
+    foreach ($i in 1..12) { if ((Get-Changed $calm (Get-Pixels @spot)) -gt 0) { $flashed++ } }
+    Start-Sleep -Milliseconds 400
+}
+Confirm-That 'stepping through images with the arrows flashes nothing where a toast stands' ($flashed -eq 0) "$flashed looks of 60 saw something there"
+Stop-Player
+foreach ($made in (Join-Path $steps 'a.png'), (Join-Path $steps 'b.png'), (Join-Path $steps 'c.png'), $steps) {
+    if (Test-Path -LiteralPath $made) { Write-Host "removing $made"; Remove-Item -LiteralPath $made }
+}
+
 # ---- the address: a line across the top of the browser, right of the sidebar, with every folder from the drive
 # down to the one shown. control + L makes it a field with the path selected: a folder's name typed over it goes into
 # that folder, and the browser keeps where it is between runs, which is how this is read back
