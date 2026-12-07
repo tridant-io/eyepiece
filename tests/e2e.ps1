@@ -1122,7 +1122,7 @@ Confirm-That 'the browser at rest, its folders listed and its posters made, uses
 # a double click opens the card its first click hit, though that click brings in the metadata column and moves the
 # cards along. here the first card, with no metadata column
 $main = Get-MainLeft; $inner = (Get-Width) - $main - 28
-$across = [math]::Floor(($inner + 12) / 172); $card = [math]::Floor(($inner - 12 * ($across - 1)) / $across)
+$card = [math]::Min(160, [math]::Floor($inner))
 $script:name = 'hap_64.mov'; DoubleClick-At ($main + 14 + $card / 2) (32 + 36 + 36 + 14 + $card * 9 / 32)
 Assert-Frame 'a double click opens the card it was on' 0 3
 # left from the grid's first card goes back to the columns, home selects the folder of shots there and the main area
@@ -1160,26 +1160,25 @@ $kept = Get-Content -LiteralPath (Join-Path $env:APPDATA 'eyepiece\settings.txt'
 Confirm-That 'the folders files were opened from are kept as the recent ones, the newest first' ($kept -contains "browser_recent = $tree | $shots") "the settings say: $($kept -match 'browser_recent')"
 # reveal (fig. 28) is not pressed here: it would put an explorer window in front of whoever is at the pc
 
-# ---- nothing glitches when something is selected (the owner, 2026-12-06): a card pressed brings in the metadata
-# column, and the main area gives it the room, as on a wide screen where every column fits: here the main area keeps
-# all it can, so the columns are the path's last two. the card's white outline, 2 above its picture, is looked at in
-# the window's own picture as often as one can be taken from the press on: it is seen at one width, the card's new
-# one, and never at another on the way
+# ---- nothing changes size when something is selected (the owner, 2026-12-06: "zero resize at all on any
+# selection"). a card pressed brings in the metadata column, and the main area gives it the room, as on a wide screen
+# where every column fits: here the main area keeps all it can, so the columns are the path's last two. the card's
+# white outline, 2 above its picture, is looked at in the window's own picture as often as one can be taken from the
+# press on: it is always a card's 160 and its outline's 1 at each side wide, never more or less, on the way or after
 Set-Content -LiteralPath (Join-Path $env:APPDATA 'eyepiece\settings.txt') -Value "browser_folder = $tree", 'mute = on', 'play_on_open = off', 'browser_main_width = 5000'
 Start-Player
 Assert-Title 'the browser is up, nothing selected' '^eyepiece$'
 Start-Sleep -Milliseconds 2000
-$main = 150 + 2 * 168; $inner = (Get-Width) - $main - 28
-$across = [math]::Floor(($inner + 12) / 172); $card = [math]::Floor(($inner - 12 * ($across - 1)) / $across)
-$row = [int](117 * (Get-Scale))
+$main = 150 + 2 * 168; $card = 160
+$row = [int](117 * (Get-Scale)); $wanted = [math]::Round(162 * (Get-Scale))
 $before = [EyepiecePicture]::LongestBright($script:h, $row)
 Move-Pointer ($main + 14 + $card / 2) (32 + 36 + 36 + 14 + $card * 9 / 32)
 # with no wait after the press: the slide is over in 0.18 s
 Click-At ($main + 14 + $card / 2) (32 + 36 + 36 + 14 + $card * 9 / 32) -Again
 $widths = foreach ($i in 1..40) { [EyepiecePicture]::LongestBright($script:h, $row) }
-$outlines = @($widths | Where-Object { $_ -ge 50 } | Sort-Object -Unique)
-$apart = if ($outlines.Count) { $outlines[-1] - $outlines[0] } else { -1 }
-Confirm-That 'a card pressed is outlined at its new width alone while the metadata column slides in' ($before -lt 50 -and $outlines.Count -ge 1 -and $apart -le 1) "outline widths seen, in display pixels: $($widths -join ' ') (before the press: $before)"
+$outlines = @($widths | Where-Object { $_ -ge 50 })
+$off = @($outlines | Where-Object { [math]::Abs($_ - $wanted) -gt 1 })
+Confirm-That 'a card pressed keeps its size while the metadata column slides in, and after' ($before -lt 50 -and $outlines.Count -ge 20 -and $off.Count -eq 0) "outline widths seen, in display pixels: $($widths -join ' '), where a card is $wanted (before the press: $before)"
 Stop-Player
 
 # ---- the address: a line across the top of the browser, right of the sidebar, with every folder from the drive

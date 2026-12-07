@@ -52,8 +52,9 @@ const STRONG: Color32 = Color32::from_rgb(0xec, 0xec, 0xec);
 const ON_STRONG: Color32 = Color32::from_rgb(0x11, 0x11, 0x11);
 
 // ---- the design's measurements (fig. 28)
-/// cards are at least this wide: as many go across as fit
-const CARD_MIN: f32 = 160.0;
+/// how wide a card is, and stays whatever is selected: as many go across as fit, and they are narrower only where
+/// the main area is narrower than one (the owner, 2026-12-06: "zero resize at all on any selection")
+const CARD: f32 = 160.0;
 /// a row of the sidebar and the columns: 12.5 type at 1.3, and 5 above and below
 const ROW: f32 = 26.25;
 const PATH_LINE: f32 = 36.0;
@@ -1813,10 +1814,10 @@ impl State {
             say(if self.grid_of.iter().all(|folder| self.nav.listings.contains_key(folder)) { "no video, sound file or image here" } else { "reading…" });
             return self.want(Vec::new());
         }
-        // the cards fit the main area as it is at the end of a slide, so they change size once, not on the way
+        // as many as fit across the main area as it is at the end of a slide, so they do not change rows on the way
         let inner = self.main_wide - 28.0;
-        let per_row = (((inner + 12.0) / (CARD_MIN + 12.0)).floor() as usize).max(1);
-        let width = ((inner - 12.0 * (per_row - 1) as f32) / per_row as f32).floor().max(1.0);
+        let width = CARD.min(inner).floor().max(1.0);
+        let per_row = (((inner + 12.0) / (width + 12.0)).floor() as usize).max(1);
         let thumb = (width * 9.0 / 16.0).round();
         let height = thumb + 6.0 + NAME + 6.0 + SPEC;
         let pitch = height + 14.0;
@@ -2306,7 +2307,8 @@ fn draw_card(painter: &Painter, area: Rect, thumb: f32, entry: &Entry, outline: 
             painter.galley(Pos2::new(picture.center().x - galley.size().x / 2.0, top_of(painter, &galley, picture.center().y)), galley, PLAIN_TEXT);
         }
     }
-    painter.rect_stroke(picture, 0.0, outline, StrokeKind::Outside);
+    // the outline's outer edge is where a plain card's 1 is, however thick: a card selected grows by not a pixel
+    painter.rect_stroke(picture.expand(1.0 - outline.0 / 2.0), 0.0, outline, StrokeKind::Middle);
     if let Kind::Sequence { missing, .. } = &entry.kind {
         // from the right: the missing frames, a fault in amber, then the sequence's own mark
         let mut right = picture.right() - 4.0;
@@ -3519,30 +3521,47 @@ mod tests {
         }
     }
 
-    /// a card pressed brings in the metadata column, and the columns and the main area slide to make room: the cards
-    /// take their new size once, at the press, and keep it while the edges slide, and the column's picture keeps its
-    /// size as it slides in. and the same as it slides away (the owner, 2026-12-06: "no glitches in the ui whenever any ui element is selected")
+    /// nothing changes size when something is selected (the owner, 2026-12-06: "zero resize at all on any selection"):
+    /// a card pressed brings in the metadata column, the folder above pressed lets it go, another card pressed moves
+    /// the selection, and the columns and the main area slide each time. from before the first press to the end, on
+    /// every pass, each card's picture and the outer edge of its outline are the same size, selected or not. at widths
+    /// where the main area gives the metadata column its room and where the columns do
     #[test]
-    fn a_card_pressed_takes_its_new_size_once() {
+    fn nothing_changes_size_when_something_is_selected() {
+        // the cards' pictures and the outer edges of their outlines: those more than 100 wide and 50 high (not a row),
+        // and less than the metadata column's picture high
+        let cards = |out: &egui::FullOutput| -> (Vec<Vec2>, Vec<Vec2>) {
+            let rects = out.shapes.iter().filter_map(|s| if let egui::Shape::Rect(r) = &s.shape { Some(r) } else { None }).filter(|r| r.rect.width() > 100.0 && (50.0..150.0).contains(&r.rect.height()));
+            let pictures = rects.clone().filter(|r| r.fill == PLAIN).map(|r| r.rect.size()).collect();
+            let outlines = rects
+                .filter(|r| r.stroke.width > 0.0 && r.fill == Color32::TRANSPARENT)
+                .map(|r| match r.stroke_kind {
+                    StrokeKind::Outside => r.rect.expand(r.stroke.width),
+                    StrokeKind::Middle => r.rect.expand(r.stroke.width / 2.0),
+                    StrokeKind::Inside => r.rect,
+                })
+                .map(|r| r.size())
+                .collect();
+            (pictures, outlines)
+        };
+        let thumb = (CARD * 9.0 / 16.0).round();
         for view in [View::Gallery, View::Both] {
-            for wide in [1240.0, 1700.0] {
+            for wide in [1240.0, 1700.0, 2600.0] {
                 let mut deep = Deep::new(3, wide);
                 deep.browser.state().nav.view = view;
-                let sizes = |out: &egui::FullOutput| -> Vec<Vec2> { out.shapes.iter().filter_map(|s| if let egui::Shape::Rect(r) = &s.shape { Some(r) } else { None }).filter(|r| r.fill == PLAIN).map(|r| r.rect.size()).collect() };
-                // then the folder the cards are in, pressed in its column: the card is let go and the metadata column
-                // slides away
-                for (on, pictures) in [("a.mov", 3), ("f2", 2)] {
+                let mut drew = Vec::new();
+                for on in ["a.mov", "f2", "b.mov"] {
                     let out = deep.rest();
                     let (_, seen) = drawn(&out, on).into_iter().last().unwrap_or_else(|| panic!("no {on} in view"));
-                    let mut drew = vec![deep.press(seen.center(), egui::PointerButton::Primary)];
-                    drew.extend((0..40).map(|_| deep.pass(Vec::new())));
-                    let last = sizes(drew.last().unwrap());
-                    assert_eq!(last.len(), pictures, "{view:?} at {wide}, {on} pressed: the cards, and the metadata column's picture: {last:?}");
-                    // the pass the button comes up in was drawn before the press acted: from the next on
-                    for (pass, out) in drew.iter().enumerate().skip(1) {
-                        let now = sizes(out);
-                        assert!(now.iter().all(|size| last.contains(size)), "{view:?} at {wide}: {pass} passes after {on} was pressed the cards were {now:?}, and end at {last:?}");
-                    }
+                    drew.push((on, out));
+                    drew.push((on, deep.press(seen.center(), egui::PointerButton::Primary)));
+                    drew.extend((0..40).map(|_| (on, deep.pass(Vec::new()))));
+                }
+                for (pass, (on, out)) in drew.iter().enumerate() {
+                    let (pictures, outlines) = cards(out);
+                    assert!(pictures.len() == 2 && outlines.len() == 2, "{view:?} at {wide}, {on}: two cards drawn, {pass} passes in: {pictures:?} {outlines:?}");
+                    assert!(pictures.iter().all(|&size| size == Vec2::new(CARD, thumb)), "{view:?} at {wide}, {on}: the pictures {pass} passes in are {pictures:?}");
+                    assert!(outlines.iter().all(|&size| size == Vec2::new(CARD + 2.0, thumb + 2.0)), "{view:?} at {wide}, {on}: the outlines {pass} passes in are {outlines:?}");
                 }
             }
         }
@@ -3557,7 +3576,7 @@ mod tests {
         deep.drag(Pos2::new(line, 300.0), Pos2::new(line + 300.0, 300.0), HOLDS);
         let out = deep.release(Pos2::new(line + 300.0, 300.0));
         let left = main_left(&out, HOLDS);
-        assert!(1240.0 - left < CARD_MIN, "the main area is still {} wide", 1240.0 - left);
+        assert!(1240.0 - left < CARD, "the main area is still {} wide", 1240.0 - left);
         let cards: Vec<Rect> = out.shapes.iter().filter_map(|s| if let egui::Shape::Rect(r) = &s.shape { Some(r) } else { None }).filter(|r| r.fill == PLAIN).map(|r| r.rect).collect();
         assert_eq!(cards.len(), 2, "both cards are drawn");
         assert!(cards.iter().all(|card| card.left() >= left && card.right() <= 1240.0 && card.width() >= 16.0), "the cards fit the main area from {left}: {cards:?}");
