@@ -39,7 +39,14 @@ pub enum Unkeyed {
     Volume(f32),
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Zoom(f32),
+    /// settings' about page, from "about eyepiece" in the mac's own menu
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    About,
 }
+
+/// settings' key, which on a mac is in eyepiece's own menu, under about, as a mac's programs have it (the owner's
+/// ask, 2026-12-06), and so in no other menu of the bar
+pub const SETTINGS: (Key, Mods) = (Key::Comma, CTRL);
 
 /// a row of the mac's menu bar: a command, or a slider in place of the two that step a number up and down
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -372,7 +379,7 @@ pub fn bar() -> Vec<(&'static str, Vec<BarRow>)> {
     let mut menus: Vec<(&'static str, Vec<BarRow>)> = Vec::new();
     for (section, commands) in menu_sections() {
         for c in commands {
-            let Some(name) = c.name else { continue };
+            let Some(name) = c.name.filter(|_| c.send != Some(SETTINGS)) else { continue };
             let Some(does) = c.send.map(|(key, mods)| Chosen::Key(key, mods)).or(c.does.map(Chosen::Unkeyed)) else { continue };
             let menu = match section {
                 "loop and speed" if matches!(c.send, Some((Key::R | Key::A, NONE))) => "loop",
@@ -582,7 +589,7 @@ mod tests {
         let bar = bar();
         let names: Vec<_> = bar.iter().map(|(section, _)| *section).collect();
         assert_eq!(names, ["file", "play", "zoom", "tabs", "loop", "speed", "trim", "view", "screenshot", "sound", "window"]);
-        assert_eq!(bar.iter().map(|(_, rows)| rows.len()).sum::<usize>(), 57 + 1 - 6 + 3 + 1, "every keyed row and the one with no key, three pairs as sliders, and open recent");
+        assert_eq!(bar.iter().map(|(_, rows)| rows.len()).sum::<usize>(), 57 + 1 - 6 + 3 + 1 - 1, "every keyed row and the one with no key, three pairs as sliders, and open recent; settings is in eyepiece's own menu");
         let rows = |menu: &str| bar.iter().find(|(name, _)| *name == menu).unwrap().1.clone();
         let row = |name: &str| bar.iter().flat_map(|(_, rows)| rows).find_map(|row| match row {
             BarRow::Row(n, chosen) if *n == name => Some(*chosen),
@@ -591,6 +598,7 @@ mod tests {
         assert_eq!(row("close tab"), Some(Chosen::Key(Key::W, CTRL)));
         assert_eq!(row("notes: include / exclude"), Some(Chosen::Unkeyed(Unkeyed::CopyNotes)));
         assert_eq!(row("export"), Some(Chosen::Key(Key::E, CTRL)));
+        assert_eq!(row("settings"), None, "settings is in eyepiece's own menu");
         assert_eq!(row("previous / next frame"), None, "a line of the table of keys is not a row");
         assert_eq!(rows("speed"), [BarRow::Slider(Slider::Speed), BarRow::Row("1× speed", Chosen::Key(Key::Backspace, NONE))]);
         assert_eq!(rows("loop").len(), 2);

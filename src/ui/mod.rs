@@ -870,7 +870,11 @@ impl Ui {
 
     /// a row of the menu with no key, chosen in the mac's menu bar: done at the next frame, as the right-click menu does
     pub fn choose(&mut self, does: keys::Unkeyed) {
-        self.chosen = Some(does);
+        // about opens over whatever is up, a clip or not
+        match does {
+            keys::Unkeyed::About => self.open_panel(panel::Which::Settings, panel::ABOUT),
+            _ => self.chosen = Some(does),
+        }
     }
 
     pub fn pointer_button(&mut self, button: crate::event::Button, down: bool, x: f32, y: f32) {
@@ -1466,6 +1470,8 @@ impl Ui {
                 keys::Chosen::Unkeyed(keys::Unkeyed::Speed(speed)) => Some(Action::Speed(speed)),
                 keys::Chosen::Unkeyed(keys::Unkeyed::Volume(to)) => Some(Action::Volume(to)),
                 keys::Chosen::Unkeyed(keys::Unkeyed::Zoom(zoom)) => Some(Action::Zoom(Some(zoom))),
+                // opened when chosen (`choose`), and in no menu of a clip
+                keys::Chosen::Unkeyed(keys::Unkeyed::About) => None,
             });
         }
 
@@ -4591,6 +4597,10 @@ pub(super) mod tests {
         ui.panel = None;
         std::thread::sleep(Duration::from_millis(350));
         drive(&mut ui, &click(mark, 16.0));
+        assert_eq!(page(&ui), Some((panel::Which::Settings, panel::ABOUT)));
+        // and "about eyepiece" in the mac's own menu, with no clip up
+        ui.panel = None;
+        ui.choose(keys::Unkeyed::About);
         assert_eq!(page(&ui), Some((panel::Which::Settings, panel::ABOUT)));
     }
 

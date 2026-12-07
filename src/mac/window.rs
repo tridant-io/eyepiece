@@ -624,17 +624,26 @@ fn menu_bar(mtm: MainThreadMarker, delegate: &Delegate) -> Retained<NSMenu> {
         item.setKeyEquivalentModifierMask(mask);
         item
     };
-    // the program's: appkit titles it with the program's name
+    let target: &AnyObject = delegate.as_ref();
+    let (mut rows, mut sliders) = (Vec::new(), Vec::new());
+    // the program's: appkit titles it with the program's name. about and settings first, as a mac's programs have
+    // them (the owner's ask, 2026-12-06)
     let own = NSMenu::new(mtm);
     let command = NSEventModifierFlags::Command;
+    for (name, does, shown) in [("about eyepiece", Chosen::Unkeyed(keys::Unkeyed::About), (String::new(), NSEventModifierFlags::empty())), ("settings…", Chosen::Key(keys::SETTINGS.0, keys::SETTINGS.1), equivalent(keys::SETTINGS.0, keys::SETTINGS.1))] {
+        let row = item(name, sel!(menuPicked:), shown);
+        unsafe { row.setTarget(Some(target)) };
+        row.setTag(rows.len() as isize);
+        rows.push(does);
+        own.addItem(&row);
+        own.addItem(&NSMenuItem::separatorItem(mtm));
+    }
     own.addItem(&item("hide eyepiece", sel!(hide:), ("h".into(), command)));
     own.addItem(&item("hide others", sel!(hideOtherApplications:), ("h".into(), command | NSEventModifierFlags::Option)));
     own.addItem(&item("show all", sel!(unhideAllApplications:), (String::new(), NSEventModifierFlags::empty())));
     own.addItem(&NSMenuItem::separatorItem(mtm));
     own.addItem(&item("quit eyepiece", sel!(terminate:), ("q".into(), command)));
     add(own);
-    let target: &AnyObject = delegate.as_ref();
-    let (mut rows, mut sliders) = (Vec::new(), Vec::new());
     for (section, chosen) in keys::bar() {
         let menu = NSMenu::initWithTitle(mtm.alloc(), &NSString::from_str(section));
         for row in chosen {
