@@ -29,3 +29,4 @@ use the terms in `GLOSSARY.md` and read the ADRs in `docs/adr/` for the area you
 - commits: `type: details`, lowercase, one line. types: fix, feat, chore, docs, refactor, test, release.
 - every release brings the readme up to date and retakes its screenshots (`scripts\shots.ps1`), before or in the release commit (the owner, 2026-11-26).
 - a phase is done when its build is installed and checked on the owner's machine, not when it passes here.
+- every new build that leaves this machine (installed on the owner's, run on the mac for him, or released) carries a version of its own: bump `version` in `Cargo.toml` once for each batch of changes, before its first build, and never hand out two different builds under one number (the owner, 2026-12-06).
