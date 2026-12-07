@@ -684,6 +684,8 @@ Set-Content -LiteralPath $settings -Value 'mute = on', 'play_on_open = off', 'pi
 # the metadata panel stands left of it, and where the panel stands dragged 200 left and 60 down by its header
 $bars = @(-66, -36, -44, -18); $mute = @(-102, -41, -72, -13); $full = @(-38, -41, -8, -13)
 $panel = @(-248, 80, -12, 250); $beside = @(-620, 80, -270, 140); $dragged = @(-448, 140, -212, 310)
+# the panel but for its left edge, where the shadow of the metadata panel beside it falls
+$within = @(-208, 80, -12, 250)
 Start-Player (Join-Path $media 'tone48_stereo.mov')
 Assert-Frame 'a clip with sound is open, for its meters' 0 24
 $mid = Get-Middle; Move-Pointer $mid[0] $mid[1]; Start-Sleep -Milliseconds 500
@@ -702,20 +704,20 @@ Confirm-That 'the meters'' panel pinned is kept' ((Get-Content -LiteralPath $set
 Start-Player (Join-Path $media 'tone48_stereo.mov')
 Assert-Frame 'the clip opens again' 0 24
 Move-Pointer $mid[0] $mid[1]; Start-Sleep -Milliseconds 1500
-$up = Get-Pixels @panel
+$up = Get-Pixels @panel; $upWithin = Get-Pixels @within
 Confirm-That 'kept, the panel is up at once' ((Get-Changed $before $up) -gt (Get-Area 5000)) "$(Get-Changed $before $up) pixels changed there"
 $asShown = Join-Path $meterShots 'tone48_stereo.f000000.view.png'
 Send-Key 0x53 1 1
 Confirm-That 'a view saved as shown with the panel up' (Wait-File $asShown) "no $asShown"
 $left = Get-Pixels @beside
 Send-Key 0x49; Start-Sleep -Milliseconds 400
-Confirm-That 'I pins the metadata panel to the meters'' left, and the meters'' panel stays as it was' (((Get-Changed $left (Get-Pixels @beside)) -gt (Get-Area 2000)) -and ((Get-Changed $up (Get-Pixels @panel)) -eq 0)) "beside it $(Get-Changed $left (Get-Pixels @beside)) changed, in it $(Get-Changed $up (Get-Pixels @panel))"
+Confirm-That 'I pins the metadata panel to the meters'' left, and the meters'' panel stays as it was' (((Get-Changed $left (Get-Pixels @beside)) -gt (Get-Area 2000)) -and ((Get-Changed $upWithin (Get-Pixels @within)) -eq 0)) "beside it $(Get-Changed $left (Get-Pixels @beside)) changed, in it $(Get-Changed $upWithin (Get-Pixels @within))"
 Send-Key 0x49; Start-Sleep -Milliseconds 400
 Drag-On -210 90 -410 150; Move-Pointer $mid[0] $mid[1]
 $put = Get-Pixels @dragged
 Confirm-That 'a drag on the panel''s header moves it' ((Get-Changed $there $put) -gt (Get-Area 5000)) "$(Get-Changed $there $put) pixels changed where it was put"
 Stop-Player
-Confirm-That 'where the panel was put is kept' ((Get-Content -LiteralPath $settings) -match '^meters_place = \d') "settings: $((Get-Content -LiteralPath $settings | Select-String 'place') -join ', ')"
+Confirm-That 'where the panel was put is kept' ([bool]((Get-Content -LiteralPath $settings) -match '^meters_place = \d')) "settings: $((Get-Content -LiteralPath $settings | Select-String 'place') -join ', ')"
 Start-Player (Join-Path $media 'tone48_stereo.mov')
 Assert-Frame 'the clip opens a third time' 0 24
 Move-Pointer $mid[0] $mid[1]; Start-Sleep -Milliseconds 1500
