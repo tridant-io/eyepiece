@@ -39,6 +39,9 @@ pub struct Clip {
     /// how the file asks the picture to be turned for the screen, as a phone held upright tags the picture it stores
     /// on its side. what the user turns comes on top of it (`Look::then`)
     pub turn: Look,
+    /// the file has sound in it: beside its picture, or the whole of a sound file. the header says so, and nothing
+    /// of the sound is read for it
+    pub has_sound: bool,
 }
 
 /// where a clip's frame rate comes from, as the bar, the title and the metadata panel say it
@@ -422,7 +425,7 @@ impl Clip {
             }
         };
         let clock = clock(&timeline, meta::timecode_tag(&input, video.index).map(|text| (text, input.timecode_base())));
-        Ok(Clip { name, width: video.width, height: video.height, codec, timeline, lane, first_frame: 0, missing: Vec::new(), rate_from: RateFrom::File, own_rate: None, clock, turn: turn(&input, &video) })
+        Ok(Clip { name, width: video.width, height: video.height, codec, timeline, lane, first_frame: 0, missing: Vec::new(), rate_from: RateFrom::File, own_rate: None, clock, turn: turn(&input, &video), has_sound: input.first_audio().is_some() })
     }
 
     /// a still, or the numbered run of stills it is a frame of, opened on its frame. the file's own picture gives the
@@ -438,7 +441,7 @@ impl Clip {
         let timeline = Timeline::even((den, num), run.frames, 1);
         let lane = SeqLane::open(run.missing.clone(), (run.at, image), run.path_of)?;
         let clock = clock(&timeline, None);
-        Ok(Clip { name: run.name, width, height, codec, timeline, lane: Lane::Stills(lane), first_frame: run.at, missing: run.missing, rate_from, own_rate: rate, clock, turn: Look::default() })
+        Ok(Clip { name: run.name, width, height, codec, timeline, lane: Lane::Stills(lane), first_frame: run.at, missing: run.missing, rate_from, own_rate: rate, clock, turn: Look::default(), has_sound: false })
     }
 
     /// a file with sound and no picture (or only a cover's), as a clip with no picture counted in frames at `assumed`:
@@ -462,7 +465,7 @@ impl Clip {
         let sound = Sound { sample_rate: audio.sample_rate as u32, channels: audio.channels as u16, length, exact: stated.is_some() };
         let timeline = Timeline::even((assumed.1, assumed.0), sound.frames(assumed), 1);
         let clock = clock(&timeline, None);
-        Ok(Clip { name: file_name(path), width: 0, height: 0, codec, timeline, lane: Lane::Sound(sound), first_frame: 0, missing: Vec::new(), rate_from: RateFrom::Assumed, own_rate: None, clock, turn: Look::default() })
+        Ok(Clip { name: file_name(path), width: 0, height: 0, codec, timeline, lane: Lane::Sound(sound), first_frame: 0, missing: Vec::new(), rate_from: RateFrom::Assumed, own_rate: None, clock, turn: Look::default(), has_sound: true })
     }
 
     /// an image sequence or a sound at another rate, which `from` says where it came from: a sequence's frames stay
@@ -1085,6 +1088,15 @@ mod tests {
         for name in ["h264_64.mp4", "tone48_stereo.mov", "tone48_stereo.mkv"] {
             let c = Clip::open(&media(name)).unwrap();
             assert!(!c.is_sound() && c.sound().is_none() && c.width == 64, "{name}");
+        }
+    }
+
+    /// a clip says whether its file has sound in it, from the header alone: a card in the browser marks a video
+    /// that has (the owner, 2026-12-07)
+    #[test]
+    fn a_clip_says_whether_its_file_has_sound() {
+        for (name, sound) in [("av_tc_64.mov", true), ("h264_64.mp4", false), ("hap_64.mov", false), ("still_8bit.png", false), ("tone48_stereo.mov", true)] {
+            assert_eq!(Clip::open(&media(name)).unwrap_or_else(|e| panic!("{e}")).has_sound, sound, "{name}");
         }
     }
 

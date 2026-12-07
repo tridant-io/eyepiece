@@ -337,6 +337,9 @@ mod tests {
         fn rate(&self) -> f64 {
             1.0
         }
+        fn sound(&self) -> bool {
+            false
+        }
         fn keys(&self) -> Option<Vec<usize>> {
             self.long.then(|| (0..self.frames).step_by(4).collect())
         }

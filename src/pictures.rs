@@ -103,6 +103,10 @@ impl Reader for Open<'_> {
         self.view.clip.timeline.fps()
     }
 
+    fn sound(&self) -> bool {
+        self.view.clip.has_sound
+    }
+
     fn keys(&self) -> Option<Vec<usize>> {
         match &self.view.clip.lane {
             Lane::Video(video) if !video.alone => Some(video.keys()),

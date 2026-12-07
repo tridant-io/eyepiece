@@ -23,6 +23,8 @@ pub struct Previews {
     pub frames: Vec<usize>,
     /// the pictures one after another: width * height * 3 bytes each
     pub pixels: Vec<u8>,
+    /// the clip's file has sound beside its picture: a card says so without the file being opened again
+    pub sound: bool,
 }
 
 /// what names a clip's previews: its path, size and modified time. a changed file has another key.
@@ -48,9 +50,10 @@ pub fn set_limit(bytes: u64) {
 const PLACE: [&str; 3] = ["eyepiece", "cache", "previews"];
 const MAGIC: [u8; 8] = *b"EYEPPREV";
 // 2: a clip whose file asks to be turned is pictured upright, which the pictures kept before were not
-const VERSION: u32 = 2;
-/// magic, version, width, height, clip frames, picture count, packed length, checksum
-const HEAD: usize = 44;
+// 3: whether the clip has sound is kept with its pictures
+const VERSION: u32 = 3;
+/// magic, version, width, height, clip frames, picture count, packed length, checksum, sound
+const HEAD: usize = 48;
 // far more than a card shows, so a file that claims more is damaged or not ours
 const MAX_FRAMES: usize = 64;
 const MAX_WIDTH: u32 = 640;
@@ -292,7 +295,7 @@ fn checksum(bytes: &[u8]) -> u64 {
 /// a cache file: the head, the frame numbers, then the pixels packed with snappy. numbers are little endian
 fn encode(previews: &Previews) -> io::Result<Vec<u8>> {
     let packed = snap::raw::Encoder::new().compress_vec(&previews.pixels).map_err(io::Error::other)?;
-    let head: [&[u8]; 8] = [
+    let head: [&[u8]; 9] = [
         &MAGIC,
         &VERSION.to_le_bytes(),
         &previews.width.to_le_bytes(),
@@ -301,6 +304,7 @@ fn encode(previews: &Previews) -> io::Result<Vec<u8>> {
         &(previews.frames.len() as u32).to_le_bytes(),
         &(packed.len() as u32).to_le_bytes(),
         &checksum(&previews.pixels).to_le_bytes(),
+        &(previews.sound as u32).to_le_bytes(),
     ];
     let mut out = head.concat();
     for &f in &previews.frames {
@@ -335,7 +339,12 @@ fn read(file: &mut File) -> Option<Previews> {
     let mut pixels = vec![0; len];
     snap::raw::Decoder::new().decompress(packed, &mut pixels).ok()?;
     let frames = frames.as_chunks::<8>().0.iter().map(|&f| usize::try_from(u64::from_le_bytes(f)).ok()).collect::<Option<_>>()?;
-    let previews = Previews { width, height, clip_frames: usize::try_from(u64_at(20)).ok()?, frames, pixels };
+    let sound = match u32_at(44) {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    let previews = Previews { width, height, clip_frames: usize::try_from(u64_at(20)).ok()?, frames, pixels, sound };
     (checksum(&previews.pixels) == u64_at(36) && whole(&previews)).then_some(previews)
 }
 
@@ -365,7 +374,7 @@ mod tests {
 
     fn previews(width: u32, height: u32, count: usize, mut fill: impl FnMut() -> u8) -> Previews {
         let pixels = (0..width as usize * height as usize * 3 * count).map(|_| fill()).collect();
-        Previews { width, height, clip_frames: 1000, frames: (0..count).map(|i| i * 40).collect(), pixels }
+        Previews { width, height, clip_frames: 1000, frames: (0..count).map(|i| i * 40).collect(), pixels, sound: false }
     }
 
     /// bytes from a seed that snappy cannot pack (xorshift)
@@ -402,6 +411,10 @@ mod tests {
         assert!(cache.get(&k).is_none());
         cache.put(&k, &s).unwrap();
         assert!(cache.get(&k).unwrap() == s);
+        // that the clip has sound is kept with its pictures
+        let with_sound = Previews { sound: true, ..previews(64, 36, 24, noise(1)) };
+        cache.put(&k, &with_sound).unwrap();
+        assert!(cache.get(&k).unwrap() == with_sound && with_sound != s);
         // one file, and no temporary one left
         assert_eq!(names(&dir), [format!("{:032x}.previews", k.0)]);
         tidy(&dir);
@@ -464,6 +477,7 @@ mod tests {
             ("a packed length that lies", set(32, &(good.len() as u32).to_le_bytes())),
             ("a huge packed length", set(32, &u32::MAX.to_le_bytes())),
             ("checksum", set(36, &0u64.to_le_bytes())),
+            ("a sound that is neither", set(44, &2u32.to_le_bytes())),
             ("a flipped pixel", flipped),
         ];
         for (what, bytes) in damaged {

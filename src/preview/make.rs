@@ -25,6 +25,8 @@ pub trait Reader {
     fn frames(&self) -> usize;
     fn size(&self) -> (u32, u32);
     fn rate(&self) -> f64;
+    /// its file has sound beside its picture
+    fn sound(&self) -> bool;
     /// the frames decoding can start at, in order, as far as they are known. None when every frame can be read
     /// without decoding the ones before it
     fn keys(&self) -> Option<Vec<usize>>;
@@ -53,6 +55,9 @@ pub struct Got {
     pub height: u32,
     /// the frame each is of, and its pixels: red, green and blue, a byte each
     pub pictures: Vec<(usize, Vec<u8>)>,
+    /// the file has sound beside its picture. false is also what is said of a file not opened and of a sound file,
+    /// whose card is its sound
+    pub sound: bool,
     /// nothing more is coming for what was asked: it is here, or cannot be made
     pub done: bool,
 }
@@ -203,11 +208,11 @@ pub fn serve<R: Reader>(wants: Receiver<Vec<Want>>, got: Sender<Got>, cache: Opt
 
 /// one file's pictures. true when what was wanted was answered in full, false when it was left part way.
 fn make<R: Reader>(want: &Want, cache: Option<&Cache>, got: &Sender<Got>, playing: &AtomicBool, open: &mut impl FnMut(&Path) -> Option<R>, wanted: &mut impl FnMut() -> bool) -> bool {
-    let answer = |clip_frames: usize, (width, height): (u32, u32), pictures: Vec<(usize, Vec<u8>)>, done: bool| {
-        let _ = got.send(Got { want: want.clone(), clip_frames, width, height, pictures, done });
+    let answer = |clip_frames: usize, (width, height): (u32, u32), sound: bool, pictures: Vec<(usize, Vec<u8>)>, done: bool| {
+        let _ = got.send(Got { want: want.clone(), clip_frames, width, height, pictures, sound, done });
     };
     if !want.asked && browse::volume_of(&want.path) == Volume::Network {
-        answer(0, (0, 0), Vec::new(), true);
+        answer(0, (0, 0), false, Vec::new(), true);
         return true;
     }
     // behind everything else: it waits while a clip plays, for as long as the pictures are still wanted
@@ -225,7 +230,7 @@ fn make<R: Reader>(want: &Want, cache: Option<&Cache>, got: &Sender<Got>, playin
         have = previews.frames.iter().copied().zip(previews.pixels.chunks_exact(each).map(<[u8]>::to_vec)).collect();
         let shape = (previews.clip_frames, (previews.width, previews.height));
         let full = if want.all { frames(shape.0).iter().all(|f| have.contains_key(f)) } else { !have.is_empty() };
-        answer(shape.0, shape.1, have.iter().map(|(frame, picture)| (*frame, picture.clone())).collect(), full);
+        answer(shape.0, shape.1, previews.sound, have.iter().map(|(frame, picture)| (*frame, picture.clone())).collect(), full);
         if full {
             return true;
         }
@@ -249,21 +254,21 @@ fn make<R: Reader>(want: &Want, cache: Option<&Cache>, got: &Sender<Got>, playin
         }
         if let Some((small, picture)) = card {
             if let Some(cache) = cache {
-                let previews = Previews { width: small.0, height: small.1, clip_frames: 1, frames: vec![0], pixels: picture.clone() };
+                let previews = Previews { width: small.0, height: small.1, clip_frames: 1, frames: vec![0], pixels: picture.clone(), sound: false };
                 if let Err(why) = cache.put(&key, &previews) {
                     eprintln!("eyepiece: the pictures' cache: {why}");
                 }
             }
-            answer(1, small, vec![(0, picture)], false);
+            answer(1, small, false, vec![(0, picture)], false);
         }
-        answer(1, BOX, Vec::new(), true);
+        answer(1, BOX, false, Vec::new(), true);
         return true;
     }
     let Some(mut reader) = open(&want.path) else {
-        answer(0, (0, 0), Vec::new(), true);
+        answer(0, (0, 0), false, Vec::new(), true);
         return true;
     };
-    let (clip_frames, clip) = (reader.frames(), reader.size());
+    let (clip_frames, clip, sound) = (reader.frames(), reader.size(), reader.sound());
     let small = size(clip.0, clip.1);
     // what the cache held is of another shape than the clip has now: it is made again
     if kept.is_some_and(|shape| shape != (clip_frames, small)) {
@@ -285,20 +290,20 @@ fn make<R: Reader>(want: &Want, cache: Option<&Cache>, got: &Sender<Got>, playin
             break;
         }
         let Some((_, picture)) = self::small(&mut reader, frame) else { continue };
-        answer(clip_frames, small, vec![(frame, picture.clone())], false);
+        answer(clip_frames, small, sound, vec![(frame, picture.clone())], false);
         have.insert(frame, picture);
         made = true;
     }
     drop(reader);
     if let Some(cache) = cache.filter(|_| made) {
-        let previews = Previews { width: small.0, height: small.1, clip_frames, frames: have.keys().copied().collect(), pixels: have.values().flatten().copied().collect() };
+        let previews = Previews { width: small.0, height: small.1, clip_frames, frames: have.keys().copied().collect(), pixels: have.values().flatten().copied().collect(), sound };
         // an error here can also mean the pictures are stored and no room was made: either way the card has them
         if let Err(why) = cache.put(&key, &previews) {
             eprintln!("eyepiece: the pictures' cache: {why}");
         }
     }
     if !left {
-        answer(clip_frames, small, Vec::new(), true);
+        answer(clip_frames, small, sound, Vec::new(), true);
     }
     !left
 }
@@ -356,6 +361,9 @@ mod tests {
         fn rate(&self) -> f64 {
             60.0
         }
+        fn sound(&self) -> bool {
+            true
+        }
         fn keys(&self) -> Option<Vec<usize>> {
             None
         }
@@ -374,7 +382,8 @@ mod tests {
             assert!(got.want.path == path && got.want.all == all);
             seen.extend(got.pictures.iter().map(|(frame, picture)| (*frame, picture[0])));
             if got.done {
-                assert_eq!((got.clip_frames, got.width, got.height), (10, 8, 4));
+                // with sound, as the clip says: from the clip opened, and from the cache when it is not
+                assert_eq!((got.clip_frames, got.width, got.height, got.sound), (10, 8, 4, true));
                 return seen;
             }
         }

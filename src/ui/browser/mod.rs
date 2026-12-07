@@ -612,6 +612,8 @@ struct Card {
     /// the poster has been answered for, and all of the previews: they are here, or not to be had
     poster: bool,
     all: bool,
+    /// the file has sound beside its picture, which the card marks: known once a picture of it has come
+    sound: bool,
 }
 
 impl Card {
@@ -831,9 +833,9 @@ impl State {
     fn take_pictures(&mut self, ctx: &egui::Context) {
         while let Some(got) = self.pictures.as_ref().and_then(Pictures::take) {
             let stamp = (got.want.size, got.want.modified);
-            let card = self.cards.entry(got.want.path.clone()).or_insert_with(|| Card { stamp, clip_frames: 0, pictures: Vec::new(), poster: false, all: false });
+            let card = self.cards.entry(got.want.path.clone()).or_insert_with(|| Card { stamp, clip_frames: 0, pictures: Vec::new(), poster: false, all: false, sound: false });
             if card.stamp != stamp {
-                *card = Card { stamp, clip_frames: 0, pictures: Vec::new(), poster: false, all: false };
+                *card = Card { stamp, clip_frames: 0, pictures: Vec::new(), poster: false, all: false, sound: false };
             }
             for (frame, pixels) in got.pictures {
                 card.clip_frames = got.clip_frames;
@@ -844,6 +846,7 @@ impl State {
                     Err(at) => card.pictures.insert(at, (frame, texture)),
                 }
             }
+            card.sound |= got.sound;
             card.poster |= got.done;
             card.all |= got.done && got.want.all;
         }
@@ -2320,6 +2323,13 @@ fn draw_card(painter: &Painter, area: Rect, thumb: f32, entry: &Entry, outline: 
             painter.galley(Pos2::new(mark.center().x - galley.size().x / 2.0, top_of(painter, &galley, mark.center().y)), galley, color);
             right = mark.left() - 3.0;
         }
+    }
+    // a video with sound in it says so at the foot of its picture, across from where a scrub counts its frames (the
+    // owner, 2026-12-07). no mark is no word either way: a file not yet opened for a picture is not known
+    if pictures.is_some_and(|c| c.sound) {
+        let mark = Rect::from_min_size(Pos2::new(picture.right() - 4.0 - 20.0, picture.bottom() - 4.0 - 16.0), Vec2::new(20.0, 16.0));
+        painter.rect_filled(mark, 0.0, BADGE_BACK);
+        icons::draw_sized(painter, mark.center(), 12.0, Icon::Sound, BADGE);
     }
     let name = cut_middle(painter, &entry.name, font(MONO_MEDIUM, 11.5), FG, area.width());
     painter.galley(Pos2::new(area.left(), top_of(painter, &name, picture.bottom() + 6.0 + NAME / 2.0)), name, FG);
