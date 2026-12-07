@@ -210,18 +210,20 @@ impl Mini {
         }
     }
 
-    /// the file stops and is let go: its sound goes off the speaker, and the reader closes it
+    /// the file stops and is let go: the reader closes it, and its sound goes on a thread of its own, since letting
+    /// it go waits for its decoder to finish what it is on
     fn stop(&mut self) {
-        if self.now.take().is_some() {
+        if let Some(p) = self.now.take() {
             self.ask(Ask::Close);
+            std::thread::spawn(move || drop(p));
         }
         self.picture = None;
     }
 
-    /// what the browser shows of it
+    /// what the browser shows of it: from the click on, while the file is still opening too
     pub fn shown(&self, now: Instant) -> Option<Shown> {
         let p = self.now.as_ref()?;
-        let length = p.open.as_ref()?.length.filter(|length| *length > 0.0);
+        let length = p.open.as_ref().and_then(|open| open.length).filter(|length| *length > 0.0);
         Some(Shown { path: p.path.clone(), playing: p.playing, place: length.map(|length| (p.place(now) / length).clamp(0.0, 1.0) as f32) })
     }
 
@@ -312,7 +314,8 @@ mod tests {
         let clip = PathBuf::from("clip.mov");
         let t = Instant::now();
         mini.update(Some(&clip), true, &mut speaker, t);
-        assert!(mini.playing());
+        // it plays from the click, before the file is open: the glyph goes, and a second click pauses
+        assert_eq!(mini.shown(t), Some(Shown { path: clip.clone(), playing: true, place: None }));
         settle(&mut mini, Some(&clip), &mut speaker, t);
         // the clock starts when the file is open: its first frame, and the place at the start
         let (size, first) = mini.take_picture().expect("the first frame");
