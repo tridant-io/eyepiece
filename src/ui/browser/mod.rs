@@ -2044,8 +2044,10 @@ impl State {
                 self.mini_click = true;
                 ui.ctx().request_repaint();
             }
+            // how far along it is: a thin line along the picture's foot, filled from the left, not the upright
+            // line a card's scrub has (the owner, 2026-12-07)
             if let Some(place) = mini.and_then(|mini| mini.place) {
-                place_line(&painter, picture, place);
+                painter.rect_filled(Rect::from_min_max(Pos2::new(picture.left(), picture.bottom() - PLAYED), Pos2::new(picture.left() + place * picture.width(), picture.bottom())), 0.0, Color32::WHITE);
             }
             let playing = mini.is_some_and(|mini| mini.playing);
             if !playing || response.hovered() {
@@ -2345,7 +2347,10 @@ fn draw_picture(painter: &Painter, rect: Rect, picture: &egui::TextureHandle) {
     painter.image(picture.id(), fitted, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
 }
 
-/// a place in a file (0 to 1) across its picture: a white line 1 px wide, as a card's scrub and the mini player draw it
+/// how thick the line along the foot of the mini player's picture is
+const PLAYED: f32 = 2.0;
+
+/// a place in a file (0 to 1) across its picture: a white line 1 px wide, as a card's scrub draws it
 fn place_line(painter: &Painter, picture: Rect, at: f32) {
     let x = picture.left() + at * (picture.width() - 1.0);
     painter.rect_filled(Rect::from_min_max(Pos2::new(x, picture.top()), Pos2::new(x + 1.0, picture.bottom())), 0.0, Color32::WHITE);
@@ -4027,13 +4032,13 @@ mod tests {
             assert_eq!(real.browser.take_mini_click(), plays, "{name}: the click");
             assert!(!real.browser.take_mini_click(), "{name}: a click is taken once");
         }
-        // playing halfway through, the line stands halfway across the picture
+        // playing halfway through, the line along the picture's foot reaches halfway across it
         real.press("shot.mov", false, false);
         real.browser.set_mini(Some(Shown { path: top.join("shot.mov"), playing: true, place: Some(0.5) }), None);
         let out = real.pass(Vec::new());
         let rect = picture(&mut real);
-        let lines: Vec<Rect> = out.shapes.iter().filter_map(|s| if let egui::Shape::Rect(r) = &s.shape { Some(r) } else { None }).filter(|r| r.fill == Color32::WHITE && r.rect.width() == 1.0).map(|r| r.rect).collect();
-        assert_eq!(lines, [Rect::from_min_max(Pos2::new(rect.left() + 0.5 * (rect.width() - 1.0), rect.top()), Pos2::new(rect.left() + 0.5 * (rect.width() - 1.0) + 1.0, rect.bottom()))]);
+        let lines: Vec<Rect> = out.shapes.iter().filter_map(|s| if let egui::Shape::Rect(r) = &s.shape { Some(r) } else { None }).filter(|r| r.fill == Color32::WHITE && r.rect.height() == PLAYED).map(|r| r.rect).collect();
+        assert_eq!(lines, [Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - PLAYED), Pos2::new(rect.left() + 0.5 * rect.width(), rect.bottom()))]);
         real.browser.away();
         assert!(real.browser.mini_on().is_none() && !real.browser.take_mini_click());
     }
