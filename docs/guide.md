@@ -196,13 +196,14 @@ a folder's clips, played in name order in one tab. press **open folder** in the 
 - **the sidebar** lists places, volumes and recent folders.
 - **columns** lead to the folder. its videos, sequences, images and sound files are **cards**: move the pointer across a video's or a sequence's to scrub its preview, with its frame number, and rest on a sound file's to hear it. an image has no frames, and its card does not scrub. a video with sound in it has a small speaker at the foot of its picture, once the picture is there. the count over them names each kind: "3 videos · 1 sequence · 12 images". a path deeper than fits scrolls: each step along it slides the columns there, and the scrollbar under them, dragged or under the wheel, goes back up the path. a click on a folder back up the path leaves the columns under the pointer, and a moment later they slide along to fill the room it left.
 - drag the edge of the sidebar, of a column or of the metadata column to resize it; a double click puts it back. cards are one size, 160 wide, whatever is selected: as many go across as fit, and a selection that moves the edges never resizes them. the cards give the room, down to 72 wide, and only a main area narrower than a card makes them narrower. while not all the columns fit, the cards have an edge of their own just inside their left: drag it right for narrower cards and more columns.
+- **the metadata column** shows the selected card's picture and its facts. click the picture of a video or a sound file to play it there from the start, with its sound and a white line at the place, and again to pause: it stops at its end, when another card is selected or when the browser goes, and while it plays no card is heard.
 - the keys act in one column or in the cards, as in finder's column view. what is selected there is lit; the folders on the way are dim.
 - **the address** shows the path. press it, or **ctrl+L**, to type one.
 - the two icons at its right **sort** the folder by name, size, date modified or created (and on a mac, date added), either way, folders first; and switch between **list**, **gallery** and both.
 - **shift+click** or **ctrl+click** picks several videos to play as a played folder.
 - **shift+click** or **ctrl+click** on folders in a column picks several of them: the cards then show the videos of them all, folder after folder, and **open folder** plays them as one played folder. a plain click goes back to one folder. in the list view, which has no cards, the folders only light up.
 - **right-click** a folder, a video or the empty area for what can be done with it: open in this tab or a new one, play, reveal, copy path, read metadata on a network volume, and more.
-- **network folders are look-only:** names, sizes and dates, until you open a file or press **make previews**.
+- **network folders are look-only:** names, sizes and dates, until you open a file, play it in the metadata column, or press **make previews**.
 - previews are cached in the system's cache folder, never near your media.
 
 ---
