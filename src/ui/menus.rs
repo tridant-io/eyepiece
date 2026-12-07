@@ -1,7 +1,7 @@
 //! the menus that open over the bar, laid out as the design has them.
 
 use super::widgets::{self, ROW};
-use super::{cut_middle, font, text_top, Action, Extras, Facts, FolderList, Menu, Model, Shot, ACCENT, AMBER, DIM, FG, HOVER, MONO, MONO_MEDIUM, SANS};
+use super::{cut_middle, font, text_top, Action, Extras, Facts, FolderList, Menu, Model, Now, Shot, ACCENT, AMBER, DIM, FG, HOVER, MONO, MONO_MEDIUM, SANS};
 use crate::event::{Key, Mods};
 use crate::media::clip::{self, RateFrom};
 use crate::save::BIN;
@@ -14,6 +14,8 @@ const WIDTH: f32 = 268.0;
 const SHOT_WIDTH: f32 = 308.0;
 const TRIM_WIDTH: f32 = 308.0;
 const FACTS_WIDTH: f32 = 372.0;
+/// the meters' panel stands beside the metadata panel: in the smallest window, 640, the two fill it
+const METERS_WIDTH: f32 = 240.0;
 const LIST_WIDTH: f32 = 456.0;
 /// the ends of the speed slider (the transport holds speed to the same)
 const SLOWEST: f64 = 0.1;
@@ -130,6 +132,17 @@ pub fn facts(ui: &mut egui::Ui, corner: Pos2, pivot: Align2, alpha: f32, room: f
                 });
             }
         }
+    })
+}
+
+/// the meters' panel (the owner's ask, 2026-12-06), with its right top corner on `corner`: the spectrum and the master
+/// meters of what plays, as a sound tab shows them. returns where it was drawn.
+pub fn meters(ui: &mut egui::Ui, corner: Pos2, now: &Now) -> Rect {
+    widgets::menu(ui, "meters", corner, Align2::RIGHT_TOP, METERS_WIDTH, 1.0, |ui| {
+        ui.spacing_mut().item_spacing.y = 9.0;
+        widgets::heading(ui, "sound", &[]);
+        let body = widgets::row(ui, 128.0);
+        super::sound::panel(ui.painter(), body, now);
     })
 }
 

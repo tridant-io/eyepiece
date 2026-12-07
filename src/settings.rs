@@ -41,7 +41,8 @@ pub struct Settings {
     /// 0 to 1
     pub volume: f32,
     pub mute: bool,
-    /// the master meters over a video with sound (the switch on the bar); a sound file always has them (adr 0012)
+    /// the meters' panel is pinned over a video with sound (the meters on the bar); a sound file always shows the
+    /// spectrum and meters (adr 0012)
     pub meters: bool,
     /// the controls are pinned up (the pin on the bar)
     pub pin_controls: bool,

@@ -343,10 +343,10 @@ pub struct Model<'a> {
     pub sound: bool,
     pub volume: f32,
     pub muted: bool,
-    /// the master meters' switch on the bar is on: they stand over a video with sound
+    /// the meters' panel is pinned: the spectrum and the master meters stand over a video with sound
     pub meters: bool,
     /// what of the sound is drawn: a sound file's waveform (None for a video), and what plays now. None where none
-    /// of it shows
+    /// of it shows: a video with no sound
     pub heard: Option<(Option<Result<Wave<'a>, NoWave<'a>>>, Now<'a>)>,
     /// where screenshots go, as the menu names it
     pub shots_to: &'a str,
@@ -442,7 +442,7 @@ pub enum Action {
     OwnRange(usize, usize),
     /// this text to the clipboard
     Copy(String),
-    /// the master meters over a video with sound, on or off
+    /// pins the meters' panel over a video with sound, or lets it go
     Meters,
     /// how loud, 0 to 1; and mute, or sound again
     Volume(f32),
@@ -585,6 +585,8 @@ pub struct Ui {
     facts_left: Option<f64>,
     facts_rect: Rect,
     facts_button: Rect,
+    /// where the meters' panel was drawn, while it is up
+    meters_rect: Rect,
     /// where the mute button and its slider were drawn: the slider is out while the pointer is on either
     volume_rect: Rect,
     /// what a key just did, said at the lower left until then (the design's fig. 09); and what was up at the last
@@ -698,6 +700,7 @@ impl Ui {
             facts_left: None,
             facts_rect: Rect::NOTHING,
             facts_button: Rect::NOTHING,
+            meters_rect: Rect::NOTHING,
             volume_rect: Rect::NOTHING,
             flash: None,
             flash_seen: None,
@@ -1337,9 +1340,9 @@ impl Ui {
         }
         // a plain click on the picture plays or pauses: the owner's word (2026-11-24), in place of the design's show
         // and hide. not the click that closed a menu or took the table of keys away, nor the second of two whose
-        // first did, nor one on the metadata panel. the second click of a double click takes the first one back, so
-        // filling the display leaves play, and the frame of a clip that stood still, as they were
-        let on_facts = (self.facts_pinned || self.facts_up) && pointer.is_some_and(|p| self.facts_rect.contains(p));
+        // first did, nor one on the metadata panel or the meters'. the second click of a double click takes the first
+        // one back, so filling the display leaves play, and the frame of a clip that stood still, as they were
+        let on_facts = pointer.is_some_and(|p| ((self.facts_pinned || self.facts_up) && self.facts_rect.contains(p)) || self.meters_rect.contains(p));
         if picture.clicked() && !self.markup.on && !self.taken[1] && !(picture.double_clicked() && self.taken[0]) && !on_facts {
             actions.push(if picture.double_clicked() { Action::PlayAsBefore } else { Action::TogglePlay });
         }
@@ -1364,14 +1367,10 @@ impl Ui {
 
         Self::draw_guides(ui.painter(), model.guides, model.picture, model.shown_size, self.scale);
         // a sound file's picture keeps clear of the strip and the bar, so it does not move as they come and go
-        match &model.heard {
-            Some((Some(wave), now)) => {
-                let area = Rect::from_min_max(Pos2::new(full.left() + 16.0, full.top() + STRIP + 8.0), Pos2::new(full.right() - 16.0, full.bottom() - bar_height(model) - 8.0));
-                let at = if model.frames > 1 { model.frame as f32 / (model.frames - 1) as f32 } else { 0.0 };
-                sound::picture(ui.painter(), area, wave.clone(), at, now);
-            }
-            Some((None, now)) => sound::over_video(ui.painter(), Rect::from_min_max(full.min, Pos2::new(full.right(), full.bottom() - (bar_height(model) - 1.0) * alpha)), now),
-            None => {}
+        if let Some((Some(wave), now)) = &model.heard {
+            let area = Rect::from_min_max(Pos2::new(full.left() + 16.0, full.top() + STRIP + 8.0), Pos2::new(full.right() - 16.0, full.bottom() - bar_height(model) - 8.0));
+            let at = if model.frames > 1 { model.frame as f32 / (model.frames - 1) as f32 } else { 0.0 };
+            sound::picture(ui.painter(), area, wave.clone(), at, now);
         }
         self.markup.marks(ui, model, self.scale, screen.settings.pen_smoothing);
         // what states the view sits under the strip when it is up, as in the design: a fault across the top, then
@@ -1441,9 +1440,17 @@ impl Ui {
             self.markup.field(ui, full, actions);
             self.markup.mark_menu(ui, full, model, self.scale, actions);
         }
+        // the meters' panel, pinned over a video with sound: at the right under the chips, whether the controls are up
+        // or not. the metadata panel, pinned or up, keeps to its left: at the smallest window the two fill the width,
+        // where one under the other would not fit its height
+        self.meters_rect = match &model.heard {
+            Some((None, now)) if model.meters => menus::meters(ui, Pos2::new(full.right() - 10.0, top + 34.0), now),
+            _ => Rect::NOTHING,
+        };
+        let facts_right = if self.meters_rect.is_positive() { self.meters_rect.left() - 8.0 } else { full.right() - 10.0 };
         // the metadata panel, pinned: at the right under the chips, whether the controls are up or not
         if self.facts_pinned {
-            let corner = Pos2::new(full.right() - 10.0, top + 34.0);
+            let corner = Pos2::new(facts_right, top + 34.0);
             self.facts_rect = menus::facts(ui, corner, Align2::RIGHT_TOP, 1.0, full.bottom() - corner.y - 10.0 - (bar.height() + 7.0) * alpha, model, actions);
         }
         // the right-click menu, whether the controls are up or not, 8 in from the window's edges and, while a chip is
@@ -1490,7 +1497,7 @@ impl Ui {
         self.bar(ui, bar, model, now, actions);
         if self.facts_up && !self.facts_pinned {
             // as a menu: standing over its button
-            let corner = Pos2::new((self.facts_button.right() + 4.0).min(bar.right() - 8.0), bar.top() - 7.0);
+            let corner = Pos2::new((self.facts_button.right() + 4.0).min(bar.right() - 8.0).min(facts_right), bar.top() - 7.0);
             self.facts_rect = menus::facts(ui, corner, Align2::RIGHT_BOTTOM, alpha, corner.y - full.top() - 10.0, model, actions);
         }
         if let Some(menu) = self.menu {
@@ -2065,12 +2072,18 @@ impl Ui {
                     self.hint(&mute, keys::line(Key::M, keys::NONE));
                     self.volume_rect = rect;
                 }
+                // the meters: small bars of what plays, a channel each, with no scale (the owner's word, 2026-12-06).
+                // a click pins their panel, the spectrum and the meters in full
                 Slot::Meters => {
-                    let meters = icon_button(ui, rect, "meters", Icon::Meters, if model.meters { Lit::Active } else { Lit::No });
+                    let meters = button(ui, rect, "meters", if model.meters { Lit::Active } else { Lit::No });
+                    for (well, lit) in sound::small(rect, model.heard.as_ref().map_or(&[][..], |(_, now)| now.meters)) {
+                        painter.rect_filled(well, 0.0, TRACK);
+                        painter.rect_filled(lit, 0.0, FG);
+                    }
                     if meters.clicked() {
                         actions.push(Action::Meters);
                     }
-                    self.hint(&meters, Some((if model.meters { "hide the meters" } else { "show the meters" }.to_string(), String::new())));
+                    self.hint(&meters, Some((if model.meters { "hide the spectrum and meters" } else { "show the spectrum and meters" }.to_string(), String::new())));
                 }
                 Slot::Volume => {
                     if out >= 1.0 {
@@ -2585,7 +2598,7 @@ enum Slot {
     Mute,
     /// the volume slider, out of the mute button
     Volume,
-    /// the master meters over a video, on or off
+    /// a video's small meters, the button that pins their panel
     Meters,
     Shot,
     Info,
@@ -2595,12 +2608,12 @@ enum Slot {
 }
 
 /// the bar's row: where each of its buttons stands, where the readout may start, and where the buttons from the right
-/// leave off. from the left, the pin, the steps and play; from the right, fullscreen, sound with its slider out `out`
-/// (0 to 1), screenshot, metadata and the view, then the buttons that say what they are set to and the trim's. nothing
-/// runs into anything (the lead's rule, 2026-11-26): as far as the room asks, the readout goes, the loop shows its icon
-/// alone, the rate its number, the speed goes while it is 1× and the zoom shows its number; then the speed, the zoom
-/// and the loop go, in that order, then the meters' switch. the pin, the steps, the other icons, the rate and the
-/// trim's button always stay.
+/// leave off. from the left, the pin, the steps and play; from the right, fullscreen, a video's meters, sound with its
+/// slider out `out` (0 to 1), screenshot, metadata and the view, then the buttons that say what they are set to and the
+/// trim's. each has its size whatever it shows, and nothing runs into anything (the lead's rule, 2026-11-26): as far as
+/// the room asks, the readout goes, the loop shows its icon alone, the rate its number, the speed goes while it is 1×
+/// and the zoom shows its number; then the speed, the zoom and the loop go, in that order, then the meters. the pin,
+/// the steps, the other icons, the rate and the trim's button always stay.
 fn bar_row(painter: &egui::Painter, bar: Rect, model: &Model, out: f32) -> (Vec<(Slot, Rect)>, f32, f32) {
     let middle = row_middle(bar, timed(model));
     let narrow = bar.width() < NARROW;
@@ -2622,7 +2635,7 @@ fn bar_row(painter: &egui::Painter, bar: Rect, model: &Model, out: f32) -> (Vec<
     let readout_at = x + 8.0;
     let mut fixed = vec![(Slot::Full, icon)];
     if framed {
-        // a sound file always shows its meters: the switch is a video's
+        // a sound file's picture area is its meters in full: the small ones and their panel are a video's
         if model.sound && !model.sound_only {
             fixed.push((Slot::Meters, icon));
         }
@@ -2678,7 +2691,7 @@ fn bar_row(painter: &egui::Painter, bar: Rect, model: &Model, out: f32) -> (Vec<
         texts
     };
     let fits = |fixed: &[(Slot, (f32, f32))], texts: &Vec<(Menu, Arc<egui::Galley>)>| bar.right() - PAD - fixed.iter().map(|(_, (w, _))| w + GAP).sum::<f32>() - texts.iter().map(|(menu, galley)| wide(*menu, galley) + GAP).sum::<f32>() + GAP >= readout_at;
-    // the meters' switch is the one icon that gives way, last of all, when nothing else is left to
+    // the meters are the one button of a fixed size that gives way, last of all, when nothing else is left to
     if !fits(&fixed, &step(7)) {
         fixed.retain(|(slot, _)| !matches!(slot, Slot::Meters));
     }
@@ -2863,13 +2876,20 @@ enum Lit {
 
 /// a 30 x 28 button holding one icon.
 fn icon_button(ui: &egui::Ui, rect: Rect, name: &str, icon: Icon, lit: Lit) -> egui::Response {
+    let response = button(ui, rect, name, lit);
+    icons::draw(ui.painter(), rect, icon, FG);
+    response
+}
+
+/// a 30 x 28 button's ground: lit while pressed or what it is for is on, faint while the pointer is on it or its menu
+/// is open.
+fn button(ui: &egui::Ui, rect: Rect, name: &str, lit: Lit) -> egui::Response {
     let response = ui.interact(rect, ui.scope_id().with(name), Sense::click());
     if response.is_pointer_button_down_on() || lit == Lit::Active {
         ui.painter().rect_filled(rect, 3.0, PRESSED);
     } else if response.hovered() || lit == Lit::Open {
         ui.painter().rect_filled(rect, 3.0, HOVER);
     }
-    icons::draw(ui.painter(), rect, icon, FG);
     response
 }
 
@@ -3589,9 +3609,9 @@ pub(super) mod tests {
     }
 
     /// the bar never runs into itself (the lead's rule, 2026-11-26). with everything on (a sequence at 23.976 set, a
-    /// trim, loop analysis, 2×, sound with its slider out or in and its meters' switch), at the smallest window, 640, and narrower, no two of
+    /// trim, loop analysis, 2×, sound with its slider out or in and its meters), at the smallest window, 640, and narrower, no two of
     /// its buttons meet, each is on the bar, and none comes nearer the steps than where the readout starts. the pin,
-    /// the steps, the icons, the rate and the trim's button stay, and the meters' switch under 640 alone may go. at 640 the loop gives way to its icon and the zoom to its number, and no more; in
+    /// the steps, the icons, the rate and the trim's button stay, and the meters under 640 alone may go. at 640 the loop gives way to its icon and the zoom to its number, and no more; in
     /// a wide window nothing gives way
     #[test]
     fn the_bar_never_runs_into_itself() {
@@ -3617,7 +3637,7 @@ pub(super) mod tests {
                     let has = |menu: Menu| slots.iter().any(|(slot, _)| matches!(slot, Slot::Text(on, _) if *on == menu));
                     assert!(has(Menu::Rate) && has(Menu::Trim), "at {width}, slider {slider}: {:?}", said(&slots));
                     let meters = slots.iter().any(|(slot, _)| matches!(slot, Slot::Meters));
-                    assert!(meters || width < 640.0, "at {width}, slider {slider}: the meters' switch gave way");
+                    assert!(meters || width < 640.0, "at {width}, slider {slider}: the meters gave way");
                     assert_eq!(slots.iter().filter(|(slot, _)| !matches!(slot, Slot::Text(..))).count(), 10 + meters as usize + (slider > 0.0) as usize, "at {width}, slider {slider}");
                 }
             }
@@ -4737,6 +4757,92 @@ pub(super) mod tests {
         drive_on(&mut ui, &screen, &[(100.0, 200.0, None), (100.0, 200.0, None)]);
         assert!(!ui.text_selected(), "the panel unpinned lets go of its text");
         assert_eq!(copied(&mut ui), (Copied::Frame, None), "then the frame");
+    }
+
+    /// a video with sound, playing it at -6 dBFS
+    fn sounding() -> Model<'static> {
+        let mut level = crate::sound::Level::default();
+        level.now = -6.0;
+        let now = Now { bands: Box::leak(vec![level; 31].into_boxed_slice()), meters: Box::leak(vec![level; 2].into_boxed_slice()), clipped: &[false, false] };
+        Model { sound: true, muted: false, heard: Some((None, now)), ..model() }
+    }
+
+    /// the meters on the bar (the owner's ask, 2026-12-06) stand between the sound button and fullscreen, an icon's
+    /// size whatever the window or the volume's slider, and nothing else moves for them. a sound file has none: its
+    /// picture area shows them in full
+    #[test]
+    fn the_meters_stand_beside_the_sound_at_one_size() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(fonts());
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let model = sounding();
+            for width in [640.0, 1240.0] {
+                for slider in [0.0, 1.0] {
+                    let bar = Rect::from_min_max(Pos2::new(0.0, 360.0 - bar_height(&model)), Pos2::new(width, 360.0));
+                    let (slots, ..) = bar_row(ui.painter(), bar, &model, slider);
+                    let of = |want: fn(&Slot) -> bool| slots.iter().find(|(slot, _)| want(slot)).map(|(_, rect)| *rect).expect("on the bar");
+                    let (full, meters, mute) = (of(|s| matches!(s, Slot::Full)), of(|s| matches!(s, Slot::Meters)), of(|s| matches!(s, Slot::Mute)));
+                    assert_eq!(meters.size(), ICON_BUTTON, "at {width}, slider {slider}");
+                    assert_eq!((mute.right() + GAP, meters.right() + GAP), (meters.left(), full.left()), "at {width}, slider {slider}");
+                }
+            }
+            let bar = Rect::from_min_max(Pos2::new(0.0, 309.0), Pos2::new(640.0, 360.0));
+            let sound_file = Model { sound_only: true, ..sounding() };
+            assert!(!bar_row(ui.painter(), bar, &sound_file, 0.0).0.iter().any(|(slot, _)| matches!(slot, Slot::Meters)));
+        });
+        out.textures_delta.clear();
+    }
+
+    /// a press on the meters pins their panel, and a second lets it go (`Action::Meters`, which the setting keeps).
+    /// pinned, the panel stands at the right under the chips, clear of the bar in the smallest window; a click on it
+    /// asks for nothing. a video without the setting, and a sound file with it, have no panel
+    #[test]
+    fn the_meters_pin_their_panel_and_let_it_go() {
+        let mut ui = Ui::new((640, 360), 1.0, false, None, None);
+        // the meters are the second button from the right: 8 in, fullscreen's 30 and a gap of 2
+        let (x, y) = (640.0 - 8.0 - 30.0 - 2.0 - 15.0, 360.0 - 27.0);
+        assert_eq!(drive_with(&mut ui, sounding(), &click(x, y)), vec![Action::Meters]);
+        assert_eq!(ui.meters_rect, Rect::NOTHING, "not pinned, no panel");
+        let pinned = Model { meters: true, ..sounding() };
+        assert_eq!(drive_with(&mut ui, pinned.clone(), &click(x, y)), vec![Action::Meters], "a second press lets it go");
+        let panel = ui.meters_rect;
+        assert!(Rect::from_min_max(Pos2::new(0.0, STRIP), Pos2::new(640.0, 309.0 - 7.0)).contains_rect(panel), "{panel:?}");
+        assert_eq!(panel.right(), 630.0);
+        std::thread::sleep(Duration::from_millis(650));
+        assert_eq!(drive_with(&mut ui, pinned.clone(), &click(panel.center().x, panel.center().y)), vec![], "a click on the panel asks for nothing");
+        std::thread::sleep(Duration::from_millis(650));
+        assert_eq!(drive_with(&mut ui, pinned, &click(100.0, 150.0)), vec![Action::TogglePlay], "one on the picture plays");
+        drive_with(&mut ui, Model { meters: true, sound_only: true, heard: Some((Some(Err(NoWave::Reading(0.0))), sounding().heard.unwrap().1)), ..sounding() }, &[(100.0, 150.0, None)]);
+        assert_eq!(ui.meters_rect, Rect::NOTHING, "a sound file shows them in its picture area");
+    }
+
+    /// the meters' panel and the metadata panel never meet: pinned both, or the metadata panel up on rest over its
+    /// button, in the smallest window and a large one, the metadata panel keeps to the meters' left, and both stay in
+    /// the window and clear of the bar
+    #[test]
+    fn the_meters_panel_and_the_metadata_panel_never_meet() {
+        let pinned = Model { meters: true, ..sounding() };
+        for (w, h) in [(640.0, 360.0), (1240.0, 700.0)] {
+            let mut ui = Ui::new((w as u32, h as u32), 1.0, false, None, None);
+            let clear = |ui: &Ui, how: &str| {
+                let room = Rect::from_min_max(Pos2::ZERO, Pos2::new(w, h - bar_height(&pinned) - 7.0));
+                let (meters, facts) = (ui.meters_rect, ui.facts_rect);
+                assert!(meters.is_positive() && facts.is_positive(), "{how} at {w}: {meters:?}, {facts:?}");
+                assert!(!meters.intersects(facts), "{how} at {w}: {meters:?} meets {facts:?}");
+                assert!(room.contains_rect(meters) && room.contains_rect(facts), "{how} at {w}: {meters:?}, {facts:?}");
+            };
+            ui.toggle_facts();
+            drive_with(&mut ui, pinned.clone(), &[(w / 2.0, h / 2.0, None), (w / 2.0 + 1.0, h / 2.0, None)]);
+            clear(&ui, "both pinned");
+            // metadata is the fifth button from the right: fullscreen, the meters, sound and screenshot before it
+            ui.toggle_facts();
+            let (x, y) = (w - 8.0 - 4.0 * 32.0 - 15.0, h - 27.0);
+            drive_with(&mut ui, pinned.clone(), &[(x, y, None), (x + 1.0, y, None)]);
+            std::thread::sleep(Duration::from_millis(400));
+            drive_with(&mut ui, pinned.clone(), &[(x, y, None), (x + 1.0, y, None)]);
+            assert!(ui.facts_up, "at {w}: the metadata panel is up on rest");
+            clear(&ui, "the metadata panel on rest");
+        }
     }
 
     #[test]

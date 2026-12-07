@@ -1,7 +1,7 @@
 //! what a sound tab's picture area shows (adr 0012, concept d): the whole file's waveform, a lane a channel, the
-//! played part bright and a clip in amber; under it the spectrum of what plays; at the right the master meters. the
-//! meters alone also stand over a video with sound when their switch on the bar is on. drawn here, with the ui, so
-//! both systems draw it alike; nothing here reads sound, it is handed what to draw.
+//! played part bright and a clip in amber; under it the spectrum of what plays; at the right the master meters. a
+//! video with sound has the spectrum and the meters in the meters' panel, and small meters on the bar. drawn here,
+//! with the ui, so both systems draw it alike; nothing here reads sound, it is handed what to draw.
 
 use super::{font, AMBER, DIM, FG, MONO};
 use crate::sound::Level;
@@ -53,9 +53,7 @@ pub enum NoWave<'a> {
 
 /// a sound tab's whole picture area. `at` is how far it has played, 0 to 1.
 pub fn picture(painter: &Painter, area: Rect, wave: Result<Wave, NoWave>, at: f32, now: &Now) {
-    let (left, column) = split_meters(area);
-    meters_column(painter, column, now);
-    painter.line_segment([column.left_top(), column.left_bottom()], (1.0, RULE));
+    let left = with_meters(painter, area, now);
     let (top, under) = (Rect::from_min_max(left.min, Pos2::new(left.max.x, left.min.y + left.height() * 0.56)), Rect::from_min_max(Pos2::new(left.min.x, left.min.y + left.height() * 0.56), left.max));
     match wave {
         Ok(wave) => waveform(painter, top.shrink2(Vec2::new(0.0, 8.0)), &wave, at),
@@ -74,13 +72,33 @@ pub fn picture(painter: &Painter, area: Rect, wave: Result<Wave, NoWave>, at: f3
     spectrum(painter, under.shrink2(Vec2::new(10.0, 10.0)), now.bands);
 }
 
-/// the meters alone over a video's picture, at its right edge, on a dark ground of their own so the picture under them
-/// does not change what they read
-pub fn over_video(painter: &Painter, area: Rect, now: &Now) {
-    let (_, column) = split_meters(area.shrink2(Vec2::new(12.0, 12.0)));
-    let column = Rect::from_min_max(Pos2::new(column.min.x, column.max.y - column.height().min(220.0)), column.max);
-    painter.rect_filled(column, 4.0, super::CHIP);
+/// the meters' panel's body over a video: the spectrum, and the meters at its right
+pub fn panel(painter: &Painter, area: Rect, now: &Now) {
+    let left = with_meters(painter, area, now);
+    spectrum(painter, left.shrink2(Vec2::new(8.0, 0.0)), now.bands);
+}
+
+/// the meters' column at the area's right, with a rule at its left. returns the rest of the area
+fn with_meters(painter: &Painter, area: Rect, now: &Now) -> Rect {
+    let (left, column) = split_meters(area);
     meters_column(painter, column, now);
+    painter.line_segment([column.left_top(), column.left_bottom()], (1.0, RULE));
+    left
+}
+
+/// the small meters on the bar's button: a bar a channel, at most 8, in a box 18 wide and 14 high at the middle of
+/// `button`, whatever the levels. each bar's well, and the part of it its level fills
+pub fn small(button: Rect, meters: &[Level]) -> Vec<(Rect, Rect)> {
+    let n = meters.len().min(8);
+    let gap = if n > 4 { 1.0 } else { 2.0 };
+    let each = ((18.0 - gap * (n as f32 - 1.0)) / n as f32).floor().clamp(1.0, 3.0);
+    let wide = n as f32 * each + (n as f32 - 1.0) * gap;
+    let (left, bottom) = ((button.center().x - wide / 2.0).round(), button.center().y + 7.0);
+    meters.iter().take(n).enumerate().map(|(j, meter)| {
+        let x = left + j as f32 * (each + gap);
+        let well = Rect::from_min_max(Pos2::new(x, bottom - 14.0), Pos2::new(x + each, bottom));
+        (well, Rect::from_min_max(Pos2::new(x, bottom - 14.0 * height_of(meter.now, METER_FLOOR)), well.max))
+    }).collect()
 }
 
 /// the area less the meters' column at its right, and that column
@@ -144,8 +162,9 @@ fn spectrum(painter: &Painter, area: Rect, bands: &[Level]) {
         return;
     }
     let labels = 14.0;
-    let gap = 3.0;
     let n = bands.len() as f32;
+    // the meters' panel is narrow: its bands stand closer
+    let gap = (area.width() / n / 4.0).clamp(1.0, 3.0);
     let wide = ((area.width() - gap * (n - 1.0)) / n).max(1.0);
     let base = area.max.y - labels;
     let high = (area.height() - labels - 4.0).max(0.0);
@@ -242,5 +261,32 @@ mod tests {
         // a narrow window keeps two thirds for the sound
         let (left, _) = split_meters(Rect::from_min_size(Pos2::ZERO, Vec2::new(120.0, 100.0)));
         assert_eq!(left.width(), 80.0);
+    }
+
+    /// the small meters on the bar are a bar a channel, at most 8, side by side and never touching, in the same box
+    /// whatever the levels and however many channels: the button never changes size as they move
+    #[test]
+    fn the_small_meters_keep_to_their_box() {
+        let button = Rect::from_min_size(Pos2::new(570.0, 319.0), Vec2::new(30.0, 28.0));
+        let room = Rect::from_center_size(button.center(), Vec2::new(18.0, 14.0));
+        let level = |now: f32| {
+            let mut level = Level::default();
+            level.now = now;
+            level
+        };
+        for channels in [0, 1, 2, 6, 8, 12] {
+            for now in [f32::NEG_INFINITY, -90.0, -30.0, 0.0, 6.0, f32::NAN] {
+                let bars = small(button, &vec![level(now); channels]);
+                assert_eq!(bars.len(), channels.min(8));
+                for (i, (well, lit)) in bars.iter().enumerate() {
+                    assert!(room.contains_rect(*well) && well.contains_rect(*lit), "{channels} channels at {now}: {well:?}, {lit:?}");
+                    assert_eq!(well.height(), 14.0);
+                    assert!(bars[i + 1..].iter().all(|(other, _)| other.min.x > well.max.x), "{channels} channels: bars touch");
+                }
+            }
+        }
+        // a level fills its well as far as it stands on the meters' scale
+        let bars = small(button, &[level(-30.0), level(0.0)]);
+        assert_eq!((bars[0].1.height(), bars[1].1.height()), (7.0, 14.0));
     }
 }

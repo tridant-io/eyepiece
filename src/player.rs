@@ -2616,7 +2616,7 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
         // whose header does not state its length takes the one its waveform counted
         let mut heard_changed = false;
         let tab = &mut tabs.all[tabs.up];
-        let listening = !tab.browsing && tab.view.as_ref().is_some_and(|v| v.clip.is_sound() || (settings.meters && matches!(v.sound, Some(Some(_)))));
+        let listening = !tab.browsing && tab.view.as_ref().is_some_and(|v| v.clip.is_sound() || matches!(v.sound, Some(Some(_))));
         if let (Some(path), Some(v)) = (tab.path.as_deref(), &mut tab.view) {
             if let Some(wave) = &mut v.wave {
                 heard_changed = wave.poll(&mut v.wave_seen);

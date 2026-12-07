@@ -668,19 +668,65 @@ Stop-Player
 Start-Player (Join-Path $media 'tone48_mono.wav')
 Assert-Title 'a wav states its length exactly: 24 frames at 24' '^tone48_mono\.wav . 0 / 24 . 48 kHz . 1 ch . pcm . 24 fps assumed$'
 Stop-Player
-# the master meters over a video with sound: their switch is the bar's icon just left of fullscreen, and it is kept
-Start-Player (Join-Path $media 'av_tc_64.mov')
-Click-At -55 -32
+# ---- a video's meters (the owner's ask, 2026-12-06): very small bars on the bar, just left of fullscreen, a bar a
+# channel with no scale. they move as the clip plays (muted, they still read what plays) and fall away when it stops,
+# and the buttons beside them do not move or change. a click on them pins the meters' panel at the top right, 240 wide
+# and 10 in, 34 under the chips' line: it is kept, the metadata panel stands to its left, a second click lets it go,
+# and a view saved as shown is the same with it or without. the controls are pinned, so nothing comes or goes with the
+# pointer, which rests in the middle of the picture
+function Wait-File([string]$file) { foreach ($i in 1..50) { if (Test-Path -LiteralPath $file) { return $true }; Start-Sleep -Milliseconds 100 }; $false }
+$was = Get-Content -LiteralPath $settings
+$meterShots = Join-Path $env:APPDATA 'meter-shots'
+New-Item -ItemType Directory $meterShots | Out-Null
+Set-Content -LiteralPath $settings -Value 'mute = on', 'play_on_open = off', 'pin_controls = on', 'loop_file = one', "screenshot_folder = $meterShots"
+# the bars' box, 18 x 14 at the middle of the button; the sound button and fullscreen either side; the panel's place,
+# and where the metadata panel stands left of it
+$bars = @(-66, -36, -44, -18); $mute = @(-102, -41, -72, -13); $full = @(-38, -41, -8, -13)
+$panel = @(-248, 80, -12, 250); $beside = @(-620, 80, -270, 140)
+Start-Player (Join-Path $media 'tone48_stereo.mov')
+Assert-Frame 'a clip with sound is open, for its meters' 0 24
+$mid = Get-Middle; Move-Pointer $mid[0] $mid[1]; Start-Sleep -Milliseconds 500
+$quiet = Get-Bright @bars; $sides = (Get-Pixels @mute), (Get-Pixels @full); $before = Get-Pixels @panel
+Send-Key 0x20; Start-Sleep -Milliseconds 700
+$loud = Get-Bright @bars; $moved = (Get-Changed $sides[0] (Get-Pixels @mute)) + (Get-Changed $sides[1] (Get-Pixels @full))
+Send-Key 0x20; Send-Key 0x24; Start-Sleep -Milliseconds 3500
+$fallen = Get-Bright @bars
+Confirm-That 'the meters on the bar move as the clip plays, and fall away when it stops' ($quiet -eq 0 -and $loud -gt (Get-Area 20) -and $fallen -eq 0) "bright pixels in their box: $quiet still, $loud playing, $fallen stopped"
+Confirm-That 'the buttons beside the meters do not move or change as they move' ($moved -eq 0) "$moved pixels changed"
+Click-At -55 -32; Move-Pointer $mid[0] $mid[1]
+$pinned = Get-Pixels @panel
+Confirm-That 'a click on the meters pins their panel at the top right' ((Get-Changed $before $pinned) -gt (Get-Area 5000)) "$(Get-Changed $before $pinned) pixels changed there"
 Stop-Player
-Confirm-That 'the meters'' switch on the bar turns them on, and is kept' ((Get-Content -LiteralPath $settings) -contains 'meters = on') "settings: $((Get-Content -LiteralPath $settings | Select-String 'meters') -join ', ')"
-(Get-Content -LiteralPath $settings) -replace '^meters = on$', 'meters = off' | Set-Content -LiteralPath $settings
+Confirm-That 'the meters'' panel pinned is kept' ((Get-Content -LiteralPath $settings) -contains 'meters = on') "settings: $((Get-Content -LiteralPath $settings | Select-String 'meters') -join ', ')"
+Start-Player (Join-Path $media 'tone48_stereo.mov')
+Assert-Frame 'the clip opens again' 0 24
+Move-Pointer $mid[0] $mid[1]; Start-Sleep -Milliseconds 1500
+$up = Get-Pixels @panel
+Confirm-That 'kept, the panel is up at once' ((Get-Changed $before $up) -gt (Get-Area 5000)) "$(Get-Changed $before $up) pixels changed there"
+$asShown = Join-Path $meterShots 'tone48_stereo.f000000.view.png'
+Send-Key 0x53 1 1
+Confirm-That 'a view saved as shown with the panel up' (Wait-File $asShown) "no $asShown"
+$left = Get-Pixels @beside
+Send-Key 0x49; Start-Sleep -Milliseconds 400
+Confirm-That 'I pins the metadata panel to the meters'' left, and the meters'' panel stays as it was' (((Get-Changed $left (Get-Pixels @beside)) -gt (Get-Area 2000)) -and ((Get-Changed $up (Get-Pixels @panel)) -eq 0)) "beside it $(Get-Changed $left (Get-Pixels @beside)) changed, in it $(Get-Changed $up (Get-Pixels @panel))"
+Send-Key 0x49; Start-Sleep -Milliseconds 400
+Click-At -55 -32; Move-Pointer $mid[0] $mid[1]
+Confirm-That 'a second click lets the panel go' ((Get-Changed $before (Get-Pixels @panel)) -eq 0) "$(Get-Changed $before (Get-Pixels @panel)) pixels differ from before it was pinned"
+$without = Join-Path $meterShots 'tone48_stereo.f000000.view (2).png'
+Send-Key 0x53 1 1
+Confirm-That 'the panel is never in a screenshot: the view as shown is the same with it and without' ((Wait-File $without) -and (Get-FileHash -LiteralPath $asShown).Hash -eq (Get-FileHash -LiteralPath $without).Hash) "$asShown and $without differ"
+Stop-Player
+Confirm-That 'the panel let go is kept' ((Get-Content -LiteralPath $settings) -contains 'meters = off') "settings: $((Get-Content -LiteralPath $settings | Select-String 'meters') -join ', ')"
+Set-Content -LiteralPath $settings -Value $was
+foreach ($made in $asShown, $without, $meterShots) {
+    if (Test-Path -LiteralPath $made) { Write-Host "removing $made"; Remove-Item -LiteralPath $made }
+}
 
 # ---- screenshots: S saves the file's own frame, shift + S the view as shown, in the folder the settings name.
 # the tests name a folder of their own, so nothing lands in the owner's pictures
 $shots = Join-Path $env:APPDATA 'shots'
 $settings = Join-Path $env:APPDATA 'eyepiece\settings.txt'
 (Get-Content -LiteralPath $settings) -replace '^screenshot_folder *=.*$', "screenshot_folder = $shots" | Set-Content -LiteralPath $settings
-function Wait-File([string]$file) { foreach ($i in 1..50) { if (Test-Path -LiteralPath $file) { return $true }; Start-Sleep -Milliseconds 100 }; $false }
 # a png's width and height, from its header
 function Get-PngSize([string]$file) { $b = [IO.File]::ReadAllBytes($file); "$($b[18] * 256 + $b[19]) x $($b[22] * 256 + $b[23])" }
 Start-Player (Join-Path $media 'hapq_64.mov')
@@ -1562,7 +1608,7 @@ Write-Host "removing $render"; Remove-Item -LiteralPath $render
 $settings = Join-Path $env:APPDATA 'eyepiece\settings.txt'
 Start-Player (Join-Path $media 'tone48_stereo.mov')
 Assert-Frame 'a clip with sound is open' 0 24
-# the sound button is the third from the right: on a clip with sound the meters' switch stands between it and fullscreen
+# the sound button is the third from the right: on a clip with sound the meters stand between it and fullscreen
 Send-Key 0x28; Click-At -87 -32
 Stop-Player
 $kept = Get-Content -LiteralPath $settings
