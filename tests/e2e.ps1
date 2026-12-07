@@ -1,4 +1,4 @@
-# end to end: starts the real program on tiny clips, drives it with real window messages and checks what it says.
+﻿# end to end: starts the real program on tiny clips, drives it with real window messages and checks what it says.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tests\e2e.ps1 [-Exe path\to\eyepiece.exe]
 # windows open for a few seconds each. exits 0 when every check holds. needs a desktop session and a gpu with a
 # video decoder (the h.264 and hevc checks require hardware decoding).
@@ -1258,6 +1258,14 @@ foreach ($key in 0x27, 0x25, 0x27, 0x25, 0x27) {
     Start-Sleep -Milliseconds 400
 }
 Confirm-That 'stepping through images with the arrows flashes nothing where a toast stands' ($flashed -eq 0) "$flashed looks of 60 saw something there"
+# and the window stays as it is: sized by hand, an arrow does not put it back to the image's size (seen 2026-12-06 on
+# the reel's shoot: each step sized the window to the next image)
+Set-Size 900 520
+Start-Sleep -Milliseconds 500
+$sized = "$(Get-Width) x $(Get-Height)"
+[void][EyepieceE2e]::PostMessage($script:h, 0x100, [IntPtr]0x27, [IntPtr]0)
+Start-Sleep -Milliseconds 900
+Confirm-That 'an arrow to the next image leaves the window the size it was' ("$(Get-Width) x $(Get-Height)" -eq $sized) "it was $sized and is $(Get-Width) x $(Get-Height)"
 Stop-Player
 foreach ($made in (Join-Path $steps 'a.png'), (Join-Path $steps 'b.png'), (Join-Path $steps 'c.png'), $steps) {
     if (Test-Path -LiteralPath $made) { Write-Host "removing $made"; Remove-Item -LiteralPath $made }

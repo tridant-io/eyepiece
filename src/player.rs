@@ -877,6 +877,9 @@ struct Coming {
     /// closed tab brought back)
     played: Option<Played>,
     place: Option<(usize, Framing, Look)>,
+    /// an arrow to the next image of a folder: the window stays as it is, as at a played folder's cut, and is not
+    /// sized to the image as it is to a file opened (seen 2026-12-06: each step put a window sized by hand back)
+    keeps_window: bool,
     /// the clip, until it has arrived, and the thread that opens it; for a file that lists no frames, how many
     /// have been counted, and the word that ends the count
     opening: Option<Receiver<Result<(Clip, Result<Option<Audio>, String>), String>>>,
@@ -919,7 +922,7 @@ impl Coming {
         };
         let worker = std::thread::Builder::new().name("opening".into()).spawn(work).ok();
         let now = Instant::now();
-        Coming { item, path, why, play: why == Why::Ran, played: None, place: None, opening: Some(opening), worker, counted, stop, view: None, tried: 0, failed: None, no_sound: None, seeded: false, stamp: None, since: now, said: now }
+        Coming { item, path, why, play: why == Why::Ran, played: None, place: None, keeps_window: false, opening: Some(opening), worker, counted, stop, view: None, tried: 0, failed: None, no_sound: None, seeded: false, stamp: None, since: now, said: now }
     }
 
     /// takes the clip once it is opened, makes its view, and reads the frame its transport is on, waiting up to
@@ -1701,7 +1704,7 @@ impl Tabs {
         let Some(stills) = from.parent().and_then(|folder| browse::list(folder).ok()).map(|entries| folder::stills(&entries).0) else { return true };
         let to = stills.iter().position(|still| still.file_name() == from.file_name()).and_then(|at| folder::step(stills.len(), at, by));
         if let Some(to) = to.and_then(|to| stills.get(to)) {
-            self.open(gpu, to.to_string_lossy().into_owned(), wake, true);
+            self.open(gpu, to.to_string_lossy().into_owned(), wake, true).keeps_window = true;
         }
         true
     }
@@ -1798,7 +1801,7 @@ impl Tabs {
             tab.played = coming.played.take();
             // a folder's window is sized when its headers are read; where they are not read, to its first clip. a sound
             // has no size, and leaves the window as it is
-            if tab.played.as_ref().is_none_or(|played| !played.local) && !view.clip.is_sound() {
+            if tab.played.as_ref().is_none_or(|played| !played.local) && !view.clip.is_sound() && !coming.keeps_window {
                 window::fit(window, window::client_for(view.clip.upright()));
             }
             tab.mode = opening_mode(tab.played.is_some(), settings);
@@ -3306,6 +3309,7 @@ mod tests {
         let coming = |tabs: &Tabs| tabs.all[0].coming.as_ref().map(|c| PathBuf::from(&c.path));
         assert!(tabs.step_still(1, &gpu, &wake));
         assert_eq!((tabs.all.len(), coming(&tabs)), (1, Some(stills[(at + 1) % stills.len()].clone())), "the next still, in the tab's place");
+        assert!(tabs.all[0].coming.as_ref().is_some_and(|c| c.keeps_window), "and the window stays as it is");
         assert!(tabs.step_still(1, &gpu, &wake));
         assert_eq!(coming(&tabs), Some(stills[(at + 2) % stills.len()].clone()), "on from the one on its way");
         assert!(tabs.step_still(-(at as i64) - 3, &gpu, &wake));
