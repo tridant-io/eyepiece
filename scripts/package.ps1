@@ -1,15 +1,17 @@
 # builds the player and puts everything it needs to run in dist\eyepiece: the program, the four ffmpeg libraries it
-# loads, ffmpeg's program with the three more libraries it loads, which export runs (adr 0011), their license, and the
+# loads, ffmpeg's program with the two more libraries it loads, which export runs (adr 0011), their license, and the
 # third-party notices. the programs and the libraries are signed with azure artifact signing, the way tridant's other
 # apps are. then inno setup makes the windows installer of that folder,
 # dist\eyepiece-<version>-windows-setup.exe (scripts\installer.iss), signed the same way with its uninstaller.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package.ps1            build, test, package, sign
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package.ps1 -Install   and copy it to %LOCALAPPDATA%\Programs\eyepiece
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package.ps1 -NoSign    for a machine without the signing setup
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package.ps1 -NoChecks  no tests or end-to-end run: only for
+#   code that passed them already, such as a version bump
 # signing needs AZURE_TENANT_ID, AZURE_CLIENT_ID and AZURE_CLIENT_SECRET in the user's environment, the windows sdk's
 # signtool and microsoft's artifact signing client tools. none of their values is printed. the installer needs inno
 # setup 6. nothing is deleted: files in dist and in the install folder are overwritten in place.
-param([switch]$Install, [switch]$NoSign)
+param([switch]$Install, [switch]$NoSign, [switch]$NoChecks)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $ffmpeg = Join-Path $repo 'third_party\ffmpeg'
@@ -27,10 +29,10 @@ function Invoke-Checked {
     if ($LASTEXITCODE -ne 0) { throw "$What failed (exit $LASTEXITCODE)" }
 }
 
-Invoke-Checked 'the tests' { cargo test --quiet --manifest-path (Join-Path $repo 'Cargo.toml') }
+if (-not $NoChecks) { Invoke-Checked 'the tests' { cargo test --quiet --manifest-path (Join-Path $repo 'Cargo.toml') } }
 Invoke-Checked 'the build' { cargo build --quiet --release --manifest-path (Join-Path $repo 'Cargo.toml') }
 # the real program, driven by real keys: a window opens for a few seconds
-Invoke-Checked 'the end-to-end test' { powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'tests\e2e.ps1') }
+if (-not $NoChecks) { Invoke-Checked 'the end-to-end test' { powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'tests\e2e.ps1') } }
 
 $dist = Join-Path $repo 'dist\eyepiece'
 New-Item -ItemType Directory -Force $dist | Out-Null
