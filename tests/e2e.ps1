@@ -1239,6 +1239,42 @@ $off = @($outlines | Where-Object { [math]::Abs($_ - $wanted) -gt 1 })
 Confirm-That 'a card pressed keeps its size while the metadata column slides in, and after' ($before -lt 50 -and $outlines.Count -ge 20 -and $off.Count -eq 0) "outline widths seen, in display pixels: $($widths -join ' '), where a card is $wanted (before the press: $before)"
 Stop-Player
 
+# ---- the mini player (the owner's ask, 2026-12-07): a click on the picture at the top of the metadata column plays
+# the selected card's video there, with its sound (muted here), and a white line marks the place; at its end the
+# poster and the play glyph come back. a click while it plays pauses it, and the picture holds. a still's picture
+# takes no click. the picture is the column's 316 less 29 wide from 15 in, and 12 under the path line, at 16:9: 287 x
+# 161. the clip is a second of gray with a tone, so what moves on it is the line
+$miniDir = Join-Path $env:APPDATA 'mini'
+New-Item -ItemType Directory $miniDir | Out-Null
+Copy-Item -LiteralPath (Join-Path $media 'tone48_stereo.mov') -Destination (Join-Path $miniDir 'a_tone.mov')
+Copy-Item -LiteralPath (Join-Path $media 'still_8bit.png') -Destination (Join-Path $miniDir 'b_still.png')
+Set-Content -LiteralPath (Join-Path $env:APPDATA 'eyepiece\settings.txt') -Value "browser_folder = $miniDir", 'mute = on', 'play_on_open = off'
+Start-Player
+Assert-Title 'the browser is up on the mini player''s folder' '^eyepiece$'
+Start-Sleep -Milliseconds 2000
+$cardY = 32 + 36 + 36 + 14 + 160 * 9 / 32
+Click-At ((Get-MainLeft) + 14 + 80) $cardY; Start-Sleep -Milliseconds 1000
+$picture = @(-301, 80, -14, 241); $middle = @(-157.5, 160.5); $away = @(((Get-MainLeft -Meta) + 100), ((Get-Height) - 80))
+Move-Pointer @away
+$poster = Get-Pixels @picture
+Click-At @middle; Move-Pointer @away
+$playing = Get-Pixels @picture; Start-Sleep -Milliseconds 250; $later = Get-Pixels @picture
+Confirm-That 'a click on the column''s picture plays the video there: its place moves' ((Get-Changed $playing $later) -gt 0) "$(Get-Changed $playing $later) pixels changed in 250 ms"
+Start-Sleep -Milliseconds 1500
+Confirm-That 'at its end the poster and the play glyph come back' ((Get-Changed $poster (Get-Pixels @picture)) -eq 0) "$(Get-Changed $poster (Get-Pixels @picture)) pixels differ from before it played"
+Click-At @middle; Start-Sleep -Milliseconds 300; Click-At @middle -Again; Move-Pointer @away
+$paused = Get-Pixels @picture; Start-Sleep -Milliseconds 300; $held = Get-Pixels @picture
+Confirm-That 'a click while it plays pauses it, and the picture holds where it was' (((Get-Changed $paused $held) -eq 0) -and ((Get-Changed $poster $paused) -gt 0)) "$(Get-Changed $paused $held) pixels changed while paused, $(Get-Changed $poster $paused) differ from the poster"
+Click-At ((Get-MainLeft -Meta) + 14 + 80 + 172) $cardY; Start-Sleep -Milliseconds 1000; Move-Pointer @away
+$still = Get-Pixels @picture
+Click-At @middle; Move-Pointer @away; Start-Sleep -Milliseconds 500
+Confirm-That 'a still''s picture takes no click' ((Get-Changed $still (Get-Pixels @picture)) -eq 0) "$(Get-Changed $still (Get-Pixels @picture)) pixels changed"
+Assert-Title 'and nothing was opened in a tab' '^eyepiece$'
+Stop-Player
+foreach ($made in (Join-Path $miniDir 'a_tone.mov'), (Join-Path $miniDir 'b_still.png'), $miniDir) {
+    if (Test-Path -LiteralPath $made) { Write-Host "removing $made"; Remove-Item -LiteralPath $made }
+}
+
 # ---- an arrow to the next image shows nothing for a frame (the owner's catch, 2026-12-06): the image on its way said
 # nothing yet, and an empty toast stood at the foot of the window for the frame before it was up. three copies of one
 # image, so the window's picture does not change as they are stepped through; where a toast stands is looked at as
