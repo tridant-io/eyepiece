@@ -4,7 +4,7 @@
 
 a video review player for video professionals: extremely fast, lightweight, and only what you need.
 
-[a tridant system](https://tridant.io)
+<p><picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/tridant-star-turning-light.svg"><img src="assets/brand/tridant-star-turning.svg" alt="" width="18" height="18"></picture> a <a href="https://tridant.io">tridant</a> system</p>
 
 ![eyepiece playing a milky way time-lapse, tabs above, controls below](docs/images/hero.png)
 

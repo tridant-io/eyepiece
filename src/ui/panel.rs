@@ -24,6 +24,8 @@ pub const TRIDANT: &str = "https://tridant.io";
 const SOURCE: &str = "https://github.com/tridant-io/eyepiece";
 const ISSUES: &str = "https://github.com/tridant-io/eyepiece/issues";
 const RELEASES: &str = "https://github.com/tridant-io/eyepiece/releases";
+/// everything eyepiece does at length, which help's what eyepiece does is the short of
+const GUIDE: &str = "https://github.com/tridant-io/eyepiece/blob/main/docs/guide.md";
 /// the license's text, when no copy stands beside the program
 const LICENSE: &str = "https://spdx.org/licenses/CPAL-1.0.html";
 /// what eyepiece is, in the owner's words (2026-11-24)
@@ -657,16 +659,20 @@ fn keys_page(ui: &mut egui::Ui) {
 }
 
 /// help's "what eyepiece does" (fig. 40): what it is, its features in eight lines, the links, the license
+// help checked against eyepiece 0.3.15. every release checks this page against every feature and changes this line
+// (the owner, 2026-12-06); scripts\release.ps1 refuses a release until it names it
 fn what(ui: &mut egui::Ui, actions: &mut Vec<Action>) {
-    const FEATURES: [(&str, &str); 8] = [
+    const FEATURES: [(&str, &str); 10] = [
         ("opens what review needs", "hap, notchlc, prores, h.264, hevc and vp9, and numbered stills as one clip"),
         ("one true frame at a time", "steps, a timebar with pictures, frames or the file's own timecode"),
         ("true pixels", "1:1 and up drawn square, with the pixel and its values under the pointer"),
         ("what the file is", "a metadata panel read from the file; what it cannot say is labeled"),
         ("loops", "loop analysis plays the end into the start and measures the seam"),
-        ("folders", "a browser with scrubbing previews; a folder played in order"),
+        ("folders", "a browser with scrubbing previews; a folder's clips or images played in order"),
         ("review", "guides, mirror and rotate, markup, screenshots with a caption, and trims saved as copies"),
         ("versions side by side", "two tabs of one size flip on the same frame, zoom and pan"),
+        ("sound files", "wav, mp3, flac and more, with waveform, spectrum and meters"),
+        ("export", "h.264, prores, hap, png sequences and presets for each platform, from a clip or its trim"),
     ];
     let width = ui.available_width();
     let painter = ui.painter().clone();
@@ -689,7 +695,7 @@ fn what(ui: &mut egui::Ui, actions: &mut Vec<Action>) {
         }
         ui.add_space(12.0);
     }
-    if let Some(url) = links(ui, "what-links", &[("source on github", SOURCE), ("report a problem", ISSUES), ("release notes", RELEASES), ("tridant.io", TRIDANT)]) {
+    if let Some(url) = links(ui, "what-links", &[("the guide", GUIDE), ("source on github", SOURCE), ("report a problem", ISSUES), ("release notes", RELEASES), ("tridant.io", TRIDANT)]) {
         actions.push(Action::OpenUrl(url.to_string()));
     }
     ui.add_space(12.0);

@@ -36,6 +36,10 @@ if (-not (Test-Path -LiteralPath $setup -PathType Leaf)) { throw "no eyepiece-$v
 if ([IO.File]::ReadAllText((Join-Path $repo 'docs\guide.md')) -notmatch "(?m)^up to date with eyepiece $([regex]::Escape($version))\.") {
     throw "docs\guide.md is not checked against $version`: put this release's notes in it and the readme, then make its line 'up to date with eyepiece $version.'"
 }
+# and help's what eyepiece does, in the program, the same way (the owner, 2026-12-06)
+if ([IO.File]::ReadAllText((Join-Path $repo 'src\ui\panel.rs')) -notmatch "(?m)^// help checked against eyepiece $([regex]::Escape($version))\.") {
+    throw "help's what eyepiece does is not checked against $version`: check it in src\ui\panel.rs (fn what) against every feature, then make its line '// help checked against eyepiece $version.'"
+}
 $setup = Get-Item -LiteralPath $setup
 # ffmpeg's source, which the notices say the release carries (lgpl, adr 0005): the archive scripts/ffmpeg-win.sh made,
 # which scripts\setup.ps1 fetched beside the build. the mac's ffmpeg is built from the same commit
