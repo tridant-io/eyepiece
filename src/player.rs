@@ -21,6 +21,7 @@ use crate::media::watch::{Change, Watch};
 use crate::notes;
 use crate::media::still::Samples;
 use crate::play::{Show, Transport};
+use crate::preview::mini::Mini;
 use crate::preview::spare::{Answer, Ask, Seam};
 use crate::save::{self, Saving};
 use crate::settings::{self, Settings};
@@ -1207,12 +1208,7 @@ fn hear(audition: Option<Audition>, wanted: Option<(&Path, f32)>, speaker: &mut 
         }
         None => {
             let file = path.to_string_lossy();
-            // mp3 and raw aac state their length only to a probe
-            let length = crate::media::ff::Input::open(&file).ok().and_then(|mut input| {
-                let _ = input.probe();
-                input.file_length()
-            });
-            let length = length.map(|(seconds, _)| seconds);
+            let length = crate::sound::length(&file);
             Audition { path: path.to_path_buf(), audio: Audio::open(&file).ok().flatten(), length, at, played: Instant::now() }
         }
     };
@@ -2134,6 +2130,8 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
     let mut asked_folder: Option<(Vec<std::path::PathBuf>, Instant)> = None;
     // a second reader of the clip on screen, for loop analysis
     let spare = pictures::start_spare(wake.clone(), playing_now.clone());
+    // the browser's mini player, which reads its frames on a thread of its own
+    let mut mini = pictures::start_mini(wake.clone());
     // the clip the spare reader has in hand for the timebar, and the frame last asked of it: exactly or not, and
     // while the clip played or not
     let (mut time_of, mut time_asked): (Option<String>, Option<(String, (usize, bool, bool))>) = (None, None);
@@ -2536,6 +2534,14 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 }
             }
         }
+        // the mini player takes the click and the file in the metadata column from the last pass, and the frames read
+        // since, before the controls are laid out: a frame is drawn in the turn it wakes
+        if let Some(mini) = &mut mini {
+            let click = ui.take_mini_click();
+            let on = ui.mini_on().filter(|_| tabs.tab().browsing()).map(Path::to_path_buf);
+            mini.update(on.as_deref(), click, &mut speaker, Instant::now());
+            ui.set_mini(mini.shown(Instant::now()), mini.take_picture());
+        }
         // the controls: laid out against where the clip is now. what they ask for is done before the frame is
         // fetched, so a click and its picture are one refresh apart
         let size = (gpu.w as f32, gpu.h as f32);
@@ -2717,7 +2723,9 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
             ui.run(&screen)
         };
         settings.timecode = ui.timecode();
-        audition = hear(audition, ui.heard().filter(|_| tabs.tab().browsing()), &mut speaker);
+        // one thing sounds at a time: while the mini player plays, no card is heard
+        let mini_plays = mini.as_ref().is_some_and(Mini::playing);
+        audition = hear(audition, ui.heard().filter(|_| tabs.tab().browsing() && !mini_plays), &mut speaker);
         ui.set_heard_length(audition.as_ref().and_then(|a| Some((a.path.clone(), a.length?))));
         if settings.browser_folder.as_deref() != Some(ui.browser_folder()) {
             settings.browser_folder = Some(ui.browser_folder().to_path_buf());
@@ -2954,6 +2962,11 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
             Some(wait) if wait.is_zero() => again = true,
             Some(wait) => ui_due = Some(Instant::now() + wait),
             None => {}
+        }
+        // the mini player's next frame
+        if let Some(due) = mini.as_ref().and_then(|mini| mini.due(Instant::now())) {
+            let due = Instant::now() + due;
+            ui_due = Some(ui_due.map_or(due, |d| d.min(due)));
         }
         // a toast is taken away when its time is up, even if nothing else happens; one the pointer is on stays, and
         // goes a second after the pointer leaves it

@@ -20,6 +20,13 @@ pub const FLOOR: f32 = -120.0;
 /// on the plus side and its clipping there would otherwise go unseen
 pub const CLIP: f32 = 32_767.0 / 32_768.0;
 
+/// a sound file's length in seconds, when it says it. mp3 and raw aac state theirs only to a probe
+pub fn length(path: &str) -> Option<f64> {
+    let mut input = crate::media::ff::Input::open(path).ok()?;
+    let _ = input.probe();
+    input.file_length().map(|(seconds, _)| seconds)
+}
+
 /// a level in dBFS, from a peak or an amplitude: never below `FLOOR`, and `FLOOR` for nothing or not a number.
 pub fn db(amplitude: f32) -> f32 {
     let db = 20.0 * amplitude.abs().log10();

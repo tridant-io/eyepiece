@@ -13,6 +13,7 @@ use crate::event::{Key, Mods};
 use crate::folder::{self, Clips};
 use crate::media::meta::{Meta, Row, Tone};
 use crate::preview::make::{self, Pictures, Want};
+use crate::preview::mini::Shown;
 use egui::text::{LayoutJob, TextFormat, TextWrapping};
 use egui::{Align2, Color32, FontId, Galley, Painter, Pos2, Rect, Sense, StrokeKind, Vec2};
 use jobs::Jobs;
@@ -146,6 +147,7 @@ impl Browser {
         if let Some(state) = &mut self.state {
             state.want(Vec::new());
             (state.heard, state.hear_rest) = (None, None);
+            (state.mini_on, state.mini_click) = (None, false);
             state.menu = None;
             state.walks.keep_only(|_| false);
         }
@@ -161,6 +163,28 @@ impl Browser {
         if let Some(state) = &mut self.state {
             state.heard_length = length;
         }
+    }
+
+    /// the file whose picture the metadata column shows and could play, as last drawn
+    pub fn mini_on(&self) -> Option<&Path> {
+        self.state.as_ref()?.mini_on.as_deref()
+    }
+
+    /// a click on that picture since the last look
+    pub fn take_mini_click(&mut self) -> bool {
+        self.state.as_mut().is_some_and(|state| std::mem::take(&mut state.mini_click))
+    }
+
+    /// what the mini player plays now, and its newest picture. another file, or none, lets the last one's picture go
+    pub fn set_mini(&mut self, shown: Option<Shown>, picture: Option<((u32, u32), Vec<u8>)>) {
+        let Some(state) = &mut self.state else { return };
+        if shown.as_ref().map(|s| &s.path) != state.mini.as_ref().map(|s| &s.path) {
+            (state.mini_picture, state.mini_pixels) = (None, None);
+        }
+        if picture.is_some() {
+            state.mini_pixels = picture;
+        }
+        state.mini = shown;
     }
 
     /// a folder is being walked for its subfolders' clips, to play them.
@@ -369,6 +393,13 @@ struct State {
     heard: Option<(PathBuf, f32)>,
     /// the length in seconds of the sound file being heard, for its card to say where the pointer is in it
     heard_length: Option<(PathBuf, f64)>,
+    /// the file in the metadata column whose picture could play, as last drawn, and a click on that picture since the
+    /// player last looked; what the mini player plays, and its picture, with the newest pixels not yet in it
+    mini_on: Option<PathBuf>,
+    mini_click: bool,
+    mini: Option<Shown>,
+    mini_picture: Option<egui::TextureHandle>,
+    mini_pixels: Option<((u32, u32), Vec<u8>)>,
     /// wheel notches not yet applied; how far the sidebar, the grid and the metadata column are scrolled, and how
     /// tall the sidebar's and the metadata column's contents were when last drawn
     wheel: i32,
@@ -665,6 +696,11 @@ impl State {
             hear_rest: None,
             heard: None,
             heard_length: None,
+            mini_on: None,
+            mini_click: false,
+            mini: None,
+            mini_picture: None,
+            mini_pixels: None,
             wheel: 0,
             columns_at: 0.0,
             bring: Some(Bring::End),
@@ -894,6 +930,8 @@ impl State {
         }
         self.drawn = pass;
         self.take_answers();
+        // the metadata column says again which file could play, if it is drawn
+        self.mini_on = None;
         ui.painter().with_clip_rect(area).rect_filled(area, 0.0, BACK);
         // a press here is not a press on a picture under the browser
         ui.interact(area, ui.scope_id().with("browser"), Sense::click_and_drag());
@@ -1979,13 +2017,43 @@ impl State {
         self.meta_scroll = self.meta_scroll.clamp(0.0, (self.meta_height - (foot - 10.0 - rect.top())).max(0.0));
         let top = rect.top() + 12.0 - self.meta_scroll;
         let picture = Rect::from_min_size(Pos2::new(left, top), Vec2::new(width, (width * 9.0 / 16.0).round()));
-        match self.cards.get(&card.path).filter(|c| c.stamp == stamp(card)).and_then(|c| c.shown(None)) {
-            Some((_, poster)) => draw_picture(&painter, picture, poster),
+        // a video or a sound file plays in its picture (the owner's ask, 2026-12-07): on a network volume the click on
+        // it is the asking (adr 0004). stills and sequences do not, nor a file that would have to be downloaded first
+        let plays = readable && !card.away;
+        self.mini_on = plays.then(|| card.path.clone());
+        let mini = self.mini.as_ref().filter(|mini| mini.path == card.path);
+        if let Some(((w, h), pixels)) = self.mini_pixels.take() {
+            let image = egui::ColorImage::from_rgb([w as usize, h as usize], &pixels);
+            match &mut self.mini_picture {
+                Some(texture) => texture.set(image, egui::TextureOptions::LINEAR),
+                None => self.mini_picture = Some(ui.ctx().load_texture("mini player", image, egui::TextureOptions::LINEAR)),
+            }
+        }
+        let poster = self.cards.get(&card.path).filter(|c| c.stamp == stamp(card)).and_then(|c| c.shown(None)).map(|(_, poster)| poster);
+        match self.mini_picture.as_ref().filter(|_| mini.is_some()).or(poster) {
+            Some(shown) => draw_picture(&painter, picture, shown),
             None => {
                 painter.rect_filled(picture, 0.0, PLAIN);
             }
         }
         painter.rect_stroke(picture, 0.0, (1.0, LINE), StrokeKind::Outside);
+        if plays {
+            // a click plays or pauses; while it plays, the glyph is away but under the pointer, where it pauses
+            let response = ui.interact(picture.intersect(painter.clip_rect()), ui.scope_id().with("brw-mini"), Sense::click());
+            if response.clicked() {
+                self.mini_click = true;
+                ui.ctx().request_repaint();
+            }
+            if let Some(place) = mini.and_then(|mini| mini.place) {
+                place_line(&painter, picture, place);
+            }
+            let playing = mini.is_some_and(|mini| mini.playing);
+            if !playing || response.hovered() {
+                let mark = Rect::from_center_size(picture.center(), Vec2::splat(32.0));
+                painter.rect_filled(mark, 0.0, BADGE_BACK);
+                icons::draw_sized(&painter, mark.center(), 16.0, if playing { Icon::Pause } else { Icon::Play }, BADGE);
+            }
+        }
         let listed;
         let groups: &[Vec<Row>] = match self.read.get(&card.path).filter(|_| reads) {
             Some(Ok(meta)) => &meta.groups,
@@ -2277,6 +2345,12 @@ fn draw_picture(painter: &Painter, rect: Rect, picture: &egui::TextureHandle) {
     painter.image(picture.id(), fitted, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
 }
 
+/// a place in a file (0 to 1) across its picture: a white line 1 px wide, as a card's scrub and the mini player draw it
+fn place_line(painter: &Painter, picture: Rect, at: f32) {
+    let x = picture.left() + at * (picture.width() - 1.0);
+    painter.rect_filled(Rect::from_min_max(Pos2::new(x, picture.top()), Pos2::new(x + 1.0, picture.bottom())), 0.0, Color32::WHITE);
+}
+
 /// a card: its picture, or until there is one the file's type in the middle of a plain one (the design's plain
 /// card), with `outline` round it; a sequence's marks at the top right; then the name and what the listing says of
 /// the file. while the pointer scrubs it (`scrub`, 0 to 1 across), a line marks the place and the frame shown is named.
@@ -2288,8 +2362,7 @@ fn draw_card(painter: &Painter, area: Rect, thumb: f32, entry: &Entry, outline: 
         Some((frame, shown)) => {
             draw_picture(painter, picture, shown);
             if let Some(at) = scrub {
-                let x = picture.left() + at * (picture.width() - 1.0);
-                painter.rect_filled(Rect::from_min_max(Pos2::new(x, picture.top()), Pos2::new(x + 1.0, picture.bottom())), 0.0, Color32::WHITE);
+                place_line(painter, picture, at);
                 // a sound file's one picture has no frames to count: the place is its time, once its length is known
                 let said = match length {
                     None => Some(format!("{frame:06}")),
@@ -3922,6 +3995,47 @@ mod tests {
         assert_eq!(real.browser.heard(), None, "a video's card is not heard");
         real.pass(vec![egui::Event::PointerGone]);
         assert_eq!(real.browser.heard(), None);
+    }
+
+    /// the selected card's picture in the metadata column is a mini player for a video or a sound file: a click on it
+    /// is the mini player's, with nothing opened here, and while it plays the place is a 1 px white line across the
+    /// picture. a still's picture takes no click, and the browser away takes nothing
+    #[cfg(windows)]
+    #[test]
+    fn the_metadata_columns_picture_plays_a_video_or_a_sound_file() {
+        let mut made = Scratch(Vec::new());
+        let top = made.folder(std::env::temp_dir().join(format!("eyepiece-mini-{}", std::process::id())));
+        for name in ["mix.wav", "shot.mov", "plate.png"] {
+            made.file(top.join(name));
+        }
+        let mut real = Real::new(&top, None);
+        // the middle of the column's picture, as `metadata` lays it out
+        let picture = |real: &mut Real| {
+            let state = real.browser.state();
+            let meta = Layout::new(Real::AREA, state.nav.drawn(), state.widths, state.laid.as_ref().unwrap().to).meta.expect("the metadata column");
+            let width = meta.width() - 1.0 - 28.0;
+            Rect::from_min_size(Pos2::new(meta.left() + 1.0 + 14.0, meta.top() + 12.0), Vec2::new(width, (width * 9.0 / 16.0).round()))
+        };
+        for (name, plays) in [("shot.mov", true), ("mix.wav", true), ("plate.png", false)] {
+            real.press(name, false, false);
+            let file = top.join(name);
+            assert_eq!(real.browser.mini_on(), plays.then_some(file.as_path()), "{name}");
+            let at = picture(&mut real).center();
+            real.pass(vec![egui::Event::PointerMoved(at)]);
+            real.pass(vec![held(at, egui::PointerButton::Primary, true)]);
+            real.pass(vec![held(at, egui::PointerButton::Primary, false)]);
+            assert_eq!(real.browser.take_mini_click(), plays, "{name}: the click");
+            assert!(!real.browser.take_mini_click(), "{name}: a click is taken once");
+        }
+        // playing halfway through, the line stands halfway across the picture
+        real.press("shot.mov", false, false);
+        real.browser.set_mini(Some(Shown { path: top.join("shot.mov"), playing: true, place: Some(0.5) }), None);
+        let out = real.pass(Vec::new());
+        let rect = picture(&mut real);
+        let lines: Vec<Rect> = out.shapes.iter().filter_map(|s| if let egui::Shape::Rect(r) = &s.shape { Some(r) } else { None }).filter(|r| r.fill == Color32::WHITE && r.rect.width() == 1.0).map(|r| r.rect).collect();
+        assert_eq!(lines, [Rect::from_min_max(Pos2::new(rect.left() + 0.5 * (rect.width() - 1.0), rect.top()), Pos2::new(rect.left() + 0.5 * (rect.width() - 1.0) + 1.0, rect.bottom()))]);
+        real.browser.away();
+        assert!(real.browser.mini_on().is_none() && !real.browser.take_mini_click());
     }
 
     /// an image's card has no frames to scrub: the pointer on it reads nothing more of it, as it does on a video's

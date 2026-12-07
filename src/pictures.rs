@@ -1,11 +1,15 @@
 //! the maker of the browser's pictures: a thread with a graphics device of its own and no window, and
 //! one clip open at a time, read through the same lanes and shaders as the window's clips (`player::View`).
 
+use crate::audio::Audio;
+use crate::browse;
 use crate::player::View;
+use crate::sound;
 use crate::sys::Gpu;
 use crate::media::clip::{Clip, Lane};
 use crate::event::Event;
 use crate::preview::make::{self, Pictures, Reader};
+use crate::preview::mini::{self, Mini, Opened};
 use crate::preview::spare::{self, Spare};
 use crate::preview::Cache;
 use std::cell::OnceCell;
@@ -43,6 +47,29 @@ pub fn start_spare(wake: Sender<Event>, playing: Arc<AtomicBool>) -> Option<Spar
         spare::serve(asks, answers, &playing, told, |path| Open::new(gpu.get_or_init(|| Gpu::offscreen().ok()).as_ref()?, path).map(Open::keys_only));
     };
     std::thread::Builder::new().name("spare reader".into()).spawn(work).ok().map(|_| spare)
+}
+
+/// starts the mini player's reader, which wakes the window when it has an answer. its device too is made when first
+/// needed: when a file is first asked to play. None when its thread will not start.
+pub fn start_mini(wake: Sender<Event>) -> Option<Mini> {
+    let (mini, asks, answers) = Mini::new();
+    let work = move || {
+        let gpu: OnceCell<Option<Gpu>> = OnceCell::new();
+        let told = || {
+            let _ = wake.send(Event::Wake);
+        };
+        mini::serve(asks, answers, told, |path| {
+            let file = path.to_str()?;
+            // a sound file has no frames to read: its sound, and its length for the place
+            if browse::is_sound(file) {
+                return Some(Opened { reader: None, sound: Some(Audio::open(file).ok()??), length: sound::length(file) });
+            }
+            let reader = Open::new(gpu.get_or_init(|| Gpu::offscreen().ok()).as_ref()?, path)?;
+            let sound = if reader.view.clip.has_sound { Audio::open(file).ok().flatten() } else { None };
+            Some(Opened { reader: Some(reader), sound, length: None })
+        });
+    };
+    std::thread::Builder::new().name("mini player".into()).spawn(work).ok().map(|_| mini)
 }
 
 struct Open<'a> {

@@ -1183,6 +1183,21 @@ impl Ui {
         self.browser.set_heard_length(length);
     }
 
+    /// the file whose picture the browser's metadata column shows and could play, as last drawn
+    pub fn mini_on(&self) -> Option<&Path> {
+        self.browser.mini_on()
+    }
+
+    /// a click on that picture since the last look
+    pub fn take_mini_click(&mut self) -> bool {
+        self.browser.take_mini_click()
+    }
+
+    /// what the mini player plays now, and its newest picture
+    pub fn set_mini(&mut self, shown: Option<crate::preview::mini::Shown>, picture: Option<((u32, u32), Vec<u8>)>) {
+        self.browser.set_mini(shown, picture);
+    }
+
     /// one pass: takes what the window reported since the last one, lays out and draws the controls.
     pub fn run(&mut self, screen: &Screen) -> Output {
         let now = self.started.elapsed().as_secs_f64();

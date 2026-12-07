@@ -4,6 +4,7 @@
 //! removes only files this cache wrote, one at a time, and never a folder.
 
 pub mod make;
+pub mod mini;
 pub mod spare;
 
 use crate::sound::Peaks;
