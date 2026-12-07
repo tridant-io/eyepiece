@@ -2,7 +2,7 @@
 
 everything eyepiece does, in detail. the [readme](../README.md) is the short version.
 
-up to date with eyepiece 0.3.16.
+up to date with eyepiece 0.3.17.
 
 ## installing
 
