@@ -2642,7 +2642,8 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
             }
             if listening {
                 // standing still, what was shown falls away, whatever the device is handed
-                listen.update(speaker.scope().filter(|_| v.transport.playing()), path);
+                // the spectrum is on screen for a sound file, and for a video once its panel is pinned
+                listen.update(speaker.scope().filter(|_| v.transport.playing()), path, v.clip.is_sound() || settings.meters);
             }
         }
         let settling = listening && ui::settling(&listen.now());

@@ -28,7 +28,7 @@ impl Scope {
     }
 
     /// the writer's side: adds what the device was handed, interleaved.
-    pub(super) fn write(&self, samples: &[f32]) {
+    pub(crate) fn write(&self, samples: &[f32]) {
         let ch = self.channels as usize;
         let frames = samples.len() / ch;
         let w = self.written.load(Ordering::Relaxed);

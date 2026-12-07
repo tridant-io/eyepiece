@@ -131,7 +131,8 @@ impl Listen {
     }
 
     /// takes in what the device is handed now, for the file at `file`. with no device, what was shown falls away.
-    pub fn update(&mut self, scope: Option<&Scope>, file: &str) {
+    /// the spectrum is worked out only while it is `shown`: a video's small meters on the bar need none of it.
+    pub fn update(&mut self, scope: Option<&Scope>, file: &str, shown: bool) {
         if self.file.as_deref() != Some(file) {
             self.meters.reset();
             self.file = Some(file.to_string());
@@ -145,8 +146,12 @@ impl Listen {
                 // the meters read what was handed over since the last look, and never less than a hundredth of a second
                 let frames = ((dt * scope.rate as f32) as usize).clamp(scope.rate as usize / 100, sound::SIZE);
                 self.meters.update(&self.samples[self.samples.len() - frames * channels..], channels, dt);
-                let bands = self.spectrum.bands(&self.samples, channels, scope.rate);
-                self.bars.update(&bands, dt);
+                if shown {
+                    let bands = self.spectrum.bands(&self.samples, channels, scope.rate);
+                    self.bars.update(&bands, dt);
+                } else {
+                    self.bars.update(&[FLOOR; 31], dt);
+                }
             }
             None => {
                 let channels = self.meters.levels.len().max(2);
@@ -165,10 +170,24 @@ impl Listen {
 mod tests {
     use super::*;
 
+    /// a video's small meters on the bar need no spectrum: it is worked out only while it is on screen
+    #[test]
+    fn the_spectrum_is_worked_out_only_while_it_is_shown() {
+        let scope = Scope::new(48_000, 1);
+        let tone: Vec<f32> = (0..sound::SIZE).map(|i| (i as f32 * 1000.0 * std::f32::consts::TAU / 48_000.0).sin() * 0.5).collect();
+        scope.write(&tone);
+        let mut listen = Listen::new();
+        listen.update(Some(&scope), "a.mov", false);
+        assert!(listen.now().meters[0].now > -12.0, "the meters read it either way: {:?}", listen.now().meters[0].now);
+        assert!(listen.now().bands.iter().all(|band| band.now == FLOOR), "a spectrum nobody sees was worked out");
+        listen.update(Some(&scope), "a.mov", true);
+        assert!(listen.now().bands.iter().any(|band| band.now > FLOOR));
+    }
+
     #[test]
     fn with_no_device_what_is_shown_falls_away() {
         let mut listen = Listen::new();
-        listen.update(None, "a.wav");
+        listen.update(None, "a.wav", true);
         assert_eq!(listen.now().meters.len(), 2);
         assert!(!crate::ui::settling(&listen.now()));
     }
