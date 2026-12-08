@@ -1,5 +1,5 @@
-//! making a clip's poster and hover previews: which frames, how small, in what order, and the thread's work of
-//! making them one clip at a time, behind everything else. the frames themselves come from a `Reader`, which the
+//! making a clip's poster and hover previews: which frames, how small, in what order, and a maker's work of making
+//! them one clip at a time, behind everything else, from a list of wants the makers share. the frames themselves come from a `Reader`, which the
 //! platform's renderer provides, so the pictures go through the same decoders and shaders as the window's.
 
 use super::{Cache, Previews};
@@ -8,7 +8,8 @@ use crate::sound;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime};
 
 /// how many pictures a clip gets, and the box they fit in
@@ -62,26 +63,73 @@ pub struct Got {
     pub done: bool,
 }
 
-/// the browser's end of the maker: what it wants pictures of now, and the pictures as they come
+/// what is wanted now, and how far the makers are with it
+#[derive(Default)]
+struct Wanted {
+    /// the newest list, most wanted first: the only one that counts
+    list: Vec<Want>,
+    /// what has been answered in full and is still on the list: the browser may not have seen the answer yet
+    answered: Vec<Want>,
+    /// the files in a maker's hands. a file is one maker's at a time, its poster and its previews
+    held: Vec<PathBuf>,
+    /// the browser's end is gone
+    gone: bool,
+    /// every list wanted so far, for the tests
+    #[cfg(test)]
+    sent: Vec<Vec<Want>>,
+}
+
+/// a maker's end of what the browser wants. the makers share it: each has a copy.
+#[derive(Clone)]
+pub struct Wants(Arc<(Mutex<Wanted>, Condvar)>);
+
+impl Wants {
+    fn lock(&self) -> MutexGuard<'_, Wanted> {
+        self.0 .0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// the lists wanted since this was last asked.
+    #[cfg(test)]
+    pub fn sent(&self) -> Vec<Vec<Want>> {
+        std::mem::take(&mut self.lock().sent)
+    }
+}
+
+/// the browser's end of the makers: what it wants pictures of now, and the pictures as they come
 pub struct Pictures {
-    wants: Sender<Vec<Want>>,
+    wants: Wants,
     got: Receiver<Got>,
 }
 
 impl Pictures {
-    /// the browser's end, and the maker's two for `serve`.
-    pub fn new() -> (Pictures, Receiver<Vec<Want>>, Sender<Got>) {
-        let ((wants, theirs), (got, ours)) = (mpsc::channel(), mpsc::channel());
-        (Pictures { wants, got: ours }, theirs, got)
+    /// the browser's end, and a maker's two for `serve`.
+    pub fn new() -> (Pictures, Wants, Sender<Got>) {
+        let wants = Wants(Arc::default());
+        let (got, ours) = mpsc::channel();
+        (Pictures { wants: wants.clone(), got: ours }, wants, got)
     }
 
     /// everything wanted now, most wanted first. it takes the place of whatever was wanted before.
     pub fn want(&self, list: Vec<Want>) {
-        let _ = self.wants.send(list);
+        let mut wanted = self.wants.lock();
+        #[cfg(test)]
+        wanted.sent.push(list.clone());
+        wanted.answered.retain(|w| list.contains(w));
+        wanted.list = list;
+        drop(wanted);
+        self.wants.0 .1.notify_all();
     }
 
     pub fn take(&self) -> Option<Got> {
         self.got.try_recv().ok()
+    }
+}
+
+impl Drop for Pictures {
+    /// the makers end with it
+    fn drop(&mut self) {
+        self.wants.lock().gone = true;
+        self.wants.0 .1.notify_all();
     }
 }
 
@@ -195,43 +243,39 @@ fn shrink(big: &[u16], w: u32, h: u32, by: u32) -> Vec<u8> {
     small
 }
 
-/// the maker's work, for a thread of its own: the pictures of each file wanted, in the order wanted, from the cache
-/// when they are there and from the file when not. the newest list is the only one that counts, and a file no
-/// longer in it is left at the next frame. nothing is made while a clip plays, and nothing on a network volume is
-/// read unless the want says its folder's previews were asked for (adr 0004). `open` is told when the poster alone is
-/// wanted: its reader then takes a key frame as it is. returns when the browser's end is gone.
-pub fn serve<R: Reader>(wants: Receiver<Vec<Want>>, got: Sender<Got>, cache: Option<Cache>, playing: &AtomicBool, mut open: impl FnMut(&Path, bool) -> Option<R>) {
-    let (mut list, mut at): (Vec<Want>, usize) = (Vec::new(), 0);
-    // what has been answered in full and is still on the list: the browser may not have seen the answer yet
-    let mut answered: Vec<Want> = Vec::new();
+/// a maker's work, for a thread of its own: the pictures of the most wanted file that is not answered and not in
+/// another maker's hands, from the cache when they are there and from the file when not, then of the next. the newest
+/// list is the only one that counts, and a file no longer in it is left at the next frame. nothing is made while a
+/// clip plays, and nothing on a network volume is read unless the want says its folder's previews were asked for
+/// (adr 0004); a maker without `asked_too` leaves those to another, so a share is read one file at a time. `open`
+/// is told when the poster alone is wanted: its reader then takes a key frame as it is. with nothing to make it
+/// waits, asleep, for a new list or for a file to be let go. returns when the browser's end is gone.
+pub fn serve<R: Reader>(wants: Wants, got: Sender<Got>, cache: Option<Cache>, playing: &AtomicBool, asked_too: bool, mut open: impl FnMut(&Path, bool) -> Option<R>) {
     loop {
-        // with nothing left to do, wait for a new list
-        let newer = if at < list.len() { wants.try_recv().map_err(|e| e == TryRecvError::Disconnected) } else { wants.recv().map_err(|_| true) };
-        match newer {
-            Ok(newer) => {
-                (list, at) = (newer, 0);
-                answered.retain(|w| list.contains(w));
-                continue;
+        let want = {
+            let mut wanted = wants.lock();
+            loop {
+                if wanted.gone {
+                    return;
+                }
+                let next = wanted.list.iter().find(|w| (asked_too || !w.asked) && !wanted.answered.contains(w) && !wanted.held.contains(&w.path)).cloned();
+                if let Some(want) = next {
+                    wanted.held.push(want.path.clone());
+                    break want;
+                }
+                wanted = wants.0 .1.wait(wanted).unwrap_or_else(|e| e.into_inner());
             }
-            Err(true) => return,
-            Err(false) => {}
-        }
-        let want = list[at].clone();
-        at += 1;
-        if answered.contains(&want) {
-            continue;
-        }
-        // still wanted, by the newest list
-        let mut wanted = || {
-            while let Ok(newer) = wants.try_recv() {
-                (list, at) = (newer, 0);
-            }
-            list.contains(&want)
         };
-        if make(&want, cache.as_ref(), &got, playing, &mut open, &mut wanted) {
-            answered.push(want);
+        // still wanted, by the newest list. no lock is held while the file is read
+        let mut still = || wants.lock().list.contains(&want);
+        let done = make(&want, cache.as_ref(), &got, playing, &mut open, &mut still);
+        let mut wanted = wants.lock();
+        wanted.held.retain(|path| *path != want.path);
+        if done && wanted.list.contains(&want) {
+            wanted.answered.push(want);
         }
-        answered.retain(|w| list.contains(w));
+        drop(wanted);
+        wants.0 .1.notify_all();
     }
 }
 
@@ -424,7 +468,7 @@ mod tests {
         let reads = Arc::new(AtomicUsize::new(0));
         let (pictures, wants, got) = Pictures::new();
         let theirs = reads.clone();
-        let worker = std::thread::spawn(move || serve(wants, got, None, &AtomicBool::new(false), |_, _| Some(Gray(theirs.clone(), false))));
+        let worker = std::thread::spawn(move || serve(wants, got, None, &AtomicBool::new(false), true, |_, _| Some(Gray(theirs.clone(), false))));
         let path = std::env::temp_dir().join("eyepiece-no-such-clip.mov");
         // the poster: the middle frame, and nothing else read
         assert_eq!(ask(&pictures, &path, false), [(5, 5)]);
@@ -442,7 +486,7 @@ mod tests {
         let reads = Arc::new(AtomicUsize::new(0));
         let (pictures, wants, got) = Pictures::new();
         let theirs = reads.clone();
-        let worker = std::thread::spawn(move || serve(wants, got, None, &AtomicBool::new(false), |_, _| Some(Gray(theirs.clone(), true))));
+        let worker = std::thread::spawn(move || serve(wants, got, None, &AtomicBool::new(false), true, |_, _| Some(Gray(theirs.clone(), true))));
         // the middle frame and the first cannot be read: the third in the order is the poster, and no more is read
         assert_eq!(ask(&pictures, &std::env::temp_dir().join("eyepiece-no-such-clip.mov"), false), [(2, 2)]);
         assert_eq!(reads.load(Ordering::Relaxed), 3);
@@ -489,7 +533,7 @@ mod tests {
         let reads = Arc::new(std::sync::Mutex::new(Vec::new()));
         let (pictures, wants, got) = Pictures::new();
         let theirs = reads.clone();
-        let worker = std::thread::spawn(move || serve(wants, got, None, &AtomicBool::new(false), |_, poster| Some(Grouped(frames, poster, theirs.clone(), unread, (0..frames).step_by(250).collect()))));
+        let worker = std::thread::spawn(move || serve(wants, got, None, &AtomicBool::new(false), true, |_, poster| Some(Grouped(frames, poster, theirs.clone(), unread, (0..frames).step_by(250).collect()))));
         pictures.want(vec![Want { path: std::env::temp_dir().join("eyepiece-no-such-clip.mov"), size: 1, modified: SystemTime::UNIX_EPOCH, all, asked: false }]);
         let mut given = Vec::new();
         loop {
@@ -539,13 +583,151 @@ mod tests {
         assert!(reads.iter().all(|(_, keys)| !keys), "the previews were read with key frames taken as they are");
     }
 
+    /// what the makers' readers were seen to do: the files being read now, the most at once, whether one file was
+    /// ever read by two at once, and a file whose reads wait while it is named here
+    #[derive(Default)]
+    struct Seen {
+        reading: Vec<PathBuf>,
+        most: usize,
+        twice: bool,
+        held: Option<PathBuf>,
+    }
+
+    /// a clip of ten frames that says when it is read. a read waits until `.2` files are read at once, for two
+    /// seconds at most, and while its file is the one held.
+    struct Watched(PathBuf, Arc<Mutex<Seen>>, usize);
+
+    impl Reader for Watched {
+        fn frames(&self) -> usize {
+            10
+        }
+        fn size(&self) -> (u32, u32) {
+            (8, 4)
+        }
+        fn rate(&self) -> f64 {
+            60.0
+        }
+        fn sound(&self) -> bool {
+            false
+        }
+        fn keys(&self) -> Option<Vec<usize>> {
+            None
+        }
+        fn read(&mut self, _frame: usize, w: u32, h: u32) -> Option<Vec<u16>> {
+            let mut seen = self.1.lock().unwrap();
+            seen.twice |= seen.reading.contains(&self.0);
+            seen.reading.push(self.0.clone());
+            seen.most = seen.most.max(seen.reading.len());
+            drop(seen);
+            let until = std::time::Instant::now() + Duration::from_secs(2);
+            while {
+                let seen = self.1.lock().unwrap();
+                seen.held.as_ref() == Some(&self.0) || (seen.most < self.2 && std::time::Instant::now() < until)
+            } {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let mut seen = self.1.lock().unwrap();
+            let at = seen.reading.iter().position(|path| *path == self.0).unwrap();
+            seen.reading.remove(at);
+            Some(vec![0; (w * h * 4) as usize])
+        }
+    }
+
+    /// makers of `Watched` clips, one for each of `asked_too`, whose reads wait for `at_once` files read at once.
+    fn makers(asked_too: &[bool], at_once: usize) -> (Pictures, Arc<Mutex<Seen>>, Vec<std::thread::JoinHandle<()>>) {
+        let seen = Arc::new(Mutex::new(Seen::default()));
+        let (pictures, wants, got) = Pictures::new();
+        let threads = asked_too
+            .iter()
+            .map(|&asked_too| {
+                let (wants, got, seen) = (wants.clone(), got.clone(), seen.clone());
+                std::thread::spawn(move || serve(wants, got, None, &AtomicBool::new(false), asked_too, |path, _| Some(Watched(path.to_path_buf(), seen.clone(), at_once))))
+            })
+            .collect();
+        (pictures, seen, threads)
+    }
+
+    fn clip(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("eyepiece-makers-{name}.mov"))
+    }
+
+    fn of(name: &str, all: bool, asked: bool) -> Want {
+        Want { path: clip(name), size: 1, modified: SystemTime::UNIX_EPOCH, all, asked }
+    }
+
+    /// the answers that come until each of `wants` is done: how many pictures each got.
+    fn gathered(pictures: &Pictures, wants: &[Want]) -> Vec<usize> {
+        let (mut made, mut done) = (vec![0; wants.len()], vec![false; wants.len()]);
+        while done.contains(&false) {
+            let got = pictures.got.recv_timeout(Duration::from_secs(20)).expect("an answer");
+            if let Some(i) = wants.iter().position(|w| *w == got.want) {
+                made[i] += got.pictures.len();
+                done[i] |= got.done;
+            }
+        }
+        made
+    }
+
+    #[test]
+    fn two_makers_make_two_files_at_once_and_each_file_once() {
+        let (pictures, seen, threads) = makers(&[true, false], 2);
+        let wants: Vec<Want> = ["a", "b", "c", "d"].iter().map(|name| of(name, false, false)).collect();
+        pictures.want(wants.clone());
+        assert_eq!(gathered(&pictures, &wants), [1, 1, 1, 1]);
+        let seen = seen.lock().unwrap();
+        assert_eq!((seen.most, seen.twice), (2, false));
+        drop(seen);
+        // both end with the browser's end
+        drop(pictures);
+        threads.into_iter().for_each(|thread| thread.join().unwrap());
+    }
+
+    #[test]
+    fn a_file_in_one_makers_hands_is_left_to_it_and_does_not_hold_the_next() {
+        let (pictures, seen, threads) = makers(&[true, true], 1);
+        seen.lock().unwrap().held = Some(clip("a"));
+        pictures.want(vec![of("a", false, false)]);
+        while seen.lock().unwrap().reading.is_empty() {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        // its poster is being read when its previews are wanted, and another file's poster after them: the other
+        // maker makes that, and leaves the first file alone
+        let wants = [of("a", true, false), of("b", false, false)];
+        pictures.want(wants.to_vec());
+        assert_eq!(gathered(&pictures, &wants[1..]), [1]);
+        assert_eq!(seen.lock().unwrap().reading, [clip("a")]);
+        // let go, the first file's previews are made: every frame, by one maker at a time
+        seen.lock().unwrap().held = None;
+        assert_eq!(gathered(&pictures, &wants[..1]), [10]);
+        assert!(!seen.lock().unwrap().twice, "a file was read by two makers at once");
+        drop(pictures);
+        threads.into_iter().for_each(|thread| thread.join().unwrap());
+    }
+
+    #[test]
+    fn a_maker_that_leaves_shares_alone_takes_no_file_whose_previews_were_asked_for() {
+        let (pictures, _seen, threads) = makers(&[false], 1);
+        let wants = [of("asked", false, true), of("plain", false, false)];
+        pictures.want(wants.to_vec());
+        assert_eq!(gathered(&pictures, &wants[1..]), [1]);
+        assert!(pictures.got.recv_timeout(Duration::from_millis(300)).is_err(), "it made a picture of a file whose previews were asked for");
+        drop(pictures);
+        threads.into_iter().for_each(|thread| thread.join().unwrap());
+        // a maker that takes them makes it
+        let (pictures, _seen, threads) = makers(&[true], 1);
+        pictures.want(wants.to_vec());
+        assert_eq!(gathered(&pictures, &wants), [1, 1]);
+        drop(pictures);
+        threads.into_iter().for_each(|thread| thread.join().unwrap());
+    }
+
     #[test]
     fn a_file_on_a_share_is_opened_only_when_its_folders_previews_were_asked_for() {
         let opened = Arc::new(std::sync::Mutex::new(Vec::new()));
         let (pictures, wants, got) = Pictures::new();
         let theirs = opened.clone();
         let worker = std::thread::spawn(move || {
-            serve(wants, got, None, &AtomicBool::new(false), |path, _| {
+            serve(wants, got, None, &AtomicBool::new(false), true, |path, _| {
                 theirs.lock().unwrap().push(path.to_path_buf());
                 Some(Gray(Arc::new(AtomicUsize::new(0)), false))
             })

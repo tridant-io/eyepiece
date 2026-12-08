@@ -3600,12 +3600,12 @@ mod tests {
             std::thread::sleep(Duration::from_millis(25));
         }
         assert!(!state.stale.contains(&shared(&shots)), "the folder shown was not listed again");
-        assert_eq!(wants.try_iter().flatten().count(), 0, "a picture was wanted of a file on a share");
+        assert_eq!(wants.sent().into_iter().flatten().count(), 0, "a picture was wanted of a file on a share");
         assert!(!state.metas.busy() && state.read.is_empty(), "a file on a share was read for its metadata");
 
         state.click(Click::Previews(shared(&shots)));
         pass(&ctx, &mut state, time, None);
-        let wanted = wants.try_iter().last().expect("pictures are wanted");
+        let wanted = wants.sent().pop().expect("pictures are wanted");
         let mut of: Vec<PathBuf> = wanted.iter().map(|w| w.path.clone()).collect();
         of.sort();
         assert_eq!(of, [shared(&shots).join("a.mov"), shared(&shots).join("b.mov")]);
@@ -3614,7 +3614,7 @@ mod tests {
         state.click(Click::Place(shared(&other)));
         listed(&ctx, &mut state, &shared(&other), &mut time);
         pass(&ctx, &mut state, time, None);
-        assert_eq!(wants.try_iter().last().map(|w| w.len()), Some(0));
+        assert_eq!(wants.sent().pop().map(|w| w.len()), Some(0));
     }
 
     /// a browser on a path of folders none of which is on the disk: a place and the folders f1, f2, … one in another,
@@ -4371,7 +4371,7 @@ mod tests {
         for _ in 0..120 {
             real.pass(vec![egui::Event::PointerMoved(over)]);
         }
-        assert_eq!(wants.try_iter().flatten().count(), 0, "a picture was wanted of a file on a share");
+        assert_eq!(wants.sent().into_iter().flatten().count(), 0, "a picture was wanted of a file on a share");
         assert!(!real.browser.state().metas.busy() && real.browser.state().read.is_empty(), "a file on a share was read for its metadata");
         // previews asked of the folder they are in, before they were picked, are not theirs: not in the grid, and not
         // in the list view, which wants the selected file's picture for the metadata column
@@ -4379,12 +4379,12 @@ mod tests {
         real.rest();
         real.browser.state().click(Click::View(View::List));
         real.rest();
-        assert_eq!(wants.try_iter().flatten().count(), 0, "a picture was wanted of a file in a folder whose previews were not asked for");
+        assert_eq!(wants.sent().into_iter().flatten().count(), 0, "a picture was wanted of a file in a folder whose previews were not asked for");
         real.browser.state().click(Click::View(View::Both));
         let main = real.browser.state().nav.main().folder.clone();
         real.browser.state().click(Click::Previews(main));
         real.rest();
-        let mut of: Vec<PathBuf> = wants.try_iter().last().expect("pictures are wanted").iter().map(|w| w.path.clone()).collect();
+        let mut of: Vec<PathBuf> = wants.sent().pop().expect("pictures are wanted").iter().map(|w| w.path.clone()).collect();
         of.sort();
         assert_eq!(of, [reel("reel_a").join("a1.mov"), reel("reel_a").join("a2.mov"), reel("reel_c").join("c1.mov")]);
         // played: what is counted is kept while the player's ask stands, and plays when asked for again, though

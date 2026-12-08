@@ -27,19 +27,33 @@ const WAIT: Duration = Duration::from_secs(5);
 /// (2026-12-08). a slower disk reads a file this size in seconds; larger files keep their plain card
 const COUNT_UP_TO: u64 = 1 << 30;
 
-/// starts the maker. it makes nothing while `playing` is set. None when its thread will not start.
+/// how many makers of the browser's pictures there are. two made a folder's posters 1.7 to 1.9 times as fast as one
+/// and four made them no faster on 4K clips for twice the graphics memory (docs/development.md, 2026-12-08)
+const MAKERS: usize = 2;
+
+/// starts the makers, each a thread with a device of its own. they make nothing while `playing` is set. the first
+/// alone reads a share's files, so a share is read one file at a time. None when no thread will start.
 pub fn start(playing: Arc<AtomicBool>) -> Option<Pictures> {
     let (pictures, wants, got) = Pictures::new();
-    let work = move || {
-        // the device is made when the first picture is wanted, not at launch: a player that never shows its browser
-        // never pays for it. with no device there are no pictures, and the cards stay plain
-        let gpu: OnceCell<Option<Gpu>> = OnceCell::new();
-        make::serve(wants, got, Cache::open(), &playing, |path, poster| {
-            let open = Open::for_picture(gpu.get_or_init(|| Gpu::offscreen().ok()).as_ref()?, path, &playing)?;
-            Some(if poster { open.keys_only() } else { open })
-        });
+    let maker = |asked_too: bool| {
+        let (wants, got, playing) = (wants.clone(), got.clone(), playing.clone());
+        let work = move || {
+            // the device is made when the first picture is wanted of this maker, not at launch: a player that never
+            // shows its browser never pays for it. with no device there are no pictures, and the cards stay plain
+            let gpu: OnceCell<Option<Gpu>> = OnceCell::new();
+            make::serve(wants, got, Cache::open(), &playing, asked_too, |path, poster| {
+                let open = Open::for_picture(gpu.get_or_init(|| Gpu::offscreen().ok()).as_ref()?, path, &playing)?;
+                Some(if poster { open.keys_only() } else { open })
+            });
+        };
+        std::thread::Builder::new().name("pictures".into()).spawn(work).is_ok()
     };
-    std::thread::Builder::new().name("pictures".into()).spawn(work).ok().map(|_| pictures)
+    // without the others the first makes them all
+    let started = maker(true);
+    (1..MAKERS).for_each(|_| {
+        maker(false);
+    });
+    started.then_some(pictures)
 }
 
 /// starts the spare reader of the clip on screen, which wakes the window when it has an answer, and makes no timebar
@@ -624,7 +638,7 @@ mod tests {
             let (pictures, wants, got) = Pictures::new();
             let worker = std::thread::spawn(move || {
                 let gpu = Gpu::offscreen().expect("a graphics device");
-                make::serve(wants, got, None, &AtomicBool::new(false), |path, poster| Open::new(&gpu, path).map(|open| if poster { open.keys_only() } else { open }));
+                make::serve(wants, got, None, &AtomicBool::new(false), true, |path, poster| Open::new(&gpu, path).map(|open| if poster { open.keys_only() } else { open }));
             });
             let ask = |all| {
                 pictures.want(vec![make::Want { path: media(name), size: 1, modified: std::time::SystemTime::UNIX_EPOCH, all, asked: false }]);
