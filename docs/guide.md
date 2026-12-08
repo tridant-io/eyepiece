@@ -208,6 +208,7 @@ a folder's clips, played in name order in one tab. press **open folder** in the 
 - **network folders are look-only:** names, sizes and dates, until you open a file, play it in the metadata column, or press **make previews**.
 - previews are cached in the system's cache folder, never near your media.
 - a file that does not list its frames up front (an mkv, a fragmented mp4) has to be read through once before its card can have a picture. on this machine's own disks that is done for files up to 1 GB; a larger one, and one on a removable or network volume, keeps a plain card with its type until it is opened.
+- the cards' pictures are made two files at a time, behind everything else, and never while a clip plays: a card whose picture was on its way when a clip began gets it when the clip stops. a few seconds after the last one is made, eyepiece lets go of the memory it made them with.
 
 ---
 
