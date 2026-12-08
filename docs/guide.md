@@ -383,7 +383,7 @@ in the browser, letters select names instead of running commands:
 |---|---|
 | **video** | hap (hap, hap alpha, hap q, hap q alpha, hap alpha-only, hap r, hap hdr), notchlc, prores (422 proxy to 4444 xq), h.264, hevc (8 and 10-bit), vp9 |
 | **containers** | mov, mp4 (fragmented too), m4v, mkv, webm |
-| **stills** | png, jpeg, tiff, tga, dpx, exr: one file, or a numbered sequence as one clip. svg, drawn at the size it states with its longer side brought up to 2048 pixels or down to 4096; a numbered run of svgs is a set of drawings, each its own, not a sequence |
+| **stills** | png, jpeg, tiff, tga, dpx, exr: one file, or a numbered sequence as one clip. svg, drawn at the size it states with its longer side brought up to 2048 pixels or down to 4096, and smaller, or not at all, when it asks for more drawing than one picture may take; the title says "drawn". a numbered run of svgs is a set of drawings, each its own, not a sequence. an image inside an svg is drawn up to 4096 × 4096, an svg inside it not at all, and nothing it names outside itself is read |
 | **sound** | a clip's sound track, and wav, w64, aif, aiff, caf, mp3, flac, m4a, aac, ogg, opus, wma, ac3, eac3 and dts files (see [sound files](#sound-files)) |
 | **decoding** | hap on the GPU. h.264, hevc and vp9 on the GPU where it can, else in software. prores and notchlc in software. on macOS, h.264, hevc and prores 422 use the system's decoder |
 | **export** | copies of any of these. h.264 and hevc from the GPU's or the system's own encoder, prores, hap and png sequences. sound as aac from the system, or as pcm |
