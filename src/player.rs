@@ -2677,6 +2677,7 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 tabs: tabs.all.iter().map(Tab::name).collect(),
                 places: tabs.all.iter().map(|t| t.played.as_ref().map(|p| ui::Place { folder: &p.title, at: p.at, count: p.items.len(), clip: t.clip_name() })).collect(),
                 files: tabs.all.iter().map(|t| t.path.as_deref().map(Path::new)).collect(),
+                viewing: tabs.all.iter().map(|t| !t.browsing()).collect(),
                 current: tabs.up,
                 clip: tab.view.as_ref().map(|v| {
                     let (cut, no_replace) = copied(v);
@@ -3756,7 +3757,7 @@ mod tests {
             }
             let asked = {
                 let model = clip.model(window, None, &settings, Facts::Reading, "", (settings::Loop::One, false));
-                let mut out = ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &settings });
+                let mut out = ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model), error: None, opening: None, list: None, viewing: Vec::new(), browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &settings });
                 out.textures.clear();
                 out.actions
             };
