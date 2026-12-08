@@ -249,23 +249,37 @@ fn shrink(big: &[u16], w: u32, h: u32, by: u32) -> Vec<u8> {
 /// clip plays, and nothing on a network volume is read unless the want says its folder's previews were asked for
 /// (adr 0004); a maker without `asked_too` leaves those to another, so a share is read one file at a time. `open`
 /// is told when the poster alone is wanted: its reader then takes a key frame as it is. with nothing to make it
-/// waits, asleep, for a new list or for a file to be let go. returns when the browser's end is gone.
-pub fn serve<R: Reader>(wants: Wants, got: Sender<Got>, cache: Option<Cache>, playing: &AtomicBool, asked_too: bool, mut open: impl FnMut(&Path, bool) -> Option<R>) {
+/// waits, asleep, for a new list or for a file to be let go. returns false when the browser's end is gone, and
+/// true when it has had nothing to make for `rest`: its caller then lets go of what `open` holds to make with (a
+/// graphics device and what the decoders left on it) and serves again.
+pub fn serve<R: Reader>(wants: Wants, got: Sender<Got>, cache: Option<Cache>, playing: &AtomicBool, asked_too: bool, rest: Option<Duration>, mut open: impl FnMut(&Path, bool) -> Option<R>) -> bool {
+    // nothing has been made since it last rested: there is nothing to let go of
+    let mut made = false;
     loop {
         let want = {
             let mut wanted = wants.lock();
             loop {
                 if wanted.gone {
-                    return;
+                    return false;
                 }
                 let next = wanted.list.iter().find(|w| (asked_too || !w.asked) && !wanted.answered.contains(w) && !wanted.held.contains(&w.path)).cloned();
                 if let Some(want) = next {
                     wanted.held.push(want.path.clone());
                     break want;
                 }
-                wanted = wants.0 .1.wait(wanted).unwrap_or_else(|e| e.into_inner());
+                wanted = match rest.filter(|_| made) {
+                    Some(rest) => {
+                        let (wanted, waited) = wants.0 .1.wait_timeout(wanted, rest).unwrap_or_else(|e| e.into_inner());
+                        if waited.timed_out() {
+                            return true;
+                        }
+                        wanted
+                    }
+                    None => wants.0 .1.wait(wanted).unwrap_or_else(|e| e.into_inner()),
+                };
             }
         };
+        made = true;
         // still wanted, by the newest list. no lock is held while the file is read
         let mut still = || wants.lock().list.contains(&want);
         let done = make(&want, cache.as_ref(), &got, playing, &mut open, &mut still);
@@ -474,7 +488,7 @@ mod tests {
         let reads = Arc::new(AtomicUsize::new(0));
         let (pictures, wants, got) = Pictures::new();
         let theirs = reads.clone();
-        let worker = std::thread::spawn(move || serve(wants, got, None, &AtomicBool::new(false), true, |_, _| Some(Gray(theirs.clone(), false))));
+        let worker = std::thread::spawn(move || serve(wants, got, None, &AtomicBool::new(false), true, None, |_, _| Some(Gray(theirs.clone(), false))));
         let path = std::env::temp_dir().join("eyepiece-no-such-clip.mov");
         // the poster: the middle frame, and nothing else read
         assert_eq!(ask(&pictures, &path, false), [(5, 5)]);
@@ -492,7 +506,7 @@ mod tests {
         let reads = Arc::new(AtomicUsize::new(0));
         let (pictures, wants, got) = Pictures::new();
         let theirs = reads.clone();
-        let worker = std::thread::spawn(move || serve(wants, got, None, &AtomicBool::new(false), true, |_, _| Some(Gray(theirs.clone(), true))));
+        let worker = std::thread::spawn(move || serve(wants, got, None, &AtomicBool::new(false), true, None, |_, _| Some(Gray(theirs.clone(), true))));
         // the middle frame and the first cannot be read: the third in the order is the poster, and no more is read
         assert_eq!(ask(&pictures, &std::env::temp_dir().join("eyepiece-no-such-clip.mov"), false), [(2, 2)]);
         assert_eq!(reads.load(Ordering::Relaxed), 3);
@@ -539,7 +553,7 @@ mod tests {
         let reads = Arc::new(std::sync::Mutex::new(Vec::new()));
         let (pictures, wants, got) = Pictures::new();
         let theirs = reads.clone();
-        let worker = std::thread::spawn(move || serve(wants, got, None, &AtomicBool::new(false), true, |_, poster| Some(Grouped(frames, poster, theirs.clone(), unread, (0..frames).step_by(250).collect()))));
+        let worker = std::thread::spawn(move || serve(wants, got, None, &AtomicBool::new(false), true, None, |_, poster| Some(Grouped(frames, poster, theirs.clone(), unread, (0..frames).step_by(250).collect()))));
         pictures.want(vec![Want { path: std::env::temp_dir().join("eyepiece-no-such-clip.mov"), size: 1, modified: SystemTime::UNIX_EPOCH, all, asked: false }]);
         let mut given = Vec::new();
         loop {
@@ -647,7 +661,9 @@ mod tests {
             .iter()
             .map(|&asked_too| {
                 let (wants, got, seen) = (wants.clone(), got.clone(), seen.clone());
-                std::thread::spawn(move || serve(wants, got, None, &AtomicBool::new(false), asked_too, |path, _| Some(Watched(path.to_path_buf(), seen.clone(), at_once))))
+                std::thread::spawn(move || {
+                    serve(wants, got, None, &AtomicBool::new(false), asked_too, None, |path, _| Some(Watched(path.to_path_buf(), seen.clone(), at_once)));
+                })
             })
             .collect();
         (pictures, seen, threads)
@@ -737,7 +753,7 @@ mod tests {
         let worker = std::thread::spawn(move || {
             let mut opened = 0;
             let playing = theirs.clone();
-            serve(wants, got, None, &theirs, true, move |_, _| {
+            serve(wants, got, None, &theirs, true, None, move |_, _| {
                 opened += 1;
                 // the first opening is cut short by a clip that begins to play
                 if opened == 1 {
@@ -758,12 +774,32 @@ mod tests {
     }
 
     #[test]
+    fn a_maker_with_nothing_to_make_for_a_while_says_so_once_it_has_made_something() {
+        let (pictures, wants, got) = Pictures::new();
+        let rest = Some(Duration::from_millis(150));
+        let serve_once = |wants: Wants, got: Sender<Got>| std::thread::spawn(move || serve(wants, got, None, &AtomicBool::new(false), true, rest, |_, _| Some(Gray(Arc::new(AtomicUsize::new(0)), false))));
+        // it has made nothing: there is nothing to let go of, and it waits on, however long
+        let worker = serve_once(wants.clone(), got.clone());
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!worker.is_finished(), "a maker that had made nothing rested");
+        // a poster made, and nothing more wanted: it rests, and says so
+        let path = std::env::temp_dir().join("eyepiece-no-such-clip.mov");
+        assert_eq!(ask(&pictures, &path, false), [(5, 5)]);
+        assert!(worker.join().unwrap(), "it did not say it rested");
+        // served again, it makes what is wanted next, and ends with the browser's end
+        let worker = serve_once(wants, got);
+        assert_eq!(ask(&pictures, &path, true).len(), 10);
+        drop(pictures);
+        assert!(!worker.join().unwrap(), "it rested when the browser's end was gone");
+    }
+
+    #[test]
     fn a_file_on_a_share_is_opened_only_when_its_folders_previews_were_asked_for() {
         let opened = Arc::new(std::sync::Mutex::new(Vec::new()));
         let (pictures, wants, got) = Pictures::new();
         let theirs = opened.clone();
         let worker = std::thread::spawn(move || {
-            serve(wants, got, None, &AtomicBool::new(false), true, |path, _| {
+            serve(wants, got, None, &AtomicBool::new(false), true, None, |path, _| {
                 theirs.lock().unwrap().push(path.to_path_buf());
                 Some(Gray(Arc::new(AtomicUsize::new(0)), false))
             })

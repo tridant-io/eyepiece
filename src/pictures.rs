@@ -30,6 +30,10 @@ const COUNT_UP_TO: u64 = 1 << 30;
 /// how many makers of the browser's pictures there are. two made a folder's posters 1.5 to 1.8 times as fast as one;
 /// four were about 1.3 times as fast again on 4K clips, for twice the graphics memory (docs/development.md, 2026-12-08)
 const MAKERS: usize = 2;
+/// how long a maker has nothing to make before it lets its device go, with what the decoders left on it: after the
+/// posters of a folder of 4K clips the player held 74 MB with it let go, against 513 to 524 MB (docs/development.md,
+/// 2026-12-08). the next picture wanted then waits for a new device, about 0.15 s
+const REST: Duration = Duration::from_secs(5);
 
 /// starts the makers, each a thread with a device of its own. they make nothing while `playing` is set. the first
 /// alone reads a share's files, so a share is read one file at a time. None when no thread will start.
@@ -37,14 +41,18 @@ pub fn start(playing: Arc<AtomicBool>) -> Option<Pictures> {
     let (pictures, wants, got) = Pictures::new();
     let maker = |asked_too: bool| {
         let (wants, got, playing) = (wants.clone(), got.clone(), playing.clone());
-        let work = move || {
+        let work = move || loop {
             // the device is made when the first picture is wanted of this maker, not at launch: a player that never
-            // shows its browser never pays for it. with no device there are no pictures, and the cards stay plain
+            // shows its browser never pays for it. with no device there are no pictures, and the cards stay plain.
+            // a maker with nothing to make for a while lets its device go, and what the decoders left on it
             let gpu: OnceCell<Option<Gpu>> = OnceCell::new();
-            make::serve(wants, got, Cache::open(), &playing, asked_too, |path, poster| {
+            let rested = make::serve(wants.clone(), got.clone(), Cache::open(), &playing, asked_too, Some(REST), |path, poster| {
                 let open = Open::for_picture(gpu.get_or_init(|| Gpu::offscreen().ok()).as_ref()?, path, &playing)?;
                 Some(if poster { open.keys_only() } else { open })
             });
+            if !rested {
+                break;
+            }
         };
         std::thread::Builder::new().name("pictures".into()).spawn(work).is_ok()
     };
@@ -638,7 +646,7 @@ mod tests {
             let (pictures, wants, got) = Pictures::new();
             let worker = std::thread::spawn(move || {
                 let gpu = Gpu::offscreen().expect("a graphics device");
-                make::serve(wants, got, None, &AtomicBool::new(false), true, |path, poster| Open::new(&gpu, path).map(|open| if poster { open.keys_only() } else { open }));
+                make::serve(wants, got, None, &AtomicBool::new(false), true, None, |path, poster| Open::new(&gpu, path).map(|open| if poster { open.keys_only() } else { open }));
             });
             let ask = |all| {
                 pictures.want(vec![make::Want { path: media(name), size: 1, modified: std::time::SystemTime::UNIX_EPOCH, all, asked: false }]);
