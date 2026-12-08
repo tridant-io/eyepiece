@@ -192,7 +192,19 @@ impl Browser {
         self.state.as_ref().is_some_and(|state| state.walks.busy())
     }
 
-    /// what control + E exports here: the videos picked together, in name order, else the video selected
+    /// what these files are, as the listing has them; before there is one, by their names
+    pub fn kinds_of(&self, files: &[PathBuf]) -> Kinds {
+        match &self.state {
+            Some(state) => state.kinds_of(files),
+            None => Kinds(files.iter().filter_map(|file| named_kind(file)).fold([0; 4], |mut counts, kind| {
+                counts[kind] += 1;
+                counts
+            })),
+        }
+    }
+
+    /// what control + E exports here: of the files picked together, in name order, else of the one selected, what
+    /// export takes
     pub fn export_files(&self) -> Vec<PathBuf> {
         self.state.as_ref().map_or_else(Vec::new, State::export_files)
     }
@@ -837,14 +849,41 @@ impl State {
         files.iter().all(|file| reads(file) == Some(true))
     }
 
-    /// what control + E, and the export button under the metadata, export: the videos picked together, else the one
-    /// selected
-    fn export_files(&self) -> Vec<PathBuf> {
-        if self.picked.len() > 1 {
-            self.picked_in_order()
-        } else {
-            self.nav.card().map(|card| vec![card.path.clone()]).unwrap_or_default()
+    /// what these files are, as the listing has them; one it does not list, by its name
+    fn kinds_of(&self, files: &[PathBuf]) -> Kinds {
+        let mut kinds = Kinds::default();
+        for kind in files.iter().filter_map(|file| self.kind_of_file(file)) {
+            kinds.0[kind] += 1;
         }
+        kinds
+    }
+
+    /// which of `KINDS` a file is, as the listing has it; one it does not list, by its name (`named_kind`)
+    fn kind_of_file(&self, file: &Path) -> Option<usize> {
+        let listed = file.parent().and_then(|folder| self.nav.entries(folder).iter().find(|e| e.path == file));
+        listed.map_or_else(|| named_kind(file), kind_of)
+    }
+
+    /// what a row of the right-click menu says: play names what is picked by what it is, and export, of several, what
+    /// it exports and how many, never "picked" (the owner, 2026-11-27): "export 4 videos", "export 1 video and 2 images"
+    fn said(&self, row: &MenuRow) -> String {
+        match &row.2 {
+            Click::OpenPicked => format!("play the picked {}", self.kinds_of(&self.picked).named()),
+            Click::Export(files) if files.len() > 1 => format!("export {}", self.kinds_of(files).counted()),
+            _ => row.0.to_string(),
+        }
+    }
+
+    /// what export takes of these files: videos, sequences and images. a sound file has no picture, and an svg is a
+    /// drawing, which export does not take yet (`clip::for_export`)
+    fn exportable(&self, files: Vec<PathBuf>) -> Vec<PathBuf> {
+        files.into_iter().filter(|file| matches!(self.kind_of_file(file), Some(0..=2)) && !crate::media::svg::is_svg(&file.to_string_lossy())).collect()
+    }
+
+    /// what control + E, the export button under the metadata and the menu's export export: of the files picked
+    /// together, else of the one selected, what export takes
+    fn export_files(&self) -> Vec<PathBuf> {
+        self.exportable(if self.picked.len() > 1 { self.picked_in_order() } else { self.nav.card().map(|card| vec![card.path.clone()]).unwrap_or_default() })
     }
 
     /// a folder files were opened from, first among the recent ones. a place of the sidebar is there already
@@ -2002,7 +2041,8 @@ impl State {
         // with several videos picked the one action opens them all, one after another. export, last, is on them all
         let many = self.picked.len() > 1;
         let first = if many { ("open selected", Click::OpenPicked) } else { ("open", Click::Open(card.path.clone())) };
-        let acts = [first].into_iter().chain(third.filter(|_| !many)).chain([("export", Click::Export(self.export_files()))]);
+        let exported = self.export_files();
+        let acts = [first].into_iter().chain(third.filter(|_| !many)).chain((!exported.is_empty()).then_some(("export", Click::Export(exported))));
         for (i, (label, click)) in acts.enumerate() {
             let strong = i == 0;
             let galley = painter.layout_no_wrap(label.to_string(), font(SANS, 12.0), if strong { ON_STRONG } else { FG });
@@ -2094,8 +2134,9 @@ impl State {
                     rows.push(("open", if many { "" } else { "enter" }, Click::Open(file.clone()), None));
                     rows.push((if self.new_tab { "open in this tab" } else { "open in a new tab" }, "", Click::OpenIn(file.clone(), !self.new_tab), None));
                 }
+                // its words name what is picked (`said`)
                 if many {
-                    rows.push((picked_words(&self.picked), "enter", Click::OpenPicked, None));
+                    rows.push(("play the picked", "enter", Click::OpenPicked, None));
                 }
                 if local && !entry.away {
                     rows.push((reveal, "", Click::Reveal(file.clone()), None));
@@ -2104,9 +2145,10 @@ impl State {
                 if nav::readable(entry) && !nav::reads_metadata(self.nav.volume, entry, self.asked.contains(file)) {
                     rows.push(("read metadata", "", Click::Read(file.clone()), None));
                 }
-                // after a rule: what is picked, or this one. its words say how many (`said`)
-                if is_card(entry) {
-                    rows.push(("export", "ctrl E", Click::Export(if many { self.picked_in_order() } else { vec![file.clone()] }), None));
+                // after a rule: what export takes of what is picked, or of this one. its words say how many (`said`)
+                let exported = self.exportable(if many { self.picked_in_order() } else { vec![file.clone()] });
+                if is_card(entry) && !exported.is_empty() {
+                    rows.push(("export", "ctrl E", Click::Export(exported), None));
                 }
             }
             On::Folder(folder) | On::Shown(folder) => {
@@ -2161,11 +2203,12 @@ impl State {
         let last = self.menu_rect;
         let at = Pos2::new(corner.x.min(room.right() - last.width()).max(room.left()), corner.y.min(room.bottom() - last.height()).max(room.top()));
         let mut chosen = None;
-        let drawn = widgets::menu(ui, "brw-menu", at, Align2::LEFT_TOP, MENU_WIDTH, 1.0, |ui| {
+        let rows: Vec<(String, MenuRow)> = rows.into_iter().map(|row| (self.said(&row), row)).collect();
+        let width = rows.iter().map(|(words, (_, key, _, view))| menu_wide(ui.painter(), words, key, *view)).fold(MENU_WIDTH, f32::max);
+        let drawn = widgets::menu(ui, "brw-menu", at, Align2::LEFT_TOP, width, 1.0, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let mut ruled = false;
-            for (i, row) in rows.into_iter().enumerate() {
-                let words = said(&row);
+            for (i, (words, row)) in rows.into_iter().enumerate() {
                 let (_, key, click, view) = row;
                 // the views, and export, each after a rule
                 if (view.is_some() && !std::mem::replace(&mut ruled, true)) || matches!(click, Click::Export(_)) {
@@ -2200,13 +2243,13 @@ impl State {
     }
 }
 
-/// what a row of the right-click menu says: its words, and for export of several videos how many, never "picked"
-/// (the owner, 2026-11-27): "export 4 videos"
-fn said(row: &MenuRow) -> String {
-    match &row.2 {
-        Click::Export(files) if files.len() > 1 => format!("export {} videos", files.len()),
-        _ => row.0.to_string(),
-    }
+/// how wide the right-click menu has to be for a row: its border and padding 26, the row's insets 6 each side, its
+/// words, and 12 at least before its key. the menu is MENU_WIDTH, and wider for a row that names many kinds of file
+fn menu_wide(painter: &Painter, words: &str, key: &str, view: Option<bool>) -> f32 {
+    let family = if view == Some(true) { "sans-semibold" } else { SANS };
+    let wide = painter.layout_no_wrap(words.to_string(), font(family, 12.0), FG).size().x;
+    let cap = if key.is_empty() { 0.0 } else { painter.layout_no_wrap(key.to_string(), font(MONO_MEDIUM, 10.0), DIM).size().x + 10.0 };
+    26.0 + 6.0 + wide + 12.0 + cap + 6.0
 }
 
 /// `one` of `all`, the videos or the folders that can be picked together, pressed with control held: one more picked,
@@ -2436,24 +2479,74 @@ fn holds<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> String {
     if entries.is_empty() {
         return "empty".to_string();
     }
-    let count = |kind: fn(&Entry) -> bool| entries.iter().filter(|e| kind(e)).count();
-    let counts = [
-        (count(|e| e.kind == Kind::Folder), "folder"),
-        (count(|e| e.kind == Kind::Clip && !browse::is_sound(&e.name) && !browse::is_still(&e.name)), "video"),
-        (count(|e| matches!(e.kind, Kind::Sequence { .. })), "sequence"),
-        (count(|e| e.kind == Kind::Clip && browse::is_still(&e.name)), "image"),
-        (count(|e| e.kind == Kind::Clip && browse::is_sound(&e.name)), "sound file"),
-    ];
-    counts.iter().filter(|(n, _)| *n > 0).map(|(n, what)| format!("{n} {what}{}", if *n == 1 { "" } else { "s" })).collect::<Vec<_>>().join(" · ")
+    let folders = entries.iter().filter(|e| e.kind == Kind::Folder).count();
+    let folders = (folders > 0).then(|| format!("{folders} folder{}", if folders == 1 { "" } else { "s" }));
+    folders.into_iter().chain(Kinds::of(entries.iter().copied()).each()).collect::<Vec<_>>().join(" · ")
 }
 
-/// the menu's words for playing the files picked together: videos, sound files, or both
-fn picked_words(picked: &[PathBuf]) -> &'static str {
-    let sounds = picked.iter().filter(|file| browse::is_sound(&file.to_string_lossy())).count();
-    match sounds {
-        0 => "play the picked videos",
-        n if n == picked.len() => "play the picked sound files",
-        _ => "play the picked files",
+/// the kinds of file the path line counts, in its order: each as one, and as several
+const KINDS: [(&str, &str); 4] = [("video", "videos"), ("sequence", "sequences"), ("image", "images"), ("sound file", "sound files")];
+
+/// which of `KINDS` an entry is: none for a folder, or a file that is not media
+fn kind_of(entry: &Entry) -> Option<usize> {
+    match entry.kind {
+        Kind::Sequence { .. } => Some(1),
+        Kind::Clip if browse::is_sound(&entry.name) => Some(3),
+        Kind::Clip if browse::is_still(&entry.name) => Some(2),
+        Kind::Clip => Some(0),
+        _ => None,
+    }
+}
+
+/// how many of each of `KINDS` some files are, for the words that name them exactly (the owner, 2026-12-08: "accuracy
+/// is critical here")
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Kinds(pub(crate) [usize; 4]);
+
+impl Kinds {
+    fn of<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> Kinds {
+        let mut kinds = Kinds::default();
+        for kind in entries.into_iter().filter_map(kind_of) {
+            kinds.0[kind] += 1;
+        }
+        kinds
+    }
+
+    /// each kind there is with its count, in the path line's order: "1 video", "3 images"
+    fn each(self) -> impl Iterator<Item = String> {
+        self.0.into_iter().zip(KINDS).filter(|(n, _)| *n > 0).map(|(n, (one, several))| format!("{n} {}", if n == 1 { one } else { several }))
+    }
+
+    /// what they are, counted: "3 images", "1 video and 2 images", "2 videos, 1 sequence and 3 images"
+    pub fn counted(self) -> String {
+        listed(self.each().collect())
+    }
+
+    /// what they are, each kind as one or several as it has them: "images", "video and images", "videos, image and
+    /// sound files"
+    pub fn named(self) -> String {
+        listed(self.0.into_iter().zip(KINDS).filter(|(n, _)| *n > 0).map(|(n, (one, several))| (if n == 1 { one } else { several }).to_string()).collect())
+    }
+}
+
+/// which of `KINDS` a file is by its name alone, for one no listing has: never a sequence, which only a listing finds
+fn named_kind(file: &Path) -> Option<usize> {
+    let name = file.to_string_lossy();
+    if browse::is_sound(&name) {
+        Some(3)
+    } else if browse::is_still(&name) {
+        Some(2)
+    } else {
+        browse::is_media(&name).then_some(0)
+    }
+}
+
+/// "a", "a and b", "a, b and c"
+fn listed(mut parts: Vec<String>) -> String {
+    match parts.pop() {
+        None => String::new(),
+        Some(last) if parts.is_empty() => last,
+        Some(last) => format!("{} and {last}", parts.join(", ")),
     }
 }
 
@@ -3154,9 +3247,93 @@ mod tests {
         let Some(Chosen::PlayTree(of, Ok(clips))) = played(&mut state, Some("z 10.wav")) else { panic!("a sound file's folder is played as its sound files") };
         assert_eq!((of, clips.items, clips.deep), (folder.clone(), vec![at("z 9.WAV"), at("z 10.wav")], false));
         assert!(matches!(played(&mut state, Some("b.mov")), Some(Chosen::PlayFolder(of)) if of == folder), "a video's folder plays as it did");
-        assert_eq!(picked_words(&[at("a.mov"), at("b.mov")]), "play the picked videos");
-        assert_eq!(picked_words(&[at("z 9.WAV"), at("z 10.wav")]), "play the picked sound files");
-        assert_eq!(picked_words(&[at("a.mov"), at("z 10.wav")]), "play the picked files");
+        let play = |state: &mut State, picked: &[&str]| {
+            state.picked = picked.iter().map(|name| at(name)).collect();
+            state.said(&("", "", Click::OpenPicked, None))
+        };
+        assert_eq!(play(&mut state, &["a.mov", "b.mov"]), "play the picked videos");
+        assert_eq!(play(&mut state, &["z 9.WAV", "z 10.wav"]), "play the picked sound files");
+        assert_eq!(play(&mut state, &["a.mov", "z 10.wav"]), "play the picked video and sound file");
+    }
+
+    /// files picked are named by what they are, in the path line's words and order, one or several as each kind has
+    /// them (the owner, 2026-12-08, of three images the menu called videos: "accuracy is critical here")
+    #[test]
+    fn picked_files_are_named_by_what_they_are() {
+        let table = [
+            ([1, 0, 0, 0], "video", "1 video"),
+            ([3, 0, 0, 0], "videos", "3 videos"),
+            ([0, 1, 0, 0], "sequence", "1 sequence"),
+            ([0, 2, 0, 0], "sequences", "2 sequences"),
+            ([0, 0, 1, 0], "image", "1 image"),
+            ([0, 0, 3, 0], "images", "3 images"),
+            ([0, 0, 0, 1], "sound file", "1 sound file"),
+            ([0, 0, 0, 2], "sound files", "2 sound files"),
+            ([2, 2, 0, 0], "videos and sequences", "2 videos and 2 sequences"),
+            ([2, 0, 2, 0], "videos and images", "2 videos and 2 images"),
+            ([2, 0, 0, 2], "videos and sound files", "2 videos and 2 sound files"),
+            ([0, 2, 2, 0], "sequences and images", "2 sequences and 2 images"),
+            ([0, 2, 0, 2], "sequences and sound files", "2 sequences and 2 sound files"),
+            ([0, 0, 2, 2], "images and sound files", "2 images and 2 sound files"),
+            ([1, 0, 2, 0], "video and images", "1 video and 2 images"),
+            ([1, 0, 1, 1], "video, image and sound file", "1 video, 1 image and 1 sound file"),
+            ([2, 2, 2, 0], "videos, sequences and images", "2 videos, 2 sequences and 2 images"),
+            ([2, 1, 3, 2], "videos, sequence, images and sound files", "2 videos, 1 sequence, 3 images and 2 sound files"),
+        ];
+        for (counts, named, counted) in table {
+            assert_eq!((Kinds(counts).named(), Kinds(counts).counted()), (named.to_string(), counted.to_string()), "{counts:?}");
+        }
+    }
+
+    /// the menu's play and export rows name what is picked by what it is. export takes videos, sequences and images:
+    /// a sound file has no picture and an svg is a drawing, which it does not take yet, so they are left out of what it
+    /// exports and of its count, and with nothing else there is no export to offer, in the menu, under the metadata or
+    /// with control + E
+    #[test]
+    fn the_menu_names_what_is_picked_and_exports_only_what_export_takes() {
+        let folder = std::env::temp_dir().join("eyepiece-no-such-kinds");
+        let at = |name: &str| folder.join(name);
+        let mut state = State::new(Some(folder.clone()), Vec::new(), None);
+        let run = Kind::Sequence { first: 1, last: 5, missing: Vec::new(), pad: 4 };
+        let mut entries: Vec<Entry> = ["a.png", "b.png", "c.png", "d.svg", "t.wav", "u.wav", "v.mov"].map(|name| listed_entry(&folder, name, Kind::Clip)).into();
+        entries.push(listed_entry(&folder, "seq.[0001-0005].png", run));
+        state.nav.listings.insert(folder.clone(), Ok(entries));
+        let words = |state: &State, on: &str| state.menu_rows(&On::File(at(on))).iter().map(|row| state.said(row)).collect::<Vec<_>>();
+        let exported = |state: &State, on: &str| state.menu_rows(&On::File(at(on))).into_iter().find_map(|row| match row.2 {
+            Click::Export(files) => Some(files),
+            _ => None,
+        });
+        // the owner's three images
+        state.picked = vec![at("a.png"), at("b.png"), at("c.png")];
+        assert!(words(&state, "a.png").contains(&"play the picked images".to_string()), "{:?}", words(&state, "a.png"));
+        assert_eq!(words(&state, "a.png").last().map(String::as_str), Some("export 3 images"));
+        // an image, a video and a sound file: the sound file is played, and not exported
+        state.picked = vec![at("v.mov"), at("t.wav"), at("a.png")];
+        assert!(words(&state, "a.png").contains(&"play the picked video, image and sound file".to_string()), "{:?}", words(&state, "a.png"));
+        assert_eq!(words(&state, "a.png").last().map(String::as_str), Some("export 1 video and 1 image"));
+        assert_eq!(exported(&state, "a.png"), Some(vec![at("a.png"), at("v.mov")]));
+        assert_eq!(state.export_files(), [at("a.png"), at("v.mov")]);
+        // a sequence is named as the path line names it
+        state.picked = vec![at("seq.[0001-0005].png"), at("v.mov")];
+        assert!(words(&state, "v.mov").contains(&"play the picked video and sequence".to_string()), "{:?}", words(&state, "v.mov"));
+        assert_eq!(words(&state, "v.mov").last().map(String::as_str), Some("export 1 video and 1 sequence"));
+        // an svg is an image the path line counts, and export leaves it out
+        state.picked = vec![at("a.png"), at("d.svg")];
+        assert!(words(&state, "a.png").contains(&"play the picked images".to_string()));
+        assert_eq!(exported(&state, "a.png"), Some(vec![at("a.png")]));
+        assert_eq!(words(&state, "a.png").last().map(String::as_str), Some("export"), "one is exported: export, as for one");
+        // sound files alone: played, and nothing to export
+        state.picked = vec![at("t.wav"), at("u.wav")];
+        assert!(words(&state, "t.wav").contains(&"play the picked sound files".to_string()));
+        assert_eq!(exported(&state, "t.wav"), None);
+        assert!(state.export_files().is_empty());
+        state.picked.clear();
+        state.click(Click::Card(at("t.wav")));
+        assert_eq!(exported(&state, "t.wav"), None, "a lone sound file");
+        assert!(state.export_files().is_empty(), "control + E and the button under the metadata have nothing");
+        assert_eq!(exported(&state, "d.svg"), None, "a lone svg");
+        // and the files the browser does not list are named by their names
+        assert_eq!(state.kinds_of(&[folder.join("x.wav"), folder.join("y.mov")]).named(), "video and sound file");
     }
 
     /// the export panel reads the videos picked for its plan only as their metadata is read: on a local volume with
@@ -3184,7 +3361,8 @@ mod tests {
     #[test]
     fn the_right_click_menu_offers_what_applies_to_what_it_is_on() {
         let reveal = super::super::REVEAL;
-        let rows = |state: &State, on: On| state.menu_rows(&on).into_iter().map(|(words, key, _, view)| (words, key, view)).collect::<Vec<_>>();
+        // each row as it says itself (`said`), its words kept for the length of the test
+        let rows = |state: &State, on: On| state.menu_rows(&on).into_iter().map(|row| (&*Box::leak(state.said(&row).into_boxed_str()), row.1, row.3)).collect::<Vec<_>>();
         let folder = std::env::temp_dir().join("eyepiece-no-such-menu");
         let at = |name: &str| folder.join(name);
         let mut state = State::new(Some(folder.clone()), Vec::new(), None);
@@ -3195,10 +3373,10 @@ mod tests {
         state.new_tab = true;
         assert_eq!(rows(&state, On::File(at("a.mov")))[1].0, "open in this tab");
         state.picked = vec![at("b.mov"), at("a.mov")];
-        assert_eq!(rows(&state, On::File(at("a.mov"))), [("open", "", None), ("open in this tab", "", None), ("play the picked videos", "enter", None), (reveal, "", None), ("copy path", "", None), export]);
+        assert_eq!(rows(&state, On::File(at("a.mov"))), [("open", "", None), ("open in this tab", "", None), ("play the picked videos", "enter", None), (reveal, "", None), ("copy path", "", None), ("export 2 videos", "ctrl E", None)]);
         // export says how many it exports, never "picked" (the owner, 2026-11-27), and exports them in name order; with
         // one, it says export
-        let said_last = |state: &State, on: On| state.menu_rows(&on).last().map(said);
+        let said_last = |state: &State, on: On| state.menu_rows(&on).last().map(|row| state.said(row));
         assert_eq!(said_last(&state, On::File(at("a.mov"))).as_deref(), Some("export 2 videos"));
         assert!(matches!(&state.menu_rows(&On::File(at("a.mov"))).last().unwrap().2, Click::Export(files) if *files == [at("a.mov"), at("b.mov")]));
         state.picked.clear();
@@ -3231,7 +3409,7 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.set_fonts(super::super::fonts());
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let picked = [("play the picked videos", "enter", None), ("play the picked sound files", "enter", None), ("play the picked files", "enter", None)];
+            let picked = [("play the picked videos", "enter", None), ("play the picked sound files", "enter", None), ("play the picked videos and images", "enter", None)];
             for (words, key, view) in [&dome[..], &shown[..], &views[..], &picked[..], &[("open in a new tab", "", None), ("open in this tab", "", None), ("read metadata", "", None), ("export 9999 videos", "ctrl E", None)]].concat() {
                 let family = if view == Some(true) { "sans-semibold" } else { SANS };
                 assert!(ui.ctx().fonts_mut(|f| f.has_glyphs(&font(family, 12.0), words) && f.has_glyphs(&font(MONO_MEDIUM, 10.0), key)), "{words} {key}");
@@ -3239,7 +3417,10 @@ mod tests {
                 let cap = if key.is_empty() { 0.0 } else { ui.painter().layout_no_wrap(key.to_string(), font(MONO_MEDIUM, 10.0), DIM).size().x + 10.0 };
                 // the menu's border and padding are 26, the row's insets 6 each side, and 12 at least between
                 assert!(6.0 + wide + 12.0 + cap + 6.0 <= MENU_WIDTH - 26.0, "{words} with {key} does not fit");
+                assert_eq!(menu_wide(ui.painter(), words, key, view), 26.0 + 6.0 + wide + 12.0 + cap + 6.0);
             }
+            // a row that names every kind of file is wider than the menu, which then widens to it
+            assert!(menu_wide(ui.painter(), "play the picked videos, sequences, images and sound files", "enter", None) > MENU_WIDTH);
         });
         out.textures_delta.clear();
     }

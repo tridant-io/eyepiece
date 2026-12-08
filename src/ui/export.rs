@@ -5,6 +5,7 @@
 //! files is the engine's (`crate::export`). the strip's quiet button for the exports and the prompt at a close with
 //! exports running are here too.
 
+use super::browser::Kinds;
 use super::panel::{self, spaced, wrapped, Got, Note, Panel, Part, Rows, FOOT, FOOT_INK, GROUP, HEAD, OFF, PAGE_ON, SIDE, SIDE_FILL};
 use super::widgets::{self, CHOSEN, ON_CHOSEN};
 use super::{font, icons, text_top, Action, Screen, Ui, AMBER, DIM, FG, FILL, HOVER, LINE, MONO, MONO_MEDIUM, PRESSED, SANS, SOLID, STRIP, TRACK};
@@ -341,13 +342,18 @@ pub(super) fn list_row(row: &Row) -> ((String, bool), (String, Color32), (&'stat
     }
 }
 
-/// the words, and the files exported, that the panel's button says and sends: "export", or with several videos
-/// "export 4 videos"
-pub(super) fn button_words(files: &[PathBuf]) -> String {
+/// the words of the panel's button: "export", or with several files what they are and how many, `kinds` as the
+/// browser names them: "export 4 videos", "export 1 video and 2 images"
+pub(super) fn button_words(files: &[PathBuf], kinds: Kinds) -> String {
     match files.len() {
         0 | 1 => "export".to_string(),
-        n => format!("export {n} videos"),
+        _ => format!("export {}", kinds.counted()),
     }
+}
+
+/// what the foot says while the files are read: the clip, or what the files are
+fn reading_words(files: &[PathBuf], kinds: Kinds) -> String {
+    if files.len() == 1 { "reading the clip…".to_string() } else { format!("reading the {}…", kinds.named()) }
 }
 
 /// control + E, or command + E on a mac, where command does what control does
@@ -548,7 +554,7 @@ impl Ui {
             let (lines, mut rows) = if form.advanced {
                 (advanced_lines(&form.spec, form.trim.is_some(), sound, sized), Rows::default())
             } else {
-                from_and_to(ui, &on, source.as_ref(), plan.as_ref(), self.browser.listed_sizes(&files), readable);
+                from_and_to(ui, &on, self.browser.kinds_of(&on), source.as_ref(), plan.as_ref(), self.browser.listed_sizes(&files), readable);
                 (vec![("", simple_lines(&form.spec, form.trim.is_some(), sound))], Rows::ruled())
             };
             for (group, lines) in lines {
@@ -566,7 +572,7 @@ impl Ui {
         }
 
         // the foot: how it will run, back to the preset where advanced changed it, and the button
-        let words = button_words(&files);
+        let words = button_words(&files, self.browser.kinds_of(&files));
         let ready = plan.as_ref().is_some_and(|plan| plan.refused.is_none());
         let button = export_button(ui, foot, &words, ready);
         let mut left_of = button.0.left() - 14.0;
@@ -583,8 +589,8 @@ impl Ui {
         }
         let (bright, rest) = match &plan {
             Some(plan) => foot_words(plan),
-            None if reading => ((if on.len() == 1 { "reading the clip…" } else { "reading the videos…" }).to_string(), String::new()),
-            None => ("nothing to export: open a clip, or pick videos in the browser".to_string(), String::new()),
+            None if reading => (reading_words(&on, self.browser.kinds_of(&on)), String::new()),
+            None => ("nothing to export: open a clip, or pick videos, sequences or images in the browser".to_string(), String::new()),
         };
         let mut job = LayoutJob::default();
         job.append(&bright, 0.0, TextFormat { font_id: font(if plan.as_ref().is_some_and(|p| p.refused.is_none()) { "sans-semibold" } else { SANS }, 11.5), color: FG, ..Default::default() });
@@ -734,7 +740,7 @@ fn trim_said(model: &super::Model, first: usize, kept: usize, timecode: bool) ->
 /// in "to", what changes is bright. `files` are what it is on, the clip up or the videos picked: one read is said in
 /// full; several are named as their listing has them, with what they become once read, and so is one on its way or on
 /// a network volume (`readable` false), whose facts are read as it is exported
-fn from_and_to(ui: &mut egui::Ui, files: &[PathBuf], source: Option<&Source>, plan: Option<&Plan>, sizes: Option<u64>, readable: bool) {
+fn from_and_to(ui: &mut egui::Ui, files: &[PathBuf], kinds: Kinds, source: Option<&Source>, plan: Option<&Plan>, sizes: Option<u64>, readable: bool) {
     let width = ui.available_width();
     let named = |path: &Path| path.file_name().map_or_else(String::new, |name| name.to_string_lossy().into_owned());
     let (from, to): (Vec<(String, Ink)>, Vec<(String, Ink)>) = match (files, source, plan) {
@@ -753,7 +759,7 @@ fn from_and_to(ui: &mut egui::Ui, files: &[PathBuf], source: Option<&Source>, pl
                 [one] => vec![(named(one), Ink::Name)],
                 many => {
                     let folder = many[0].parent().map_or_else(String::new, named);
-                    vec![(format!("{} videos", many.len()), Ink::Name), (" in ".to_string(), Ink::Words), (folder, Ink::Name)]
+                    vec![(kinds.counted(), Ink::Name), (" in ".to_string(), Ink::Words), (folder, Ink::Name)]
                 }
             };
             if let Some(size) = size {
@@ -1487,8 +1493,15 @@ mod tests {
         assert_eq!(foot_words(&plan), ("a re-encode, on the gpu".to_string(), " · nvidia h.264".to_string()));
         assert_eq!(foot_words(&Plan { engine: Engine::Copy, encoder: String::new(), ..plan.clone() }), ("a copy".to_string(), String::new()));
         assert_eq!(foot_words(&Plan { refused: Some("this pc has no encoder for hevc".into()), ..plan.clone() }).0, "this pc has no encoder for hevc");
-        assert_eq!(button_words(&[]), "export");
-        assert_eq!(button_words(&["a".into(), "b".into(), "c".into(), "d".into()]), "export 4 videos");
+        // the button, and the foot while they are read, name what is exported by what it is (the owner, 2026-12-08)
+        let four: Vec<PathBuf> = ["a", "b", "c", "d"].map(PathBuf::from).into();
+        assert_eq!(button_words(&[], Kinds::default()), "export");
+        assert_eq!(button_words(&four, Kinds([4, 0, 0, 0])), "export 4 videos");
+        assert_eq!(button_words(&four[..3], Kinds([0, 0, 3, 0])), "export 3 images");
+        assert_eq!(button_words(&four, Kinds([1, 1, 2, 0])), "export 1 video, 1 sequence and 2 images");
+        assert_eq!(reading_words(&four[..1], Kinds([0, 0, 1, 0])), "reading the clip…");
+        assert_eq!(reading_words(&four[..3], Kinds([0, 0, 3, 0])), "reading the images…");
+        assert_eq!(reading_words(&four[..2], Kinds([1, 0, 1, 0])), "reading the video and image…");
     }
 
     /// the panel plans on its clip as the player read it: it asks for the clip up (`export_reads`), export is off until
