@@ -3010,14 +3010,18 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
             let due = presented + AWAKE_EVERY;
             ui_due = Some(ui_due.map_or(due, |d| d.min(due)));
         }
-        // fullscreen with the controls away is the frame and nothing else: no pointer either. where a drag would
-        // draw a mark the pointer is a cross, and stays
-        let pointer_now = match (out.cross, fullscreen && !out.shown) {
-            (true, _) => window::Pointer::Cross,
-            (false, true) => window::Pointer::Hidden,
-            (false, false) if out.resize => window::Pointer::Resize,
-            (false, false) if out.moves => window::Pointer::Move,
-            (false, false) => window::Pointer::Arrow,
+        // fullscreen with the controls away is the frame and nothing else: no pointer either. in markup mode the
+        // pointer says what a press would do (draw, type, move or scale a mark), and stays
+        let pointer_now = match (out.aim, fullscreen && !out.shown) {
+            (Some(ui::Aim::Draw), _) => window::Pointer::Cross,
+            (Some(ui::Aim::Type), _) => window::Pointer::Text,
+            (Some(ui::Aim::Move), _) => window::Pointer::Move,
+            (Some(ui::Aim::ScaleNwse), _) => window::Pointer::ScaleNwse,
+            (Some(ui::Aim::ScaleNesw), _) => window::Pointer::ScaleNesw,
+            (None, true) => window::Pointer::Hidden,
+            (None, false) if out.resize => window::Pointer::Resize,
+            (None, false) if out.moves => window::Pointer::Move,
+            (None, false) => window::Pointer::Arrow,
         };
         if pointer_shown != pointer_now {
             pointer_shown = pointer_now;

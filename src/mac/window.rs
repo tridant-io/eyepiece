@@ -531,6 +531,7 @@ define_class!(
                 Pointer::Cross => NSCursor::crosshairCursor(),
                 Pointer::Resize => NSCursor::resizeLeftRightCursor(),
                 Pointer::Move => NSCursor::openHandCursor(),
+                Pointer::Text => NSCursor::IBeamCursor(),
                 _ => NSCursor::arrowCursor(),
             };
             self.addCursorRect_cursor(self.bounds(), &cursor);
@@ -1136,8 +1137,8 @@ pub fn set_fullscreen(_window: Handle, on: bool, next_display: bool) {
     });
 }
 
-/// the pointer over the picture area: none (fullscreen with the controls away), the arrow, or the cross that markup
-/// mode draws with.
+/// the pointer over the picture area: none (fullscreen with the controls away), the arrow, or one that says what a
+/// press would do. in markup mode: the cross draws, the i-beam types, a hand moves marks and a diagonal scales one.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Pointer {
     Hidden,
@@ -1145,8 +1146,13 @@ pub enum Pointer {
     Cross,
     /// two ways, left and right: on an edge that resizes a part of the browser
     Resize,
-    /// a hand: on a panel's header, which drags the panel
+    /// a hand: on a panel's header, which drags the panel, or on a mark, which a drag moves
     Move,
+    Text,
+    /// on a handle of a mark: the arrow here. appkit's only public diagonal pointer (`frameResizeCursorFromPosition`)
+    /// is newer than the macos 13 the player runs on
+    ScaleNwse,
+    ScaleNesw,
 }
 
 /// room at the strip's left for the system's window buttons, in the design's pixels.

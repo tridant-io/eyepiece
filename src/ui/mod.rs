@@ -14,7 +14,7 @@ mod sound;
 mod update;
 mod widgets;
 
-pub use markup::{caption, saved};
+pub use markup::{caption, saved, Aim};
 pub use sound::{settling, NoWave, Now, Wave};
 pub use update::{Applying, Updates};
 
@@ -499,8 +499,9 @@ pub struct Output {
     /// that the pointer is on or has in hand: its picture is that very frame, not a key frame near it
     pub hovered: Option<usize>,
     pub exact: bool,
-    /// the pointer is where a drag would draw a mark: it is shown as a cross
-    pub cross: bool,
+    /// in markup mode, what a press where the pointer is would do, or what the press held is doing: the pointer shows
+    /// it. none outside markup mode, and where a press would do none of these
+    pub aim: Option<Aim>,
     /// the pointer is on an edge of the browser that resizes a part, or on an end of a group's bar or a marker of the
     /// trim on the timebar: it is shown as a two-way arrow
     pub resize: bool,
@@ -563,7 +564,7 @@ pub struct Ui {
     /// the pointer moved since the last pass
     moved: bool,
     inside: bool,
-    cross: bool,
+    aim: Option<Aim>,
     /// the pointer is on a toast that offers to reveal a file
     toast_held: bool,
     /// the controls are wanted on screen, and until when with the pointer at rest
@@ -700,7 +701,7 @@ impl Ui {
             scale,
             moved: false,
             inside: false,
-            cross: false,
+            aim: None,
             toast_held: false,
             shown: false,
             awake_until: 0.0,
@@ -1263,11 +1264,11 @@ impl Ui {
         // under a panel the strip stays up, though the bar steps aside: the pointer shows, and the mac's buttons stay
         let shown = self.shown || self.panel.is_some();
         let resize = (screen.browsing && self.browser.over_edge()) | self.markup.over_end() | std::mem::take(&mut self.at_marker);
-        Output { actions, primitives: ctx.tessellate(out.shapes, out.pixels_per_point), textures: out.textures_delta, scale: out.pixels_per_point, again, copied, shown, hovered: self.time_hover, exact: self.time_exact, cross: self.cross, resize, moves: std::mem::take(&mut self.moves), toast_held: self.toast_held, trim_menu: self.menu == Some(Menu::Trim), export_reads: std::mem::take(&mut self.export_wants) }
+        Output { actions, primitives: ctx.tessellate(out.shapes, out.pixels_per_point), textures: out.textures_delta, scale: out.pixels_per_point, again, copied, shown, hovered: self.time_hover, exact: self.time_exact, aim: self.aim, resize, moves: std::mem::take(&mut self.moves), toast_held: self.toast_held, trim_menu: self.menu == Some(Menu::Trim), export_reads: std::mem::take(&mut self.export_wants) }
     }
 
     fn draw(&mut self, ui: &mut egui::Ui, screen: &Screen, now: f64, actions: &mut Vec<Action>) {
-        self.cross = false;
+        self.aim = None;
         let full = ui.max_rect();
         let strip = Rect::from_min_size(full.min, Vec2::new(full.width(), STRIP));
         match &screen.clip {
@@ -1373,8 +1374,11 @@ impl Ui {
         let over_markup = |p: Pos2| self.markup.on && (self.markup.row.is_some_and(|row| row.contains(p)) || self.markup.styles.is_some_and(|styles| styles.contains(p)) || (self.markup.menu.is_some() && self.markup.menu_rect.is_some_and(|menu| menu.contains(p))));
         let over = self.inside && pointer.is_some_and(|p| bar.contains(p) || strip.contains(p) || (self.menu.is_some() && self.menu_rect.contains(p)) || (self.tab_menu.is_some() && self.tab_menu_rect.contains(p)) || (self.facts_up && self.facts_rect.contains(p)) || (self.card.is_some() && self.card_rect.contains(p)) || over_markup(p));
         let held = ui.input(|i| i.pointer.any_down());
-        // in markup mode the pointer is a cross where a drag would draw: on the picture, clear of everything over it
-        self.cross = self.markup.on && self.markup.draws() && self.inside && !over && self.panel.is_none() && pointer.is_some_and(|p| !(self.commands.is_some() && self.commands_rect.contains(p)));
+        // in markup mode the pointer says what a press would do: on the picture, clear of everything over it, or
+        // anywhere while a press on the picture is held
+        let on_panel = |p: Pos2| (self.commands.is_some() && self.commands_rect.contains(p)) || ((self.facts_pinned || self.facts_up) && self.facts_rect.contains(p)) || self.meters_rect.contains(p);
+        let clear = !over && self.panel.is_none() && pointer.is_some_and(|p| !on_panel(p));
+        self.aim = self.markup.aim(clear).filter(|_| self.markup.on && self.inside);
 
         // a press anywhere but on the open menu or its button closes the menu
         if self.menu.is_some() && pressed && !pointer.is_some_and(|p| self.menu_rect.contains(p) || self.menu_button.contains(p)) {

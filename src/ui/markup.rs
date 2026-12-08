@@ -64,6 +64,18 @@ const LANES: usize = 2;
 /// and how near a marker of the trim, to take that
 pub(super) const END_REACH: f32 = 4.0;
 
+/// what a press where the pointer is would do in markup mode, which the pointer shows: draw a mark (a cross), open a
+/// text field or put the caret in one (an i-beam), move the marks under it (four ways), or scale a mark by a handle (a
+/// two-way arrow across it: from upper left to lower right, or from upper right to lower left, as it stands on screen)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Aim {
+    Draw,
+    Type,
+    Move,
+    ScaleNwse,
+    ScaleNesw,
+}
+
 /// markup mode, and what it is in the middle of. the tool, the ink and text's style stay chosen when the mode ends.
 #[derive(Default)]
 pub(super) struct Markup {
@@ -107,6 +119,12 @@ pub(super) struct Markup {
     grip: Option<Grip>,
     /// the pointer is on an end of a group's bar, or has one in hand: it is shown as a two-way arrow
     at_end: bool,
+    /// what a press where the pointer is would do (`aim_at`), or did while its button is held; and whether it is held
+    /// from a press on the picture, when the pointer shows it wherever it goes
+    aim: Option<Aim>,
+    aiming: bool,
+    /// where the field text is typed into was drawn last
+    field_rect: Option<Rect>,
 }
 
 /// a hold on a group's bar: the group, the part of the bar, the frame under the press, and its range then and as the
@@ -290,6 +308,7 @@ impl Markup {
         (self.on, self.drawing, self.writing) = (!self.on, None, None);
         self.selected.1.clear();
         (self.held, self.marquee, self.menu) = (None, None, None);
+        (self.aim, self.aiming) = (None, false);
     }
 
     /// escape while text is typed: the text goes, and markup mode stays. false when none was being typed.
@@ -466,6 +485,16 @@ impl Markup {
             self.menu = None;
         }
         let seen: Vec<Seen> = on.iter().map(|mark| Seen::of(ui.painter(), mark, &place, scale)).collect();
+        // what the pointer shows: what a press there would do, as things stand before the press; while the button is
+        // held, what it did when it went down on the picture or the field, and the arrow when it went down anywhere else
+        let (pressed, down) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down()));
+        if pressed || !down {
+            self.aim = ui.ctx().pointer_latest_pos().and_then(|at| self.aim_at(at, &seen, on_picture(&at)));
+        }
+        self.aiming = down && (self.aiming || (pressed && (picture.hovered() || self.aim == Some(Aim::Type))));
+        if down && !self.aiming {
+            self.aim = None;
+        }
         if ui.input(|i| i.pointer.primary_pressed()) && picture.hovered() {
             if let Some(writing) = self.writing.take() {
                 self.keep(writing, actions);
@@ -522,6 +551,42 @@ impl Markup {
         asked
     }
 
+    /// the handle a press at `at` takes, of the one mark selected: the corner's place, clockwise from the upper left as
+    /// it stands on screen, and the mark's bounds. several marks selected have none, nor has one pasted in this pass,
+    /// which is not among the frame's yet
+    fn handle_at(&self, seen: &[Seen], at: Pos2) -> Option<(usize, Rect)> {
+        let alone = match &self.selected.1[..] {
+            [(index, _)] => seen.get(*index).map(grip_box),
+            _ => None,
+        };
+        alone.and_then(|bounds| Some((corners(bounds).iter().position(|c| c.distance(at) <= REACH)?, bounds)))
+    }
+
+    /// what a press at `at` would do, the pointer shows: the field text is typed into takes the caret; select scales by
+    /// a handle, moves the marks a mark is among, and with control held, or on no mark, takes hold of nothing; text
+    /// opens a field and every other tool draws, on the picture. a handle's corners are on screen, so a mirrored,
+    /// flipped or turned picture changes nothing of it
+    fn aim_at(&self, at: Pos2, seen: &[Seen], on_picture: bool) -> Option<Aim> {
+        if self.writing.is_some() && self.field_rect.is_some_and(|field| field.contains(at)) {
+            return Some(Aim::Type);
+        }
+        match self.tool {
+            Tool::Select => match (self.handle_at(seen, at), pick(seen, at)) {
+                (Some((corner, _)), _) => Some(if corner % 2 == 0 { Aim::ScaleNwse } else { Aim::ScaleNesw }),
+                (None, Some(_)) if !self.keys.ctrl => Some(Aim::Move),
+                _ => None,
+            },
+            Tool::Text => on_picture.then_some(Aim::Type),
+            _ => on_picture.then_some(Aim::Draw),
+        }
+    }
+
+    /// what the pointer shows in markup mode, where nothing stands over the picture (`clear`); and wherever it is while
+    /// a press on the picture is held
+    pub(super) fn aim(&self, clear: bool) -> Option<Aim> {
+        self.aim.filter(|_| clear || self.aiming)
+    }
+
     /// the select tool on the marks `on` the frame on screen, `seen` where they are drawn. a press on a corner of the
     /// one selected mark's bounds takes hold of it to scale the mark about the opposite corner. a press on a mark
     /// selects it alone, unless it is one of those selected, and takes hold of them all to move them; with control it
@@ -531,13 +596,7 @@ impl Markup {
     fn select(&mut self, ui: &egui::Ui, picture: &egui::Response, place: &Placing, scale: f32, (model, on): (&Model, &[&Mark]), seen: &[Seen], actions: &mut Vec<Action>) {
         let down = ui.input(|i| i.pointer.primary_down());
         if let Some(at) = ui.input(|i| i.pointer.press_origin()).filter(|_| ui.input(|i| i.pointer.primary_pressed()) && picture.hovered()) {
-            // one mark selected has corners to scale it by; several have none, nor has one pasted in this pass, which
-            // is not among the frame's yet
-            let alone = match &self.selected.1[..] {
-                [(index, _)] => seen.get(*index).map(grip_box),
-                _ => None,
-            };
-            let corner = alone.and_then(|bounds| Some((corners(bounds).iter().position(|c| c.distance(at) <= REACH)?, bounds)));
+            let corner = self.handle_at(seen, at);
             (self.held, self.marquee) = (None, None);
             match (corner, pick(seen, at)) {
                 (Some(_), _) => self.held = Some(Held { corner, from: at, now: None, copies: false }),
@@ -723,13 +782,16 @@ impl Markup {
     /// text is kept; with less room than p's width, it moves left as p's does. enter keeps what was typed and escape
     /// drops it; the field losing the keyboard otherwise keeps it too.
     pub(super) fn field(&mut self, ui: &egui::Ui, full: Rect, actions: &mut Vec<Action>) {
-        let Some(writing) = &mut self.writing else { return };
+        let Some(writing) = &mut self.writing else {
+            self.field_rect = None;
+            return;
+        };
         let color = ink(writing.ink);
         // the field's line and padding take 14 of the room, and it stands 6 clear of the window's edge
         let width = (FIELD_WIDTH * writing.size).min(full.right() - 20.0 - writing.field.x).max(FIELD_WIDTH);
         let at = Pos2::new(writing.field.x.clamp(full.left() + 6.0, full.right() - width), writing.field.y.clamp(full.top() + 6.0, full.bottom() - 27.0 - TEXT_SIZE * writing.size));
         let mut done = None;
-        egui::Area::new(egui::Id::unique("markup-text")).order(egui::Order::Foreground).fixed_pos(at).show(ui.ctx(), |ui| {
+        let shown = egui::Area::new(egui::Id::unique("markup-text")).order(egui::Order::Foreground).fixed_pos(at).show(ui.ctx(), |ui| {
             // an area offers no more room than it took the pass before: the field's own, which a style chosen widens
             ui.set_max_width(width + 14.0);
             // a light field for an ink too dark for the dark one, as the text's box has
@@ -746,6 +808,7 @@ impl Markup {
                 }
             });
         });
+        self.field_rect = Some(shown.response.rect);
         match done {
             Some(true) => {
                 if let Some(writing) = self.writing.take() {
@@ -2059,29 +2122,155 @@ mod tests {
         }
     }
 
-    /// the pointer is a cross where a drag would draw: on the picture in markup mode, not on the row of tools or the
-    /// bar, and not with markup off or the pointer out of the window.
+    /// the pointer is a cross where a drag would draw: on the picture in markup mode, not on the row of tools, the bar
+    /// or the space beside the picture, and not with markup off or the pointer out of the window.
     #[test]
     fn the_pointer_is_a_cross_where_a_drag_would_draw() {
         let mut ui = Ui::new((640, 360), 1.0, false, None, None);
         drive(&mut ui, &[(300.0, 200.0, None)]);
-        assert!(!ui.cross, "markup off");
+        assert_eq!(ui.aim, None, "markup off");
         ui.toggle_markup();
         drive(&mut ui, &[(300.0, 200.0, None)]);
-        assert!(ui.cross, "on the picture");
+        assert_eq!(ui.aim, Some(Aim::Draw), "on the picture");
         // the row of tools stands 10 to 46 down while the controls are away; 44 down is under the strip's band
         let row = ui.markup.row.expect("the row of tools");
         assert!(row.contains(Pos2::new(320.0, 44.0)), "{row:?}");
         drive(&mut ui, &[(320.0, 44.0, None)]);
-        assert!(!ui.cross, "on the row of tools");
+        assert_eq!(ui.aim, None, "on the row of tools");
         drive(&mut ui, &[(300.0, 200.0, None), (300.0, 340.0, None)]);
-        assert!(!ui.cross, "on the bar");
+        assert_eq!(ui.aim, None, "on the bar");
+        drive(&mut ui, &[(560.0, 200.0, None)]);
+        assert_eq!(ui.aim, None, "beside the picture, where a press draws nothing");
         drive(&mut ui, &[(300.0, 200.0, None)]);
-        assert!(ui.cross);
+        assert_eq!(ui.aim, Some(Aim::Draw));
         ui.pointer_leave();
         let mut out = ui.run(&super::super::Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model()), error: None, opening: None, list: None, viewing: Vec::new(), browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &super::super::tests::DEFAULTS });
         out.textures.clear();
-        assert!(!out.cross, "out of the window");
+        assert_eq!(out.aim, None, "out of the window");
+    }
+
+    /// the pointer says what a press would do (the owner's ask, 2026-12-08). with select: four ways on a mark, which a
+    /// drag moves, text too (a click on text selects it; its menu edits it); a handle's two-way arrow across the
+    /// handle as it stands on screen, however the picture is mirrored, flipped or turned; the arrow off every mark,
+    /// and on a mark with control held, which takes hold of nothing. the tools that draw have the cross on the
+    /// picture, and text the i-beam, as has the field it opens. outside markup mode, none of it.
+    #[test]
+    fn the_pointer_says_what_a_press_would_do() {
+        // a box in the middle of the picture, clear of the row of tools and the bar however the picture is turned
+        let (a, b) = ((280.0, 150.0), (340.0, 210.0));
+        let mut marks = Marks::default();
+        marks.add(0, None, boxed(a, b), 1, 1);
+        let at = |ui: &mut Ui, clip: Model, p: (f32, f32)| {
+            drive_with(ui, clip, &[(p.0, p.1, None)]);
+            ui.aim
+        };
+        for look in [Look::default(), Look { mirror: true, ..Look::default() }, Look { flip: true, ..Look::default() }, Look { turns: 1, ..Look::default() }, Look { turns: 3, mirror: true, ..Look::default() }] {
+            let clip = || Model { marks: Some(&marks), turned: look, ..model() };
+            let place = placing(&clip());
+            let window = |p: (f32, f32)| {
+                let (x, y) = place.to_window(file(p));
+                Pos2::new(x, y)
+            };
+            let shown = Rect::from_two_pos(window(a), window(b));
+            let mut ui = Ui::new((640, 360), 1.0, false, None, None);
+            ui.toggle_markup();
+            ui.markup.tool = Tool::Select;
+            let side = (shown.center().x, shown.top());
+            assert_eq!(at(&mut ui, clip(), side), Some(Aim::Move), "{look:?}: on the box, not selected");
+            drive_with(&mut ui, clip(), &click(side));
+            assert_eq!(picked(&ui), [0], "{look:?}");
+            assert_eq!(at(&mut ui, clip(), (shown.center().x, shown.center().y)), Some(Aim::Move), "{look:?}: inside it");
+            let handles = shown.expand(GRIP_OUT);
+            for (corner, aim) in [(handles.left_top(), Aim::ScaleNwse), (handles.right_top(), Aim::ScaleNesw), (handles.right_bottom(), Aim::ScaleNwse), (handles.left_bottom(), Aim::ScaleNesw)] {
+                assert_eq!(at(&mut ui, clip(), (corner.x, corner.y)), Some(aim), "{look:?}: the handle at {corner:?}");
+            }
+            assert_eq!(at(&mut ui, clip(), (450.0, 300.0)), None, "{look:?}: off every mark");
+            assert_eq!(at(&mut ui, clip(), (560.0, 200.0)), None, "{look:?}: beside the picture");
+        }
+        let mut marks = Marks::default();
+        marks.add(0, None, boxed((200.0, 100.0), (260.0, 160.0)), 1, 1);
+        marks.add(0, None, Mark { shape: Shape::Text(file((300.0, 200.0)), "note".into(), 1.0), ink: INKS[0] }, 1, 1);
+        let clip = || Model { marks: Some(&marks), ..model() };
+        let mut ui = Ui::new((640, 360), 1.0, false, None, None);
+        assert_eq!(at(&mut ui, clip(), (230.0, 100.0)), None, "markup off");
+        ui.toggle_markup();
+        ui.markup.tool = Tool::Select;
+        assert_eq!(at(&mut ui, clip(), (310.0, 205.0)), Some(Aim::Move), "on text, which a click selects and a drag moves");
+        ui.keys_held(Mods { ctrl: true, ..Mods::default() });
+        assert_eq!(at(&mut ui, clip(), (230.0, 100.0)), None, "with control, a click puts the mark in the selection and moves nothing");
+        ui.keys_held(Mods::default());
+        for (tool, aim) in [(Tool::Rectangle, Aim::Draw), (Tool::Circle, Aim::Draw), (Tool::Pen, Aim::Draw), (Tool::Text, Aim::Type)] {
+            ui.markup.tool = tool;
+            assert_eq!(at(&mut ui, clip(), (230.0, 100.0)), Some(aim), "{tool:?} on a mark");
+            assert_eq!(at(&mut ui, clip(), (450.0, 300.0)), Some(aim), "{tool:?} on the picture");
+            assert_eq!(at(&mut ui, clip(), (560.0, 200.0)), None, "{tool:?} beside it");
+        }
+        // the text tool's click opens a field: the i-beam on it, whatever is under it
+        drive_with(&mut ui, clip(), &click((150.0, 250.0)));
+        let field = ui.markup.field_rect.expect("the field is drawn");
+        ui.markup.tool = Tool::Select;
+        assert_eq!(at(&mut ui, clip(), (field.center().x, field.center().y)), Some(Aim::Type), "on the field");
+        drive_with(&mut ui, clip(), &[(field.center().x, field.center().y, Some((Left, true))), (450.0, 300.0, None)]);
+        assert_eq!(ui.aim, Some(Aim::Type), "a press in the field, held off it");
+        drive_with(&mut ui, clip(), &[(450.0, 300.0, Some((Left, false))), (450.0, 300.0, None)]);
+        ui.escape();
+        assert_eq!(at(&mut ui, clip(), (field.center().x, field.center().y)), None, "the field gone");
+        // leaving markup mode puts the arrow back
+        assert_eq!(at(&mut ui, clip(), (230.0, 100.0)), Some(Aim::Move));
+        ui.toggle_markup();
+        assert_eq!(at(&mut ui, clip(), (230.0, 100.0)), None, "markup off again");
+        // the metadata panel pinned over the picture: the arrow on it
+        ui.toggle_markup();
+        ui.toggle_facts();
+        ui.markup.tool = Tool::Rectangle;
+        drive_with(&mut ui, clip(), &[(300.0, 200.0, None), (300.0, 200.0, None)]);
+        let facts = ui.facts_rect;
+        let on = (facts.left() + 10.0, facts.center().y);
+        assert!(on.0 < 490.0 && on.1 < 300.0, "the panel stands over the picture: {facts:?}");
+        assert_eq!(at(&mut ui, clip(), on), None, "on the metadata panel");
+    }
+
+    /// a drag keeps the pointer it began with, wherever the pointer goes, over the bar too: moving stays four ways,
+    /// scaling stays that handle's arrow, drawing the cross; a marquee, and a drag that began off the picture (the row
+    /// of tools), have the arrow. once the button is up the pointer says what a press would do again.
+    #[test]
+    fn a_drag_keeps_the_pointer_it_began_with() {
+        let mut marks = Marks::default();
+        marks.add(0, None, boxed((200.0, 100.0), (260.0, 160.0)), 1, 1);
+        let clip = || Model { marks: Some(&marks), ..model() };
+        let mut ui = Ui::new((640, 360), 1.0, false, None, None);
+        ui.toggle_markup();
+        ui.markup.tool = Tool::Select;
+        drive_with(&mut ui, clip(), &click((230.0, 100.0)));
+        let held = |ui: &mut Ui, from: (f32, f32), through: &[(f32, f32)]| -> Vec<Option<Aim>> {
+            drive_with(ui, clip(), &[(from.0, from.1, None), (from.0, from.1, Some((Left, true)))]);
+            let mut seen = vec![ui.aim];
+            for p in through {
+                drive_with(ui, clip(), &[(p.0, p.1, None)]);
+                seen.push(ui.aim);
+            }
+            let last = through.last().copied().unwrap_or(from);
+            drive_with(ui, clip(), &[(last.0, last.1, Some((Left, false))), (last.0, last.1, None)]);
+            seen
+        };
+        // off the mark, beside the picture, and on the bar
+        let away = [(400.0, 250.0), (600.0, 200.0), (300.0, 340.0)];
+        assert_eq!(held(&mut ui, (230.0, 100.0), &away), [Some(Aim::Move); 4], "moving");
+        assert_eq!(ui.aim, None, "up, on the bar");
+        // the box moved nowhere the player was told of: its lower right handle is where it was
+        drive_with(&mut ui, clip(), &click((230.0, 100.0)));
+        assert_eq!(held(&mut ui, (264.0, 164.0), &away), [Some(Aim::ScaleNwse); 4], "scaling by the lower right handle");
+        drive_with(&mut ui, clip(), &click((230.0, 100.0)));
+        assert_eq!(held(&mut ui, (264.0, 96.0), &away), [Some(Aim::ScaleNesw); 4], "scaling by the upper right handle");
+        assert_eq!(held(&mut ui, (450.0, 300.0), &[(230.0, 100.0), (264.0, 164.0)]), [None; 3], "a marquee, over the mark and a handle");
+        ui.markup.tool = Tool::Rectangle;
+        assert_eq!(held(&mut ui, (450.0, 300.0), &away), [Some(Aim::Draw); 4], "drawing");
+        drive(&mut ui, &[(320.0, 200.0, None)]);
+        let row = ui.markup.row.expect("the row of tools");
+        let gap = (row.left() + 2.0, row.center().y);
+        assert_eq!(held(&mut ui, gap, &[(300.0, 200.0)]), [None; 2], "from the row of tools");
+        drive_with(&mut ui, clip(), &[(300.0, 200.0, None)]);
+        assert_eq!(ui.aim, Some(Aim::Draw), "up again");
     }
 
     /// a click and a double click on the picture neither play or pause nor fill the display in markup mode, as

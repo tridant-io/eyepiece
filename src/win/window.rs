@@ -301,8 +301,8 @@ pub fn set_fullscreen(window: Handle, on: bool, next_display: bool) {
     post_with(window, WM_FULLSCREEN, if !on { 0 } else if next_display { 2 } else { 1 });
 }
 
-/// the pointer over the picture area: none (fullscreen with the controls away), the arrow, or the cross that markup
-/// mode draws with.
+/// the pointer over the picture area: none (fullscreen with the controls away), the arrow, or one that says what a
+/// press would do. in markup mode: the cross draws, the i-beam types, four ways moves marks and a diagonal scales one.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Pointer {
     Hidden,
@@ -310,8 +310,12 @@ pub enum Pointer {
     Cross,
     /// two ways, left and right: on an edge that resizes a part of the browser
     Resize,
-    /// four ways: on a panel's header, which drags the panel
+    /// four ways: on a panel's header, which drags the panel, or on a mark, which a drag moves
     Move,
+    Text,
+    /// two ways, diagonally: on a handle of a mark, from upper left to lower right, or from upper right to lower left
+    ScaleNwse,
+    ScaleNesw,
 }
 
 /// room at the strip's left for window buttons the system draws itself: none here, where the strip draws its own.
@@ -340,6 +344,9 @@ unsafe fn cursor(pointer: usize) -> Option<HCURSOR> {
         2 => LoadCursorW(None, IDC_CROSS).ok(),
         3 => LoadCursorW(None, IDC_SIZEWE).ok(),
         4 => LoadCursorW(None, IDC_SIZEALL).ok(),
+        5 => LoadCursorW(None, IDC_IBEAM).ok(),
+        6 => LoadCursorW(None, IDC_SIZENWSE).ok(),
+        7 => LoadCursorW(None, IDC_SIZENESW).ok(),
         _ => LoadCursorW(None, IDC_ARROW).ok(),
     }
 }
