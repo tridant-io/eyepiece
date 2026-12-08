@@ -320,7 +320,7 @@ const SECTIONS: &[(&str, &[Command])] = &[
             // export shares settings' line, as both open a panel: help's page has no line to spare. plain E is markup
             both("settings · export", "settings", "ctrl ,", Key::Comma, CTRL),
             both("settings · export", "export", "ctrl E", Key::E, CTRL),
-            also("leave fullscreen, close", "esc", Key::Escape, NONE),
+            also("leave fullscreen, close, browse", "esc", Key::Escape, NONE),
         ],
     ),
 ];

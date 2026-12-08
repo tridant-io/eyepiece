@@ -614,6 +614,8 @@ RightClick-At 60 16; Click-At 150 (Get-TabRow 1)
 Assert-Title 'show in browser, in the tab''s menu, lays the browser over the clip' ' . browser$'
 Send-Key 0x1B; Assert-Frame 'escape takes it away again' 1 24
 Click-At 14 16; Assert-Title 'the back arrow at the tab''s left does as show in browser does' ' . browser$'
+Send-Key 0x1B; Assert-Frame 'escape takes it away again' 1 24
+Send-Key 0x1B; Assert-Title 'escape on the clip, with nothing else to close, does as the back arrow does' ' . browser$'
 Stop-Player
 $kept = Get-Content -LiteralPath (Join-Path $env:APPDATA 'eyepiece\settings.txt')
 Confirm-That 'and the browser is in the clip''s folder' ($kept -contains "browser_folder = $media") "the settings say: $($kept -match 'browser_folder')"

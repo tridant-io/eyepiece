@@ -150,7 +150,7 @@ a value's text can be selected: drag across it, down several values too, double-
 ### tabs and comparing versions
 
 - **N** or **+** opens a tab, **[** and **]** go round them, **ctrl+W** closes one and **ctrl+shift+T** brings it back.
-- **the back arrow** at the left of a tab that shows its file takes you back to the browser, laid over the tab in the file's folder with the file selected, as **show in browser** does. it shows on the tab that is up, and on another while the pointer is on it. a tab that shows the browser has none.
+- **the back arrow** at the left of a tab that shows its file takes you back to the browser, laid over the tab in the file's folder with the file selected, as **show in browser** does. it shows on the tab that is up, and on another while the pointer is on it. a tab that shows the browser has none. **esc** does the same on the tab that is up when there is nothing else for it to do.
 - **right-click** a tab for what can be done with it: **reload** reads its file from disk again and keeps the frame, trim, zoom and pan, as a file that changed on disk does; **show in browser** opens the browser on its folder; **reveal in explorer** (finder on macOS), a file on a network volume too; **copy path**; **close**; **close others**.
 - **compare versions:** open `wall_v011.mov` and `wall_v012.mov` in two tabs and flip with **[** and **]**. clips of one size and length switch on the same frame, zoom and pan.
 
@@ -192,7 +192,7 @@ a folder's clips, played in name order in one tab. press **open folder** in the 
 ![the browser: address, folder columns, cards and metadata column](images/browser.png)
 *the browser: address, folder columns, cards and metadata column*
 
-**O** lays the browser over the tab and **esc** goes back.
+**O** lays the browser over the tab and **esc** goes back. **esc** on a clip, with nothing else to close, lays it over the tab in the clip's folder, the clip selected.
 
 - **the sidebar** lists places, volumes and recent folders.
 - **columns** lead to the folder. its videos, sequences, images and sound files are **cards**: move the pointer across a video's or a sequence's to scrub its preview, with its frame number, and rest on a sound file's to hear it. an image has no frames, and its card does not scrub. a video with sound in it has a small speaker at the foot of its picture, once the picture is there. the count over them names each kind: "3 videos · 1 sequence · 12 images". a path deeper than fits scrolls: each step along it slides the columns there, and the scrollbar under them, dragged or under the wheel, goes back up the path. a click on a folder back up the path leaves the columns under the pointer, and a moment later they slide along to fill the room it left.
@@ -356,9 +356,9 @@ on a Mac, command does what control does.
 | | ? | help, on its page of keys |
 | | ctrl+, | settings |
 | | ctrl+E | export: the panel, or with it up, export |
-| | esc | leave fullscreen, close |
+| | esc | leave fullscreen, close; with nothing to close, the file in the browser |
 
-**esc** leaves fullscreen, then lets go of text selected in the metadata panel, then drops markup text being typed, then closes a menu, then lets go of the selected marks and group, then ends markup mode. with help up, any key closes it and then does what it does. **esc** and **?** only close it.
+**esc** leaves fullscreen, then lets go of text selected in the metadata panel, then drops markup text being typed, then closes a menu, then lets go of the selected marks and group, then ends markup mode, then shows the tab's file in the browser, as the tab's back arrow does. with help up, any key closes it and then does what it does. **esc** and **?** only close it.
 
 in the browser, letters select names instead of running commands:
 

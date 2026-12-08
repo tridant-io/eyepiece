@@ -2388,17 +2388,19 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                         }
                     }
                 }
-                // escape leaves fullscreen first; then it is the browser's, which goes back to the clip, or closes a menu
-                Event::Key { key: Key::Escape, .. } => {
-                    if fullscreen {
+                // escape leaves fullscreen first; then it is the browser's, which goes back to the clip, or closes what
+                // is up; and with nothing else to do it shows the tab's file in the browser, as the back arrow does
+                Event::Key { key: Key::Escape, .. } => match ui.esc(fullscreen, browsing, tabs.tab().path.as_deref().map(Path::new)) {
+                    ui::Esc::LeaveFullscreen => {
                         fullscreen = false;
                         window::set_fullscreen(window, false, false);
-                    } else if browsing {
-                        ui.browser_key(Key::Escape, Mods::default());
-                    } else {
-                        ui.escape();
                     }
-                }
+                    ui::Esc::ShowInBrowser(file) => {
+                        ui.show_in_browser(&file);
+                        tabs.tab().browse();
+                    }
+                    ui::Esc::Done => {}
+                },
                 // in the browser control + L makes the address a field to type a path into
                 Event::Key { key: Key::L, mods } if browsing && mods.ctrl => ui.browser_address(),
                 // in the browser back and forward go along the folders it has shown: alt with left and right, as in

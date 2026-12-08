@@ -215,6 +215,16 @@ pub enum Shot {
     Copy,
 }
 
+/// what esc asks of the player, once a panel, a prompt and a field being typed into have had it (`Ui::esc`)
+#[derive(Clone, Debug, PartialEq)]
+pub enum Esc {
+    LeaveFullscreen,
+    /// the browser, or what was up over the clip, had it; or there was nothing for it to do
+    Done,
+    /// the tab's file in the browser, over its clip, as the tab's back arrow and its menu's show in browser do
+    ShowInBrowser(PathBuf),
+}
+
 /// what control + C copied
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Copied {
@@ -999,6 +1009,24 @@ impl Ui {
             self.markup.toggle();
         }
         was
+    }
+
+    /// esc, once a panel, a prompt and a field being typed into have had it: the first of these that applies. it
+    /// leaves fullscreen; while the browser is up it is the browser's, which goes back to the clip; it puts away one
+    /// thing `escape` puts away; and with nothing else to do, on a tab that shows its `file`, it shows the file in the
+    /// browser (the owner's ask, 2026-12-07)
+    pub fn esc(&mut self, fullscreen: bool, browsing: bool, file: Option<&Path>) -> Esc {
+        if fullscreen {
+            return Esc::LeaveFullscreen;
+        }
+        if browsing {
+            self.browser_key(Key::Escape, Mods::default());
+            return Esc::Done;
+        }
+        if self.escape() {
+            return Esc::Done;
+        }
+        file.map_or(Esc::Done, |file| Esc::ShowInBrowser(file.to_path_buf()))
     }
 
     /// markup mode on or off (E). it closes the menus, as the screenshot menu's "markup mode" asks.
@@ -4532,6 +4560,54 @@ pub(super) mod tests {
     fn right_click(x: f32, y: f32) -> [(f32, f32, Option<(crate::event::Button, bool)>); 5] {
         use crate::event::Button::Right;
         [(x, y, None), (x, y, Some((Right, true))), (x, y, Some((Right, false))), (x, y, None), (x, y, None)]
+    }
+
+    /// esc on a clip with nothing else for it to do shows the clip in the browser, on its own tab, as the tab's back
+    /// arrow does (the owner's ask, 2026-12-07). before that it leaves fullscreen; the browser has it while it is up,
+    /// and goes back to the clip; and it puts away what was up, one thing a press. a panel has it before all of these
+    /// (`panel_key`). a tab with nothing in it gets nothing new
+    #[test]
+    fn esc_with_nothing_else_to_do_shows_the_clip_in_the_browser() {
+        let a: &'static Path = Box::leak(std::env::temp_dir().join("a.mov").into_boxed_path());
+        let back = Esc::ShowInBrowser(a.to_path_buf());
+        let mut ui = Ui::new((640, 360), 1.0, false, None, None);
+        assert_eq!(ui.esc(false, false, Some(a)), back, "nothing up");
+        // fullscreen first, and only that
+        ui.toggle_markup();
+        assert_eq!(ui.esc(true, false, Some(a)), Esc::LeaveFullscreen);
+        assert!(ui.markup(), "markup mode stays as fullscreen is left");
+        // then markup mode, then the browser
+        assert_eq!(ui.esc(false, false, Some(a)), Esc::Done);
+        assert!(!ui.markup());
+        assert_eq!(ui.esc(false, false, Some(a)), back);
+        // the right-click menu
+        drive(&mut ui, &right_click(320.0, 150.0));
+        assert!(ui.commands.is_some());
+        assert_eq!(ui.esc(false, false, Some(a)), Esc::Done);
+        assert!(ui.commands.is_none());
+        // a menu of the bar
+        std::thread::sleep(Duration::from_millis(350));
+        drive(&mut ui, &click(480.0, 333.0));
+        assert!(ui.menu.is_some());
+        assert_eq!(ui.esc(false, false, Some(a)), Esc::Done);
+        assert!(ui.menu.is_none());
+        // a tab's menu
+        std::thread::sleep(Duration::from_millis(350));
+        drive(&mut ui, &right_click(20.0, 16.0));
+        assert!(ui.tab_menu.is_some());
+        assert_eq!(ui.esc(false, false, Some(a)), Esc::Done);
+        assert!(ui.tab_menu.is_none());
+        assert_eq!(ui.esc(false, false, Some(a)), back, "and with all of them gone, the browser");
+        // a panel has esc first, and keeps it: help closes, and the press goes no further
+        ui.show_help();
+        assert!(ui.panel_key(Key::Escape, keys::NONE) && !ui.panel_up());
+        // with the browser up over the clip, esc is the browser's, which goes back to the clip: clip, browser, clip
+        let browsing = Screen { tabs: vec!["a.mov"], current: 0, places: Vec::new(), files: vec![Some(a)], viewing: vec![false], clip: Some(model()), error: None, opening: None, list: None, browsing: true, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &DEFAULTS };
+        drive_on(&mut ui, &browsing, &[(320.0, 150.0, None)]);
+        assert_eq!(ui.esc(false, true, Some(a)), Esc::Done);
+        assert!(drive_on(&mut ui, &browsing, &[(320.0, 150.0, None)]).contains(&Action::Browse(false)), "esc in the browser goes back to the clip");
+        // a tab with nothing in it, or whose browser is up for want of anything else: as before
+        assert_eq!(ui.esc(false, false, None), Esc::Done);
     }
 
     /// the right-click menu's file section lists the files opened last under open, by name, and one chosen opens as
