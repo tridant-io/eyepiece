@@ -880,6 +880,8 @@ struct Coming {
     /// closed tab brought back)
     played: Option<Played>,
     place: Option<(usize, Framing, Look)>,
+    /// opened from the browser: the browser stays over the tab until this is in, or has failed
+    from_browser: bool,
     /// an arrow to the next image of a folder: the window stays as it is, as at a played folder's cut, and is not
     /// sized to the image as it is to a file opened (seen 2026-12-06: each step put a window sized by hand back)
     keeps_window: bool,
@@ -925,7 +927,7 @@ impl Coming {
         };
         let worker = std::thread::Builder::new().name("opening".into()).spawn(work).ok();
         let now = Instant::now();
-        Coming { item, path, why, play: why == Why::Ran, played: None, place: None, keeps_window: false, opening: Some(opening), worker, counted, stop, view: None, tried: 0, failed: None, no_sound: None, seeded: false, stamp: None, since: now, said: now }
+        Coming { item, path, why, play: why == Why::Ran, played: None, place: None, from_browser: false, keeps_window: false, opening: Some(opening), worker, counted, stop, view: None, tried: 0, failed: None, no_sound: None, seeded: false, stamp: None, since: now, said: now }
     }
 
     /// takes the clip once it is opened, makes its view, and reads the frame its transport is on, waiting up to
@@ -1495,8 +1497,9 @@ impl Tabs {
 
     /// opens a file, off the drawing thread. from the browser it takes the place of what the tab that is up holds;
     /// dropped on the window or handed over by another launch it gets a tab of its own, and never replaces what is
-    /// being looked at. what the tab shows stays up until the clip's first frame is in; the window then grows to a
-    /// bigger clip and never shrinks. returns the clip on its way, for what else is to be said of it.
+    /// being looked at. what the tab shows stays up until the clip's first frame is in, the browser too: put away at
+    /// once, it left the tab's last clip on screen for a frame before the new one (the owner, 2026-12-08). the window
+    /// then grows to a bigger clip and never shrinks. returns the clip on its way, for what else is to be said of it.
     fn open(&mut self, gpu: &Gpu, path: String, wake: &Sender<Event>, replace: bool) -> &mut Coming {
         // a tab whose clip is still on its way is taken: files given one after another each get their own
         if !(replace || self.tab().is_empty() && self.tab().coming.is_none()) {
@@ -1505,12 +1508,13 @@ impl Tabs {
         }
         let Tabs { all, up, stragglers, .. } = self;
         let tab = &mut all[*up];
-        tab.browsing = false;
+        let from_browser = replace && tab.browsing();
+        tab.browsing = from_browser;
         if let Some(before) = tab.coming.take() {
             let_go(before, stragglers);
         }
         let coming = tab.coming.insert(Coming::start(0, path, Why::Opened, gpu.hardware(), wake.clone()));
-        coming.play = self.play_on_open;
+        (coming.play, coming.from_browser) = (self.play_on_open, from_browser);
         coming
     }
 
@@ -1742,6 +1746,7 @@ impl Tabs {
                             if coming.why == Why::Opened {
                                 tab.played = coming.played.take();
                                 tab.mode = opening_mode(tab.played.is_some(), settings);
+                                tab.browsing &= !coming.from_browser;
                             } else if let Some(played) = &mut tab.played {
                                 played.at = coming.item;
                             }
@@ -1797,6 +1802,8 @@ impl Tabs {
         let goes_on = matches!(coming.why, Why::Stepped | Why::Changed | Why::Reloaded) && tab.view.as_ref().is_some_and(View::playing);
         if coming.why == Why::Opened {
             tab.played = coming.played.take();
+            // the browser it was opened from was kept up until now
+            tab.browsing &= !coming.from_browser;
             // a folder's window is sized when its headers are read; where they are not read, to its first clip. a sound
             // has no size, and leaves the window as it is
             if tab.played.as_ref().is_none_or(|played| !played.local) && !view.clip.is_sound() && !coming.keeps_window {
@@ -3300,6 +3307,31 @@ mod tests {
             }
         }
         assert_eq!((tabs.all.len(), coming, tabs.up), (4, 3, 3));
+    }
+
+    /// a file opened from the browser over a tab that holds a clip: the browser stays up until the new clip's first
+    /// frame is in. put away at once, it left the tab's last clip on screen for a frame before the new one (the owner,
+    /// 2026-12-08: "the previous one viewed flashes for a frame"). a file given a tab of its own has no browser to keep
+    #[test]
+    fn the_browser_stays_up_until_a_file_opened_from_it_is_in() {
+        let (gpu, view) = view("h264_320.mp4");
+        let (wake, _woken) = std::sync::mpsc::channel();
+        let keeper = notes::Keeper::start(None, || {});
+        let mut tabs = Tabs { all: vec![Tab { view: Some(view), browsing: true, ..Tab::empty() }], up: 0, closed: Vec::new(), hz: 60.0, stragglers: Vec::new(), play_on_open: false, noted: HashMap::new(), keeper };
+        let file = |name: &str| format!("{}/tests/media/{name}", env!("CARGO_MANIFEST_DIR"));
+        let from_browser = tabs.open(&gpu, file("still_8bit.png"), &wake, true).from_browser;
+        let (still_browsing, tabs_then) = (tabs.tab().browsing(), tabs.all.len());
+        let own_tab = tabs.open(&gpu, file("hap_64.mov"), &wake, false).from_browser;
+        let (new_tab_browsing, tabs_now) = (tabs.tab().browsing(), tabs.all.len());
+        // (each opening is let go before the device goes)
+        let Tabs { all, stragglers, .. } = &mut tabs;
+        for tab in all.iter_mut() {
+            if let Some(gone) = tab.coming.take() {
+                let_go(gone, stragglers);
+            }
+        }
+        assert_eq!((from_browser, still_browsing, tabs_then), (true, true, 1), "from the browser, in the tab's place, the browser still up");
+        assert_eq!((own_tab, new_tab_browsing, tabs_now), (false, false, 2), "a tab of its own, with no browser over it");
     }
 
     /// an arrow on a still opened alone brings up the still after or before it in its folder, in its place: a press
