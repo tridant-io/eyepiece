@@ -91,6 +91,9 @@ fn draw(bytes: &[u8], spare: Vec<u8>) -> Result<Image, String> {
     // external entity
     let xml = roxmltree::Document::parse_with_options(text, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() }).map_err(|e| e.to_string())?;
     let from = size_from(xml.root_element());
+    if marker_elements(&xml) > 1_000_000 {
+        return Err("too much to draw: its markers would make more than a million elements".into());
+    }
     let resolvers = usvg::Resolvers {
         // an image named by a path or url is not read: only one inside the file, as a data url, and then only a png,
         // jpeg, gif or webp whose header states a size within `RASTER_MOST`. an svg inside an svg is not drawn
@@ -192,10 +195,10 @@ fn group_cost(group: &usvg::Group, to: Transform, onto: Rect, held: f64, cost: &
                     // the layer, and a copy for a clip, a mask, and a filter's input and result. each of a filter's steps
                     // works over all of it
                     let copies = 1 + 2 * g.filters().len() + g.clip_path().is_some() as usize + g.mask().is_some() as usize;
-                    let steps: usize = g.filters().iter().map(|f| f.nodes().len()).sum();
+                    let steps: f64 = g.filters().iter().flat_map(|f| f.nodes()).map(|step| step_cost(&step.primitive)).sum();
                     let layer_area = layer.map_or(0.0, |l| l.width() as f64 * l.height() as f64);
                     let pixels = layer_area * copies as f64;
-                    cost.work += pixels + layer_area * 4.0 * steps as f64;
+                    cost.work += pixels + layer_area * steps;
                     cost.held = cost.held.max(held + pixels);
                     let Some(layer) = layer else { continue };
                     inner = (to, layer, held + pixels);
@@ -205,17 +208,9 @@ fn group_cost(group: &usvg::Group, to: Transform, onto: Rect, held: f64, cost: &
                 group_cost(g, inner.0, inner.1, inner.2, cost);
             }
             Node::Path(path) => {
-                // within its bounds, a fill paints no more than the triangles from its first point to each of its
-                // edges, however they wind, and a stroke no more than its length times its width
-                let (sx, sy) = to.pre_concat(path.abs_transform()).get_scale();
-                let points = path.data().points();
-                let (fill, length) = points.windows(2).fold((0.0, 0.0), |(fill, length), p| {
-                    let (a, b) = ((p[0].x - points[0].x, p[0].y - points[0].y), (p[1].x - points[0].x, p[1].y - points[0].y));
-                    (fill + (a.0 * b.1 - a.1 * b.0).abs() as f64 / 2.0, length + ((p[1].x - p[0].x) * sx).hypot((p[1].y - p[0].y) * sy) as f64)
-                });
-                let fill = path.fill().map_or(0.0, |_| fill * (sx * sy) as f64);
-                let stroke = path.stroke().map_or(0.0, |s| length * (s.width().get() * sx.max(sy)) as f64);
-                cost.work += area(bounds, onto).min(fill + stroke);
+                // usvg gives no bounds to a path with no height or no width, whatever its stroke paints
+                let within = if bounds.is_some() { area(bounds, onto) } else { area(Some(onto), onto) };
+                cost.work += within.min(painted(path, to.pre_concat(path.abs_transform()).get_scale()));
                 for paint in [path.fill().map(|f| f.paint()), path.stroke().map(|s| s.paint())].into_iter().flatten() {
                     if let Paint::Pattern(pattern) = paint {
                         let (sx, sy) = to.pre_concat(path.abs_transform()).pre_concat(pattern.transform()).get_scale();
@@ -231,6 +226,83 @@ fn group_cost(group: &usvg::Group, to: Transform, onto: Rect, held: f64, cost: &
             Node::Text(text) => group_cost(text.flattened(), to, onto, held, cost),
         }
     }
+}
+
+/// the most a path paints at `(sx, sy)` pixels a unit, however its bounds: a fill no more than the triangles from each
+/// of its subpaths' first point to each of its edges, however they wind (a curve's by its control points), and a
+/// stroke no more than its length times its width, and its width squared, times the miter limit, at each point for its
+/// caps and joins
+fn painted(path: &usvg::Path, (sx, sy): (f32, f32)) -> f64 {
+    use usvg::tiny_skia_path::PathSegment;
+    let (mut fill, mut length, mut points) = (0.0f64, 0.0f64, 0usize);
+    let (mut start, mut last) = (usvg::tiny_skia_path::Point::zero(), usvg::tiny_skia_path::Point::zero());
+    let mut to = |p: usvg::tiny_skia_path::Point, start: usvg::tiny_skia_path::Point, last: &mut usvg::tiny_skia_path::Point| {
+        let (a, b) = ((last.x - start.x, last.y - start.y), (p.x - start.x, p.y - start.y));
+        fill += (a.0 * b.1 - a.1 * b.0).abs() as f64 / 2.0;
+        length += ((p.x - last.x) * sx).hypot((p.y - last.y) * sy) as f64;
+        points += 1;
+        *last = p;
+    };
+    for segment in path.data().segments() {
+        match segment {
+            PathSegment::MoveTo(p) => (start, last) = (p, p),
+            PathSegment::LineTo(p) => to(p, start, &mut last),
+            PathSegment::QuadTo(c, p) => [c, p].into_iter().for_each(|p| to(p, start, &mut last)),
+            PathSegment::CubicTo(c1, c2, p) => [c1, c2, p].into_iter().for_each(|p| to(p, start, &mut last)),
+            PathSegment::Close => to(start, start, &mut last),
+        }
+    }
+    let fill = path.fill().map_or(0.0, |_| fill * (sx * sy) as f64);
+    let stroke = path.stroke().map_or(0.0, |s| {
+        let width = (s.width().get() * sx.max(sy)) as f64;
+        let miter = if matches!(s.linejoin(), usvg::LineJoin::Miter | usvg::LineJoin::MiterClip) { s.miterlimit().get().max(1.0) as f64 } else { 1.0 };
+        length * width + (points + 2) as f64 * width * width * miter
+    });
+    fill + stroke
+}
+
+/// the work of one of a filter's steps over its layer, as so many paintings of it: most are a pass or a few. the
+/// noise of turbulence takes a pass for each of its octaves, and a convolution one for each number of its kernel,
+/// both as the file asks
+fn step_cost(step: &usvg::filtra_types::Primitive<usvg::Group>) -> f64 {
+    use usvg::filtra_types::Primitive;
+    match step {
+        Primitive::Turbulence(t) => 4.0 * t.num_octaves.max(1) as f64,
+        Primitive::ConvolveMatrix(c) => 4.0 * c.order_x as f64 * c.order_y as f64,
+        _ => 4.0,
+    }
+}
+
+/// an upper bound on the elements usvg makes of a drawing's markers, which it makes again at every point of every
+/// shape that asks for one, after its own count of a million elements: the largest marker's elements times every
+/// shape's points, both counted through `use` upon `use`. a point takes at least two bytes of a path's text
+fn marker_elements(xml: &roxmltree::Document) -> u64 {
+    use std::collections::HashMap;
+    let markers: Vec<roxmltree::Node> = xml.descendants().filter(|n| n.tag_name().name() == "marker").collect();
+    if markers.is_empty() {
+        return 0;
+    }
+    let ids: HashMap<&str, roxmltree::Node> = xml.descendants().filter_map(|n| Some((n.attribute("id")?, n))).collect();
+    // (elements, points) of each element counted, none while it is being counted (a use of itself)
+    let mut counted: HashMap<roxmltree::NodeId, (u64, u64)> = HashMap::new();
+    fn count<'a>(node: roxmltree::Node<'a, 'a>, ids: &HashMap<&str, roxmltree::Node<'a, 'a>>, counted: &mut HashMap<roxmltree::NodeId, (u64, u64)>) -> (u64, u64) {
+        if let Some(&known) = counted.get(&node.id()) {
+            return known;
+        }
+        counted.insert(node.id(), (0, 0));
+        let text = node.attribute("d").or_else(|| node.attribute("points")).map_or(0, str::len) as u64;
+        let mut total = (1u64, text / 2 + 4);
+        let linked = (node.tag_name().name() == "use").then(|| node.attribute(("http://www.w3.org/1999/xlink", "href")).or_else(|| node.attribute("href"))).flatten();
+        let target = linked.and_then(|href| ids.get(href.trim_start_matches('#')).copied());
+        for child in node.children().filter(roxmltree::Node::is_element).chain(target) {
+            let (elements, points) = count(child, ids, counted);
+            total = (total.0.saturating_add(elements), total.1.saturating_add(points));
+        }
+        counted.insert(node.id(), total);
+        total
+    }
+    let most = markers.iter().map(|m| count(*m, &ids, &mut counted).0).max().unwrap_or(0);
+    most.saturating_mul(count(xml.root_element(), &ids, &mut counted).1)
 }
 
 /// the width and height an image's header states: png, jpeg, gif or webp. none for anything else
@@ -404,8 +476,13 @@ mod tests {
     fn copies_upon_copies_are_drawn_smaller_or_refused() {
         let mut s = Scratch::new("svg-copies");
         let fill = r#"<rect width="100" height="100" fill="red" fill-opacity="0.5"/>"#;
-        let e = still::decode(&file(&mut s, "ten thousand.svg", &copies(4, 10, fill))).err().expect("drawn");
-        assert!(e.ends_with("too much to draw: it asks for more than one picture may take"), "{e}");
+        // a shape that fills the picture, a fill whose second part does, and a stroke whose square caps do
+        let sliver = r#"<path d="M50,0 L25,50 M0,100 L50,0 L100,100 Z" fill="red" fill-opacity="0.5"/>"#;
+        let dot = r#"<line x1="50" y1="50" x2="50.01" y2="50" stroke="red" stroke-opacity="0.5" stroke-width="100" stroke-linecap="square"/>"#;
+        for (name, leaf) in [("fills", fill), ("slivers", sliver), ("dots", dot)] {
+            let e = still::decode(&file(&mut s, &format!("ten thousand {name}.svg"), &copies(4, 10, leaf))).err().expect("drawn");
+            assert!(e.ends_with("too much to draw: it asks for more than one picture may take"), "{leaf}: {e}");
+        }
         let image = still::decode(&file(&mut s, "a hundred.svg", &copies(2, 10, fill))).unwrap();
         assert!(image.width < 2048 && image.width >= 512 && image.drawing.unwrap().reduced, "{}", image.width);
         // a few are as any drawing
@@ -432,9 +509,34 @@ mod tests {
         let image = still::decode(&file(&mut s, "one.svg", &filtered(1))).unwrap();
         assert!(image.width < 2048 && image.width >= 512 && image.drawing.unwrap().reduced, "{}", image.width);
         assert!(still::decode(&file(&mut s, "three.svg", &filtered(3))).is_err());
+        // a step whose work the file sets: noise of a thousand octaves
+        let noise = r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><filter id="f"><feTurbulence baseFrequency="0.05" numOctaves="1000"/></filter></defs><rect width="100" height="100" filter="url(#f)"/></svg>"#;
+        assert!(still::decode(&file(&mut s, "noise.svg", noise)).is_err());
         // a drop shadow, its region a tenth past each side as by default, is as any drawing
         let shadow = r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><filter id="s"><feGaussianBlur stdDeviation="2"/></filter></defs><rect x="10" y="10" width="80" height="80" filter="url(#s)"/></svg>"#;
         let image = still::decode(&file(&mut s, "shadow.svg", shadow)).unwrap();
+        assert!(image.width == 2048 && !image.drawing.unwrap().reduced);
+    }
+
+    /// a pattern's tile is counted as it is painted, a pattern inside a pattern too, and a marker at every point of a
+    /// path: past what one picture may take they are refused before anything is made of them. an arrowhead is as any
+    /// drawing
+    #[test]
+    fn patterns_and_markers_are_counted() {
+        let mut s = Scratch::new("svg-patterns");
+        let pattern = |inner: &str, size: u32, scale: u32| format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><pattern id="q" patternUnits="userSpaceOnUse" width="10" height="10"><rect width="10" height="10" fill="blue"/></pattern><pattern id="p" patternUnits="userSpaceOnUse" width="{size}" height="{size}" patternTransform="scale({scale})"><rect width="10" height="10" fill="{inner}"/></pattern></defs><rect width="{size}" height="{size}" fill="url(#p)"/></svg>"#);
+        assert!(still::decode(&file(&mut s, "huge tile.svg", &pattern("red", 100000, 1))).is_err());
+        assert!(still::decode(&file(&mut s, "scaled.svg", &pattern("url(#q)", 10, 500))).is_err());
+        let image = still::decode(&file(&mut s, "checks.svg", &pattern("url(#q)", 20, 1))).unwrap();
+        assert!(image.width == 2048 && !image.drawing.unwrap().reduced);
+        let marked = |points: usize, marker: &str| {
+            format!(r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100" height="100"><defs><marker id="m" markerWidth="4" markerHeight="4" orient="auto">{marker}</marker></defs><path d="M1,1{}" stroke="black" fill="none" marker-mid="url(#m)"/></svg>"#, " h0.01".repeat(points))
+        };
+        let arrow = r#"<path d="M0,0 L4,2 L0,4 Z"/>"#;
+        let (bomb, at) = (format!("{}<use xlink:href=\"#a3\"/>", copies(3, 10, arrow).split("<defs>").nth(1).unwrap().split("</defs>").next().unwrap()), std::time::Instant::now());
+        let e = still::decode(&file(&mut s, "marked.svg", &marked(2000, &bomb))).err().expect("drawn");
+        assert!(e.ends_with("too much to draw: its markers would make more than a million elements") && at.elapsed().as_secs() < 5, "{e}");
+        let image = still::decode(&file(&mut s, "arrows.svg", &marked(200, arrow))).unwrap();
         assert!(image.width == 2048 && !image.drawing.unwrap().reduced);
     }
 
