@@ -551,6 +551,10 @@ mod tests {
                                 rows.lock().unwrap().push((i, name, format!("no picture, {:.0} MB", length as f64 / 1e6), t, false));
                                 continue;
                             };
+                            // a key frame is taken as it is, as the timebar's reader takes it
+                            if keys {
+                                reader = reader.keys_only();
+                            }
                             let (frames, (w, h)) = (reader.frames(), reader.size());
                             let (mut frame, groups) = (make::poster(frames), reader.keys());
                             if let Some(key) = groups.as_ref().filter(|_| keys).and_then(|g| g.iter().copied().min_by_key(|k| k.abs_diff(frame))) {
