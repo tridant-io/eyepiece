@@ -60,13 +60,19 @@ pub struct Sharp {
     view: Option<(Region, Instant)>,
     /// the draw under way, and its region
     running: Option<(Region, Receiver<Result<Vec<u8>, String>>)>,
-    /// the region last drawn or refused: neither is drawn again while the view stays on it
-    last: Option<Region>,
+    /// the region last refused, or whose draw failed: it is not tried again while the view stays on it. one drawn is
+    /// the painter's to hold (`have`), and is drawn again if the painter let it go
+    refused: Option<Region>,
 }
 
 impl Sharp {
     pub fn new(vector: Arc<Vector>) -> Sharp {
-        Sharp { vector, view: None, running: None, last: None }
+        Sharp { vector, view: None, running: None, refused: None }
+    }
+
+    /// tells it that what came for `region` could not be shown, so that it is not drawn again for it.
+    pub fn refuse(&mut self, region: Region) {
+        self.refused = Some(region);
     }
 
     /// tells it the region the view shows now (`want`, None while the base will do) and the one the painter holds
@@ -82,15 +88,17 @@ impl Sharp {
             let region = *region;
             match done.try_recv() {
                 Err(TryRecvError::Empty) => {}
-                ended => {
-                    (self.running, self.last) = (None, Some(region));
-                    if let Ok(Ok(pixels)) = ended {
-                        ready = Some((region, pixels)).filter(|_| want == Some(region));
-                    }
+                Ok(Ok(pixels)) => {
+                    self.running = None;
+                    ready = Some((region, pixels)).filter(|_| want == Some(region));
                 }
+                // refused, failed, or ended by a panic
+                _ => (self.running, self.refused) = (None, Some(region)),
             }
         }
-        let Some((region, since)) = self.view.filter(|(region, _)| self.running.is_none() && Some(*region) != have && self.last != Some(*region)) else { return (ready, None) };
+        // what is given now is the painter's from here
+        let have = ready.as_ref().map(|(region, _)| *region).or(have);
+        let Some((region, since)) = self.view.filter(|(region, _)| self.running.is_none() && Some(*region) != have && self.refused != Some(*region)) else { return (ready, None) };
         if now < since + QUIET {
             return (ready, Some(since + QUIET));
         }
@@ -195,7 +203,7 @@ mod tests {
         // the whole of it at 4096 by 4096 window pixels: forty times that is past `WORK`
         let r = Region { at: (0, 0), size: (4096, 4096), to: [4.0, 0.0, 0.0, 4.0, 0.0, 0.0] };
         assert!(settle(&mut sharp, Some(r), None).is_none());
-        assert_eq!((sharp.last, sharp.look(Some(r), None, Instant::now() + QUIET * 4, || {}).1), (Some(r), None));
+        assert_eq!((sharp.refused, sharp.look(Some(r), None, Instant::now() + QUIET * 4, || {}).1), (Some(r), None));
         assert!(sharp.running.is_none());
     }
 }

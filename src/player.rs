@@ -387,6 +387,9 @@ impl View {
         let Some((region, pixels)) = ready else { return (false, due) };
         let reused = self.layer.take().map(|(_, layer)| layer).filter(|_| have.is_some_and(|had| had.size == region.size));
         self.layer = reused.map_or_else(|| Paint::layer(gpu, region.size), Ok).and_then(|mut layer| layer.fill(gpu, &pixels, region.size).map(|()| (region, layer))).ok();
+        if self.layer.is_none() {
+            sharp.refuse(region);
+        }
         (self.layer.is_some(), due)
     }
 
@@ -3726,8 +3729,42 @@ mod tests {
             base
         });
         assert!(sharpened(&gpu, &mut v));
-        // the full frame is the base's, at its own size
-        assert_eq!(v.read(&gpu, 2048, 2048).map(|p| p.len()), Some(2048 * 2048 * 4));
+        // a screenshot as shown is the sharp view; the full frame is the base's, at its own size
+        let settings = Settings::default();
+        let sharp = v.picture(&gpu, (256, 256), None, |_| {}).unwrap();
+        assert!(shot_pixels(&v, None, &gpu, Shot::View, &settings, 1.0).is_some_and(|(size, pixels, _)| size == (256, 256) && pixels == sharp));
+        let frame = shot_pixels(&v, None, &gpu, Shot::Frame, &settings, 1.0).expect("the full frame");
+        assert!(frame.0 == (2048, 2048) && Some(frame.1) == v.read(&gpu, 2048, 2048));
+        // fitted, the layer goes; zoomed back to the same view, it is drawn again (2, 0, 2)
+        let zoomed = v.framing.clone();
+        v.framing.set_zoom(None, None, window);
+        let (wake, _woken) = mpsc::channel();
+        v.sharpen(&gpu, Instant::now(), &wake);
+        assert!(v.layer.is_none());
+        v.framing = zoomed;
+        assert!(sharpened(&gpu, &mut v));
+    }
+
+    /// turned a quarter and mirrored, the sharp view is the base's picture, as sharp: with every edge on a base
+    /// pixel's edge, the two agree but for a pixel's softening along the edges
+    #[test]
+    fn a_turned_drawing_is_drawn_again_as_turned() {
+        let mut s = crate::browse::tests::Scratch::new("player-sharp-turned");
+        let path = s.dir.join("turned.svg");
+        std::fs::write(&path, r#"<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="1024"><rect width="2048" height="1024" fill="white"/><rect x="1010" y="300" width="500" height="700" fill="blue"/><rect x="200" y="500" width="1300" height="100" fill="red"/></svg>"#).unwrap();
+        s.made.push((path.clone(), false));
+        let (mut gpu, mut v) = open(&path.to_string_lossy());
+        (gpu.w, gpu.h) = (256, 256);
+        let window = (256.0, 256.0);
+        v.set_look(Look { turns: 1, mirror: true, ..Look::default() });
+        v.framing.set_zoom(Some(8.0), None, window);
+        let base = v.picture(&gpu, (256, 256), None, |_| {}).unwrap();
+        assert!(sharpened(&gpu, &mut v));
+        let sharp = v.picture(&gpu, (256, 256), None, |_| {}).unwrap();
+        let colors: std::collections::HashSet<&[u16]> = base.chunks_exact(4).collect();
+        assert!(colors.len() >= 3, "{} colors in view", colors.len());
+        let differ = base.chunks_exact(4).zip(sharp.chunks_exact(4)).filter(|(a, b)| a.iter().zip(b.iter()).any(|(a, b)| a.abs_diff(*b) > 257)).count();
+        assert!(differ < 256 * 256 / 100, "{differ} pixels differ");
     }
 
     /// a png is shown as it was: nothing is drawn again, zoomed or not
