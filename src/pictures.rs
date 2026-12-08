@@ -5,7 +5,8 @@ use crate::audio::Audio;
 use crate::player::View;
 use crate::sound;
 use crate::sys::Gpu;
-use crate::media::clip::{Clip, Lane};
+use crate::browse;
+use crate::media::clip::{Clip, Lane, UNCOUNTED};
 use crate::event::Event;
 use crate::preview::make::{self, Pictures, Reader};
 use crate::preview::mini::{self, Mini, Opened};
@@ -21,6 +22,10 @@ use std::time::{Duration, Instant};
 
 /// how long a frame is waited for before the picture is left out: a long group of 4K frames decodes within it
 const WAIT: Duration = Duration::from_secs(5);
+/// the largest file read through to count its frames for a card's picture. a target, set by one measurement: ffprobe's
+/// packet count of a 537 MB mkv took 0.57 s on the dev machine's nvme disk, the file already in the system's cache
+/// (2026-12-08). a slower disk reads a file this size in seconds; larger files keep their plain card
+const COUNT_UP_TO: u64 = 1 << 30;
 
 /// starts the maker. it makes nothing while `playing` is set. None when its thread will not start.
 pub fn start(playing: Arc<AtomicBool>) -> Option<Pictures> {
@@ -29,7 +34,7 @@ pub fn start(playing: Arc<AtomicBool>) -> Option<Pictures> {
         // the device is made when the first picture is wanted, not at launch: a player that never shows its browser
         // never pays for it. with no device there are no pictures, and the cards stay plain
         let gpu: OnceCell<Option<Gpu>> = OnceCell::new();
-        make::serve(wants, got, Cache::open(), &playing, |path| Open::new(gpu.get_or_init(|| Gpu::offscreen().ok()).as_ref()?, path));
+        make::serve(wants, got, Cache::open(), &playing, |path| Open::for_picture(gpu.get_or_init(|| Gpu::offscreen().ok()).as_ref()?, path, &playing));
     };
     std::thread::Builder::new().name("pictures".into()).spawn(work).ok().map(|_| pictures)
 }
@@ -93,6 +98,23 @@ impl<'a> Open<'a> {
     fn new(gpu: &'a Gpu, path: &Path) -> Option<Open<'a>> {
         // a file that would have to be read through to count its frames gets no picture for that
         Open::of(gpu, Clip::open_known(path.to_str()?).ok()?)
+    }
+
+    /// `new`, for a card's picture. a file that lists no frames up front (mkv, a fragmented mp4) had no picture, as
+    /// counting them reads the whole file (the owner, 2026-12-08: "mkv plays, but thumbnails don't appear to be
+    /// generated"): one on a disk of this machine, and no larger than `COUNT_UP_TO`, is counted for it, once, as its
+    /// pictures are kept after. `stop` ends the count: nothing is made while a clip plays.
+    fn for_picture(gpu: &'a Gpu, path: &Path, stop: &AtomicBool) -> Option<Open<'a>> {
+        let file = path.to_str()?;
+        let clip = Clip::open_known(file).or_else(|why| {
+            let small = std::fs::metadata(path).is_ok_and(|m| m.len() <= COUNT_UP_TO);
+            if why.ends_with(UNCOUNTED) && small && browse::volume_of(path) == browse::Volume::Local {
+                Clip::open_counting(file, &AtomicUsize::new(0), stop)
+            } else {
+                Err(why)
+            }
+        });
+        Open::of(gpu, clip.ok()?)
     }
 
     fn of(gpu: &'a Gpu, mut clip: Clip) -> Option<Open<'a>> {
@@ -325,6 +347,26 @@ mod tests {
             let rate = Open::new(&Gpu::offscreen().expect("a graphics device"), &path).expect("it opens").rate();
             println!("{}: {rate} fps, the first picture {:.0} ms after the click, then {shown} of {:.0} frames due in 3 s, the longest gap {:.0} ms", path.display(), (first - asked).as_secs_f64() * 1000.0, rate * 3.0, gap.as_secs_f64() * 1000.0);
         }
+    }
+
+    /// a card's picture for a file that lists no frames up front, on a disk of this machine and not a large one: it
+    /// is counted for it (the owner, 2026-12-08: "mkv plays, but thumbnails don't appear to be generated"). a count
+    /// stopped, as it is when a clip starts to play, gives no picture. each is a copy this run has not counted
+    #[test]
+    fn a_small_local_file_that_lists_no_frames_is_counted_for_its_picture() {
+        let gpu = Gpu::offscreen().expect("a graphics device");
+        let copy = |tag: &str| {
+            let to = std::env::temp_dir().join(format!("eyepiece-picture-{tag}-{}.mkv", std::process::id()));
+            std::fs::copy(media("h264_64.mkv"), &to).expect("a copy");
+            to
+        };
+        let (counted, stopped) = (copy("counted"), copy("stopped"));
+        let frames = Open::for_picture(&gpu, &counted, &AtomicBool::new(false)).map(|open| open.frames());
+        let none = Open::for_picture(&gpu, &stopped, &AtomicBool::new(true)).is_none();
+        for file in [counted, stopped] {
+            std::fs::remove_file(file).expect("the copy goes");
+        }
+        assert_eq!((frames, none), (Some(12), true));
     }
 
     /// the mini player plays what a tab would open: a file whose frames are counted on opening, and one that is sound

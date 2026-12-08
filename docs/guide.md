@@ -206,6 +206,7 @@ a folder's clips, played in name order in one tab. press **open folder** in the 
 - **right-click** a folder, a video or the empty area for what can be done with it: open in this tab or a new one, play, reveal, copy path, read metadata on a network volume, and more.
 - **network folders are look-only:** names, sizes and dates, until you open a file, play it in the metadata column, or press **make previews**.
 - previews are cached in the system's cache folder, never near your media.
+- a file that does not list its frames up front (an mkv, a fragmented mp4) has to be read through once before its card can have a picture. on this machine's own disks that is done for files up to 1 GB; a larger one, and one on a removable or network volume, keeps a plain card with its type until it is opened.
 
 ---
 
