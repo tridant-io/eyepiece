@@ -30,7 +30,7 @@ pub struct Clips {
 impl Clips {
     /// what is said as they start to play: where the walk stopped, and what was left out as not on this disk
     pub fn said(&self) -> Option<String> {
-        let stopped = self.cut.then(|| if self.items.len() >= MOST_CLIPS { format!("stopped at {MOST_CLIPS} videos: the rest are left out") } else { format!("stopped after {MOST_FOLDERS} folders: the rest are left out") });
+        let stopped = self.cut.then(|| if self.items.len() >= MOST_CLIPS { format!("stopped at {MOST_CLIPS} clips: the rest are left out") } else { format!("stopped after {MOST_FOLDERS} folders: the rest are left out") });
         let away = (self.left_out > 0).then(|| format!("{} file{} not on this disk left out", self.left_out, if self.left_out == 1 { " is" } else { "s are" }));
         let said: Vec<String> = stopped.into_iter().chain(away).collect();
         (!said.is_empty()).then(|| said.join(" · "))
@@ -276,7 +276,7 @@ mod tests {
         let whole = gather(&s.dir, true, false, 4, 3).unwrap();
         assert_eq!((whole.items.len(), whole.cut), (4, false));
         let said = |items: usize, left_out: usize| Clips { items: vec![PathBuf::new(); items], left_out, deep: true, cut: true, stills: false }.said().unwrap();
-        assert_eq!(said(MOST_CLIPS, 0), "stopped at 2000 videos: the rest are left out");
+        assert_eq!(said(MOST_CLIPS, 0), "stopped at 2000 clips: the rest are left out");
         assert_eq!(said(12, 3), "stopped after 10000 folders: the rest are left out · 3 files are not on this disk left out");
     }
 

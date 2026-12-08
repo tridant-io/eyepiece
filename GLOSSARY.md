@@ -137,7 +137,7 @@ the spectrum and the meters of a video with sound, in a panel drawn as the metad
 _Avoid_: equalizer, eq (it only shows the sound), mixer, audio panel
 
 **export**:
-a new file made from a clip, or from each of the videos picked in the browser, as a preset says: a copy of the file's own picture and sound, made in the player with nothing re-encoded, or every frame made again by ffmpeg's program beside it (adr 0009, 0011). the export panel asks for one; it runs in the background and joins the exports. it is written beside the clip, or in a folder chosen, under a name of its own, never over a file, and logged on its clip in `eyepiece.yaml`.
+a new file made from a clip, or from each of the videos, sequences and images picked in the browser, as a preset says: a copy of the file's own picture and sound, made in the player with nothing re-encoded, or every frame made again by ffmpeg's program beside it (adr 0009, 0011). the export panel asks for one; it runs in the background and joins the exports. it is written beside the clip, or in a folder chosen, under a name of its own, never over a file, and logged on its clip in `eyepiece.yaml`.
 _Avoid_: render, transcode, convert, output, save as (saving a trim is its own command)
 
 **preset**:

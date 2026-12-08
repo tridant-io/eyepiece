@@ -747,6 +747,27 @@ mod tests {
         std::fs::remove_dir(folder).unwrap();
     }
 
+    /// what the browser's export offers it takes (the owner, 2026-12-08): an image, as a clip of one frame, made by
+    /// the presets every machine can run; a sound file it does not, having no picture
+    #[test]
+    fn an_image_exports_as_one_frame_and_a_sound_file_has_no_picture() {
+        let dir = scratch("export-image", &["still_8bit.png", "tone48_mono.wav"]);
+        let stop = AtomicBool::new(false);
+        let image = read(&dir.join("still_8bit.png"), None, &stop).unwrap();
+        assert_eq!((image.frames, image.sequence, image.sound), (1, false, false));
+        assert_eq!(read(&dir.join("tone48_mono.wav"), None, &stop), Err(clip::NO_PICTURE.to_string()));
+        let mut exports = list();
+        for preset in [Preset::ProRes, Preset::ImageSequence, Preset::HapQ] {
+            exports.add(&spec(preset), dir.join("still_8bit.png"), Shown::default(), beside());
+        }
+        let said = finish(&mut exports);
+        for row in exports.rows() {
+            assert!(matches!(row.state, State::Done { .. }), "{row:?}: {said:?}");
+        }
+        tidy_frames(&dir.join("still_8bit_png"));
+        tidy(&dir);
+    }
+
     /// the work presets with the encoders every machine has (ffmpeg's prores, png and hap) and the
     /// copies, each read back by eyepiece's own reader: its frames, rate, size, color tags and sound are the source's,
     /// or what the preset asks. every export is logged beside its clip
