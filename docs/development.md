@@ -8,7 +8,7 @@ the approved design is `docs/design/plan.html` (open it in a browser); settings,
 
 ## status
 
-phase 1, in progress, on windows; then macos. it plays hap, notchlc, prores, h.264, hevc and vp9, from mov, mp4 (fragmented too), mkv and webm, and stills (png, jpeg, tiff, tga, dpx, exr: one file, or a numbered run of them as one clip). settings, help, about and the update check are designed (`docs/design/settings.html`, approved 2026-11-24) and being built.
+phase 1, in progress, on windows; then macos. it plays hap, notchlc, prores, h.264, hevc and vp9, from mov, mp4 (fragmented too), mkv and webm, and stills (png, jpeg, tiff, tga, dpx, exr: one file, or a numbered run of them as one clip; svg, drawn by resvg in `media/svg.rs`, one file at a time). settings, help, about and the update check are designed (`docs/design/settings.html`, approved 2026-11-24) and being built.
 
 the window has no title bar: the controls are drawn by the player to the approved design, and come up when the pointer moves. on windows 11 a line one pixel wide runs round it, black, drawn by the system outside the picture: with no line asked for, the system left that pixel bare on three sides, and a window behind showed through it (seen 2026-11-24). that the black line ends it is reasoned from the window's measures, not seen on a screen.
 

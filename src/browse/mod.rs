@@ -173,6 +173,9 @@ impl Widths {
 
 const CLIPS: &[&str] = &["mov", "mp4", "m4v", "mxf", "avi", "mkv", "webm"];
 const STILLS: &[&str] = &["exr", "dpx", "png", "jpg", "jpeg", "tif", "tiff", "tga"];
+/// stills that are drawn, not stored as pixels. a numbered run of them is a set of drawings (icon_1, icon_2), each
+/// drawn at its own size, not the frames of one clip
+const DRAWINGS: &[&str] = &["svg"];
 const SOUNDS: &[&str] = &["wav", "w64", "aif", "aiff", "caf", "mp3", "flac", "m4a", "aac", "ogg", "opus", "wma", "ac3", "eac3", "dts"];
 /// a numbered run wider than this is unrelated numbers (dates, timestamps), not frames. it also bounds `missing`.
 const SPAN: u64 = 1_000_000;
@@ -535,7 +538,7 @@ fn flags(name: &str, meta: &Metadata) -> (bool, bool, bool) {
 }
 
 pub fn is_media(name: &str) -> bool {
-    has_ext(name, CLIPS) || has_ext(name, STILLS) || has_ext(name, SOUNDS)
+    has_ext(name, CLIPS) || is_still(name) || has_ext(name, SOUNDS)
 }
 
 /// a sound file by its extension: wav, aiff, mp3, flac and the like. a movie file with no picture is told by its streams
@@ -544,9 +547,9 @@ pub fn is_sound(name: &str) -> bool {
     has_ext(name, SOUNDS)
 }
 
-/// a still image by its extension: exr, dpx, png, jpeg, tiff, tga
+/// a still image by its extension: exr, dpx, png, jpeg, tiff, tga, svg
 pub fn is_still(name: &str) -> bool {
-    has_ext(name, STILLS)
+    has_ext(name, STILLS) || has_ext(name, DRAWINGS)
 }
 
 fn has_ext(name: &str, exts: &[&str]) -> bool {
@@ -949,6 +952,17 @@ pub(crate) mod tests {
         assert_eq!(s.entry("mix.WAV").kind, Kind::Clip);
         assert_eq!(s.entry("take.flac").kind, Kind::Clip);
         assert_eq!(s.entry("notes.txt").kind, Kind::Other);
+    }
+
+    /// an svg is a still. a numbered run of them is a set of drawings (icon_1, icon_2), each its own, never a sequence
+    #[test]
+    fn an_svg_is_a_still_and_never_a_frame_of_a_sequence() {
+        assert!(is_media("logo.svg") && is_still("logo.SVG") && !is_sound("logo.svg"));
+        let mut s = Scratch::new("svg");
+        s.files(&["icon_1.svg", "icon_2.svg", "icon_3.svg", "logo.0001.svg", "logo.0002.svg"]);
+        assert_eq!(s.names(), ["icon_1.svg", "icon_2.svg", "icon_3.svg", "logo.0001.svg", "logo.0002.svg"]);
+        assert!(s.names().iter().all(|name| s.entry(name).kind == Kind::Clip));
+        assert_eq!(frame_number("logo.0001.svg"), None);
     }
 
     /// a file whose data is in the cloud and not on the disk is away, by the mark the system gives it (SF_DATALESS

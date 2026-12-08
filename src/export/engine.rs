@@ -327,7 +327,7 @@ fn read_clip(path: &Path, rate: Option<(i64, i64)>, stop: &AtomicBool) -> Result
         if let Some(first) = why.get_mut(0..1) {
             first.make_ascii_lowercase();
         }
-        if why == clip::NO_PICTURE { Unmade::Failed(why) } else { Unmade::Damaged(format!("the file cannot be read: {why}")) }
+        if why == clip::NO_PICTURE || why == clip::DRAWING_NOT_EXPORTED { Unmade::Failed(why) } else { Unmade::Damaged(format!("the file cannot be read: {why}")) }
     })?;
     // a sequence goes at the rate chosen for it on the bar, at which it plays
     if read.run.is_some() {

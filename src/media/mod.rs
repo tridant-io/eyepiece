@@ -11,6 +11,7 @@ pub mod meta;
 pub mod seq_source;
 pub mod source;
 pub mod still;
+pub mod svg;
 pub mod timeline;
 pub mod video_source;
 pub mod watch;

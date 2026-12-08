@@ -42,6 +42,8 @@ pub struct Clip {
     /// the file has sound in it: beside its picture, or the whole of a sound file. the header says so, and nothing
     /// of the sound is read for it
     pub has_sound: bool,
+    /// its picture is drawn (an svg), at a size of eyepiece's choosing: the file has no pixels of its own
+    pub drawn: bool,
 }
 
 /// where a clip's frame rate comes from, as the bar, the title and the metadata panel say it
@@ -425,7 +427,7 @@ impl Clip {
             }
         };
         let clock = clock(&timeline, meta::timecode_tag(&input, video.index).map(|text| (text, input.timecode_base())));
-        Ok(Clip { name, width: video.width, height: video.height, codec, timeline, lane, first_frame: 0, missing: Vec::new(), rate_from: RateFrom::File, own_rate: None, clock, turn: turn(&input, &video), has_sound: input.first_audio().is_some() })
+        Ok(Clip { name, width: video.width, height: video.height, codec, timeline, lane, first_frame: 0, missing: Vec::new(), rate_from: RateFrom::File, own_rate: None, clock, turn: turn(&input, &video), has_sound: input.first_audio().is_some(), drawn: false })
     }
 
     /// a still, or the numbered run of stills it is a frame of, opened on its frame. the file's own picture gives the
@@ -433,7 +435,7 @@ impl Clip {
     /// at `assumed`.
     fn open_stills(path: &str, assumed: (i64, i64)) -> Result<Clip, String> {
         let image = Arc::new(still::decode(path)?);
-        let (width, height, codec, rate) = (image.width, image.height, image.codec, image.rate);
+        let (width, height, codec, rate, drawn) = (image.width, image.height, image.codec, image.rate, image.drawing.is_some());
         let alone = path.to_string();
         let run = run_of(Path::new(path)).unwrap_or_else(|| Run { name: file_name(path), frames: 1, at: 0, missing: Vec::new(), pattern: String::new(), first: 0, path_of: Box::new(move |_| alone.clone()) });
         let rate_from = if rate.is_none() && run.frames > 1 { RateFrom::Assumed } else { RateFrom::File };
@@ -441,7 +443,7 @@ impl Clip {
         let timeline = Timeline::even((den, num), run.frames, 1);
         let lane = SeqLane::open(run.missing.clone(), (run.at, image), run.path_of)?;
         let clock = clock(&timeline, None);
-        Ok(Clip { name: run.name, width, height, codec, timeline, lane: Lane::Stills(lane), first_frame: run.at, missing: run.missing, rate_from, own_rate: rate, clock, turn: Look::default(), has_sound: false })
+        Ok(Clip { name: run.name, width, height, codec, timeline, lane: Lane::Stills(lane), first_frame: run.at, missing: run.missing, rate_from, own_rate: rate, clock, turn: Look::default(), has_sound: false, drawn })
     }
 
     /// a file with sound and no picture (or only a cover's), as a clip with no picture counted in frames at `assumed`:
@@ -465,7 +467,7 @@ impl Clip {
         let sound = Sound { sample_rate: audio.sample_rate as u32, channels: audio.channels as u16, length, exact: stated.is_some() };
         let timeline = Timeline::even((assumed.1, assumed.0), sound.frames(assumed), 1);
         let clock = clock(&timeline, None);
-        Ok(Clip { name: file_name(path), width: 0, height: 0, codec, timeline, lane: Lane::Sound(sound), first_frame: 0, missing: Vec::new(), rate_from: RateFrom::Assumed, own_rate: None, clock, turn: Look::default(), has_sound: true })
+        Ok(Clip { name: file_name(path), width: 0, height: 0, codec, timeline, lane: Lane::Sound(sound), first_frame: 0, missing: Vec::new(), rate_from: RateFrom::Assumed, own_rate: None, clock, turn: Look::default(), has_sound: true, drawn: false })
     }
 
     /// an image sequence or a sound at another rate, which `from` says where it came from: a sequence's frames stay
@@ -585,7 +587,10 @@ pub fn facts(path: &str) -> Result<Facts, String> {
         let frames = run_of(Path::new(path)).map_or(1, |run| run.frames);
         let (num, den) = image.rate.unwrap_or_else(sequence_rate);
         let rate = rate_words(&Timeline::even((den, num), frames, 1), if image.rate.is_none() && frames > 1 { RateFrom::Assumed } else { RateFrom::File });
-        return Ok(Facts { width: image.width, height: image.height, frames: Some(frames), rate: Some(rate), fps: (frames > 1).then(|| num as f64 / den as f64) });
+        // a drawing has no size of its own, as a sound has none: the size it is drawn at is eyepiece's, and is no
+        // fault beside a played folder's other clips
+        let (width, height) = if image.drawing.is_some() { (0, 0) } else { (image.width, image.height) };
+        return Ok(Facts { width, height, frames: Some(frames), rate: Some(rate), fps: (frames > 1).then(|| num as f64 / den as f64) });
     }
     let input = Input::open(path)?;
     let Some(video) = input.first_video() else {
@@ -629,7 +634,13 @@ pub struct ForExport {
 /// why a file that reads has nothing to export as a clip: it holds no picture, which is no fault in it
 pub const NO_PICTURE: &str = "no picture in this file";
 
+/// why an svg is not exported: ffmpeg, which makes every export, cannot read one
+pub const DRAWING_NOT_EXPORTED: &str = "an svg is a drawing, which export does not take yet";
+
 pub fn for_export(path: &str, stop: &AtomicBool) -> Result<ForExport, String> {
+    if super::svg::is_svg(path) {
+        return Err(format!("{path}: {DRAWING_NOT_EXPORTED}"));
+    }
     if still::is_still(path) {
         let image = still::decode(path)?;
         let run = run_of(Path::new(path));
@@ -942,6 +953,30 @@ mod tests {
         let c = Clip::open(&media("seq.0004.png")).expect("open");
         assert_eq!((c.timeline.frames(), c.first_frame), (5, 3));
         assert_eq!(red(&c, 3), Ok(160));
+    }
+
+    /// an svg opens as a lone still at the size it is drawn at, and is not taken by an export: ffmpeg cannot read it
+    #[test]
+    fn an_svg_is_a_still_that_export_does_not_take() {
+        let mut s = crate::browse::tests::Scratch::new("clip-svg");
+        let path = s.dir.join("logo_1.svg");
+        std::fs::write(&path, r#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16"><rect width="32" height="16" fill="red"/></svg>"#).unwrap();
+        s.made.push((path.clone(), false));
+        let path = path.to_string_lossy().into_owned();
+        let c = Clip::open(&path).expect("open");
+        assert_eq!((c.name.as_str(), c.codec, (c.width, c.height), c.timeline.frames(), c.rate_text().as_str()), ("logo_1.svg", "svg", (2048, 1024), 1, "still"));
+        assert!(matches!(c.lane, Lane::Stills(_)));
+        assert_eq!(red(&c, 0), Ok(255));
+        assert!(c.drawn && !Clip::open(&media("still_8bit.png")).unwrap().drawn);
+        // in a played folder's list it has no size, and so none that differs from the others'
+        let f = facts(&path).unwrap();
+        assert_eq!((f.width, f.height, f.frames), (0, 0, Some(1)));
+        assert!(!f.other_size(&facts(&media("still_8bit.png")).unwrap()));
+        // export says why it does not take it, as a fault of no file's
+        let e = crate::export::engine::read(Path::new(&path), None, &AtomicBool::new(false)).err().expect("read for export");
+        assert_eq!(e, DRAWING_NOT_EXPORTED);
+        let e = for_export(&path, &AtomicBool::new(false)).err().expect("an svg was taken for export");
+        assert_eq!(e, format!("{path}: {DRAWING_NOT_EXPORTED}"));
     }
 
     #[test]

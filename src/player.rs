@@ -659,6 +659,8 @@ impl View {
         let decoded = match &c.lane {
             Lane::Video(video) if video.layout.hardware => ", hardware",
             Lane::Video(_) => ", software",
+            // its size is the one it was drawn at, not the file's
+            Lane::Stills(_) if c.drawn => ", drawn",
             Lane::Hap(_) | Lane::Stills(_) | Lane::Waiting(_) | Lane::Sound(_) => "",
         };
         // what went wrong stays in the title: late refreshes, frames that could not be shown, and the one on screen
@@ -3604,6 +3606,20 @@ mod tests {
         assert!(!v.framing.zoomed() && v.look == Look::default() && v.transport.seam().is_none());
         let model = v.model((64.0, 64.0), None, &gridded, Facts::Reading, "", (settings::Loop::One, false));
         assert!(model.sound_only && !model.sequence && !model.guides.grid);
+    }
+
+    /// an svg's title says its size is the one it was drawn at, where a video says how it is decoded; the png beside it
+    /// says nothing of the kind
+    #[test]
+    fn an_svg_says_it_is_drawn() {
+        let mut s = crate::browse::tests::Scratch::new("player-svg");
+        let path = s.dir.join("mark.svg");
+        std::fs::write(&path, r#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16"><rect width="32" height="16" fill="red"/></svg>"#).unwrap();
+        s.made.push((path.clone(), false));
+        let (_gpu, v) = open(&path.to_string_lossy());
+        assert_eq!(v.title((64.0, 64.0), &Settings::default(), ("", "")), "mark.svg · 0 / 1 · 2048 × 1024 · svg, drawn · still");
+        let (_gpu, v) = view("still_8bit.png");
+        assert_eq!(v.title((64.0, 64.0), &Settings::default(), ("", "")), "still_8bit.png · 0 / 1 · 16 × 16 · png · still");
     }
 
     /// a sound that comes after a clip in a played folder takes its speed, and neither its look nor its loop
