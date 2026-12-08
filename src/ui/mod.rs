@@ -1846,7 +1846,8 @@ impl Ui {
                 icons::draw_sized(&clipped, close.center(), 12.0, Icon::Close, if lit.is_some() { Color32::WHITE } else { Color32::WHITE.gamma_multiply(0.7) });
             }
             // the back arrow, drawn and lit as the close mark is, dim until the pointer comes. it does what the
-            // menu's show in browser does, on its own tab
+            // menu's show in browser does, on its own tab. it is drawn on the tab that is up, and on another while
+            // the pointer is on it (the owner's word, 2026-12-07); its room is kept either way, so nothing moves
             if let Some(file) = back(i) {
                 let arrow = Rect::from_center_size(Pos2::new(tab.left() + 8.0 + 6.0, tab.center().y), Vec2::splat(16.0));
                 let mark = ui.interact(arrow.intersect(view), ui.scope_id().with(("tab-back", i)), Sense::click());
@@ -1861,7 +1862,9 @@ impl Ui {
                 if let Some(fill) = lit {
                     clipped.rect_filled(arrow.expand(2.0), 3.0, fill);
                 }
-                icons::draw_sized(&clipped, arrow.center(), 12.0, Icon::Back, if lit.is_some() { Color32::WHITE } else { DIM });
+                if up || ui.rect_contains_pointer(tab.intersect(view)) {
+                    icons::draw_sized(&clipped, arrow.center(), 12.0, Icon::Back, if lit.is_some() { Color32::WHITE } else { DIM });
+                }
             }
             let name_at = tab.left() + 12.0 + back_room(i);
             clipped.rect_filled(Rect::from_min_size(Pos2::new(tab.right() - 1.0, tab.top()), Vec2::new(1.0, tab.height())), 0.0, LINE);
@@ -3607,7 +3610,9 @@ pub(super) mod tests {
     /// a tab that shows its clip or still has a back arrow at its left (the owner's ask, 2026-12-07), which does what its
     /// menu's show in browser does: the browser over it, in the clip's folder, on that tab, put up first. it sits 8 in,
     /// 12 across in a box of 16, and the tab is 16 wider for it: "a.mov" is 5 of the type's 6.9-wide letters, and 40,
-    /// and 16. a tab that shows the browser, or nothing, has none and keeps no room for one
+    /// and 16. a tab that shows the browser, or nothing, has none and keeps no room for one. it is drawn on the tab
+    /// that is up, and on another only while the pointer is on that tab (the owner's word, 2026-12-07), whose room it
+    /// keeps either way, so its name does not move
     #[test]
     fn a_tab_that_shows_its_clip_has_a_back_arrow_to_the_browser() {
         let at = |name: &str| -> &'static Path { Box::leak(std::env::temp_dir().join(name).into_boxed_path()) };
@@ -3627,6 +3632,32 @@ pub(super) mod tests {
         assert_eq!(press(&mut ui, &both, a_wide - 14.0), vec![Action::CloseTab(0)], "the close mark");
         assert_eq!(press(&mut ui, &both, a_wide + 16.0 + 12.0 + 10.0), vec![Action::SelectTab(1)], "b's name");
         assert_eq!(press(&mut ui, &both, 2.0 * a_wide + 16.0), vec![Action::NewTab], "the +");
+        // what is drawn with the pointer at a place, once the controls have faded in: the arrow is in the dim gray
+        // and b's name, not up, in the tabs' gray. (no softened edges, so every vertex is in its own color)
+        let mut seen = Ui::new((900, 360), 1.0, false, None, None);
+        seen.ctx.tessellation_options_mut(|options| options.feathering = false);
+        let mut drawn = |x: f32, y: f32| {
+            let pass = |ui: &mut Ui| {
+                ui.pointer_move(x, y);
+                let mut out = ui.run(&both);
+                out.textures.clear();
+                out.primitives
+            };
+            pass(&mut seen);
+            std::thread::sleep(Duration::from_millis(200));
+            let meshes = pass(&mut seen).into_iter().filter_map(|p| if let egui::epaint::Primitive::Mesh(mesh) = p.primitive { Some(mesh) } else { None });
+            meshes.flat_map(|mesh| mesh.vertices).filter(|v| v.pos.y < 32.0).map(|v| (v.pos, v.color)).collect::<Vec<(Pos2, Color32)>>()
+        };
+        let arrow = |drawn: &[(Pos2, Color32)], left: f32| drawn.iter().filter(|(at, color)| *color == DIM && (left + 6.0..=left + 22.0).contains(&at.x)).count();
+        let b_name = |drawn: &[(Pos2, Color32)]| drawn.iter().filter(|(at, color)| *color == TAB_OFF && (a_wide..2.0 * a_wide).contains(&at.x)).map(|(at, _)| at.x).fold(f32::MAX, f32::min);
+        let away = drawn(450.0, 200.0);
+        assert!(arrow(&away, 0.0) > 0, "the tab that is up has its arrow");
+        assert_eq!(arrow(&away, a_wide), 0, "a tab not up, with the pointer off it, has none drawn");
+        let on_b = drawn(a_wide + 50.0, 16.0);
+        assert!(arrow(&on_b, 0.0) > 0, "the tab up keeps its arrow");
+        assert!(arrow(&on_b, a_wide) > 0, "the pointer on b's tab, its name, brings its arrow");
+        assert!(b_name(&away) >= a_wide + 28.0 && b_name(&away) < a_wide + 32.0, "b's name stands past its arrow's room: {}", b_name(&away));
+        assert_eq!(b_name(&away), b_name(&on_b), "and does not move as the pointer comes");
         // the browser over a's clip: a's tab is as it was before, and b's arrow is 16 nearer
         let browsing = Screen { browsing: true, ..screen(vec!["a.mov", "b.mov"], vec![Some(a), Some(b)], vec![false, true], 0) };
         assert_eq!(press(&mut ui, &browsing, 14.0), vec![], "no arrow on a tab under the browser");
