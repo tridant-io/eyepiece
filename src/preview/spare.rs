@@ -91,22 +91,13 @@ fn strip_frames(frames: usize, fps: f64, keys: Option<&[usize]>) -> Vec<usize> {
     let count = ((frames as f64 / step).ceil() as usize).clamp(1, STRIP_MOST);
     let mut at: Vec<usize> = (0..count).map(|i| ((i as f64 * step).round() as usize).min(frames.saturating_sub(1))).collect();
     if let Some(keys) = keys {
-        at = at.into_iter().filter_map(|frame| nearest(keys, frame)).collect();
+        at = at.into_iter().filter_map(|frame| make::nearest(keys, frame)).collect();
     }
     at.dedup();
     if at.is_empty() {
         return at;
     }
     make::order(at.len()).into_iter().map(|i| at[i]).collect()
-}
-
-/// the one of `frames` (in order) nearest `frame`; the earlier of two as near.
-fn nearest(frames: &[usize], frame: usize) -> Option<usize> {
-    let after = frames.partition_point(|&f| f < frame);
-    match (after.checked_sub(1).map(|i| frames[i]), frames.get(after).copied()) {
-        (Some(before), Some(after)) => Some(if frame - before <= after - frame { before } else { after }),
-        (before, after) => before.or(after),
-    }
 }
 
 /// the timebar strip of the clip that is up: the frames still to make, in order, once the clip has been opened for it; and the
@@ -209,7 +200,7 @@ pub fn serve<R: Reader>(asks: Receiver<Ask>, answers: Sender<Answer>, busy: &Ato
                         continue;
                     }
                     let frame = frame.min(clip.frames().saturating_sub(1));
-                    let Some(want) = keys.filter(|_| !exact).map_or(Some(frame), |keys| nearest(&keys, frame)) else { continue };
+                    let Some(want) = keys.filter(|_| !exact).map_or(Some(frame), |keys| make::nearest(&keys, frame)) else { continue };
                     let had = strip.as_ref().is_some_and(|s| s.path == path && s.made.contains(&want)) || answered.as_ref().is_some_and(|(of, at)| *of == path && *at == want);
                     if had {
                         continue;
@@ -252,11 +243,9 @@ fn hold<'a, R: Reader>(held: &'a mut Option<Held<R>>, path: &Path, open: &mut im
 /// asked for, the key frame nearest it is read first.
 fn picture<R: Reader>(clip: &mut R, frame: usize, misplaced: &mut Option<usize>) -> Option<(usize, (u32, u32), Vec<u8>)> {
     if misplaced.take() == Some(frame) {
-        make::small(clip, nearest(&clip.keys()?, frame)?)?;
+        make::small(clip, make::nearest(&clip.keys()?, frame)?)?;
     }
-    let place = clip.keys().and_then(|keys| keys.iter().position(|&k| k == frame));
-    let (size, pixels) = make::small(clip, frame)?;
-    let at = place.and_then(|i| clip.keys()?.get(i).copied()).unwrap_or(frame);
+    let (at, size, pixels) = make::placed(clip, frame)?;
     *misplaced = (at != frame).then_some(frame);
     Some((at, size, pixels))
 }
@@ -300,7 +289,7 @@ mod tests {
         assert_eq!((long.len(), long[1], long[99]), (100, 1000, 99_000));
         // a clip shorter than two seconds, and one that says no rate
         assert_eq!((strip_frames(24, 30.0, None), strip_frames(5, 0.0, None)), (vec![0], vec![2, 0, 4, 1, 3]));
-        assert_eq!((nearest(&[0, 4, 8], 2), nearest(&[0, 4, 8], 3), nearest(&[0, 4, 8], 99), nearest(&[], 3)), (Some(0), Some(4), Some(8), None));
+        assert_eq!((make::nearest(&[0, 4, 8], 2), make::nearest(&[0, 4, 8], 3), make::nearest(&[0, 4, 8], 99), make::nearest(&[], 3)), (Some(0), Some(4), Some(8), None));
     }
 
     /// what a reader of made-up clips has done, and whether a clip plays

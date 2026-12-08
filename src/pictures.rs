@@ -34,7 +34,10 @@ pub fn start(playing: Arc<AtomicBool>) -> Option<Pictures> {
         // the device is made when the first picture is wanted, not at launch: a player that never shows its browser
         // never pays for it. with no device there are no pictures, and the cards stay plain
         let gpu: OnceCell<Option<Gpu>> = OnceCell::new();
-        make::serve(wants, got, Cache::open(), &playing, |path| Open::for_picture(gpu.get_or_init(|| Gpu::offscreen().ok()).as_ref()?, path, &playing));
+        make::serve(wants, got, Cache::open(), &playing, |path, poster| {
+            let open = Open::for_picture(gpu.get_or_init(|| Gpu::offscreen().ok()).as_ref()?, path, &playing)?;
+            Some(if poster { open.keys_only() } else { open })
+        });
     };
     std::thread::Builder::new().name("pictures".into()).spawn(work).ok().map(|_| pictures)
 }
@@ -137,7 +140,7 @@ impl<'a> Open<'a> {
     }
 
     /// for the timebar's reader, which asks a clip with long groups for its key frames alone
-    /// (`VideoLane::keys_only`).
+    /// (`VideoLane::keys_only`), and for a card's poster.
     fn keys_only(self) -> Self {
         if let Lane::Video(video) = &self.view.clip.lane {
             video.keys_only();
@@ -469,8 +472,8 @@ mod tests {
     /// a folder's posters, timed at the maker's reader with no browser: each file opened as a card's picture opens it,
     /// its poster read and made small and stored, and the file let go, by EYEPIECE_WORKERS makers at once (1 when
     /// not set, 0 for the probe alone), each with a device of its own. EYEPIECE_POSTERS names the folders or files,
-    /// separated by ';', gone through EYEPIECE_ROUNDS times; EYEPIECE_KEYS takes the key frame nearest the poster's
-    /// frame in its place; EYEPIECE_PROBE names a clip another thread opens over and over meanwhile, for its first
+    /// separated by ';', gone through EYEPIECE_ROUNDS times; EYEPIECE_KEYS reads the poster as the maker does, at
+    /// the key frame `make::key_poster` names, and without it the poster's own frame is read; EYEPIECE_PROBE names a clip another thread opens over and over meanwhile, for its first
     /// frame at its own size, as a file opened in the window is; EYEPIECE_PHASES prints each file's times;
     /// EYEPIECE_CACHE names the cache the pictures go to, and without it none is written.
     /// `cargo test --release a_folders_posters_are_timed -- --ignored --nocapture`
@@ -557,7 +560,7 @@ mod tests {
                             }
                             let (frames, (w, h)) = (reader.frames(), reader.size());
                             let (mut frame, groups) = (make::poster(frames), reader.keys());
-                            if let Some(key) = groups.as_ref().filter(|_| keys).and_then(|g| g.iter().copied().min_by_key(|k| k.abs_diff(frame))) {
+                            if let Some(key) = groups.as_deref().filter(|_| keys).and_then(|g| make::key_poster(Some(g), frames)) {
                                 frame = key;
                             }
                             // how many frames are decoded for it: from the key frame before it
@@ -608,6 +611,42 @@ mod tests {
         if !probed.is_empty() {
             probed.sort_by(f64::total_cmp);
             println!("  probe: {} opens, median {:.0} ms, slowest {:.0} ms", probed.len(), probed[probed.len() / 2], probed[probed.len() - 1]);
+        }
+    }
+
+    /// a card's poster of real clips with long groups, through the maker: the key frame nearest the middle, as the
+    /// frame it is shown as, and its picture is that frame's. h.264 with a key frame every 8 (24 frames, the
+    /// poster's own 12: the key frame at 8, the earlier of two as near); hevc with open groups (72 frames, the poster's own 37: the key frame
+    /// at place 47, which is frame 48). then all the previews: the very frames, the middle one with them.
+    #[test]
+    fn a_cards_poster_is_a_key_frame_of_a_clip_with_long_groups() {
+        for (name, key, middle) in [("h264_320.mp4", 8, 12), ("hevc_open_320.mp4", 48, 37)] {
+            let (pictures, wants, got) = Pictures::new();
+            let worker = std::thread::spawn(move || {
+                let gpu = Gpu::offscreen().expect("a graphics device");
+                make::serve(wants, got, None, &AtomicBool::new(false), |path, poster| Open::new(&gpu, path).map(|open| if poster { open.keys_only() } else { open }));
+            });
+            let ask = |all| {
+                pictures.want(vec![make::Want { path: media(name), size: 1, modified: std::time::SystemTime::UNIX_EPOCH, all, asked: false }]);
+                let mut given = Vec::new();
+                while let Some(got) = (0..2000).find_map(|_| pictures.take().or_else(|| { std::thread::sleep(Duration::from_millis(5)); None })) {
+                    given.extend(got.pictures);
+                    if got.done {
+                        break;
+                    }
+                }
+                given
+            };
+            let gpu = Gpu::offscreen().expect("a graphics device");
+            let exact = |frame| make::small(&mut Open::new(&gpu, &media(name)).expect("it opens"), frame).expect("the frame").1;
+            let poster = ask(false);
+            assert_eq!(poster.iter().map(|(frame, _)| *frame).collect::<Vec<_>>(), [key], "{name}");
+            assert!(poster[0].1 == exact(key), "{name}: the poster given as frame {key} is another frame");
+            let all = ask(true);
+            assert_eq!((all.len(), all[0].0), (24, middle), "{name}");
+            assert!(all[0].1 == exact(middle), "{name}: the preview given as frame {middle} is another frame");
+            drop(pictures);
+            worker.join().unwrap();
         }
     }
 

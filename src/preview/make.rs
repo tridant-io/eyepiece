@@ -114,6 +114,34 @@ pub fn poster(clip_frames: usize) -> usize {
     of[of.len() / 2]
 }
 
+/// the one of `frames` (in order) nearest `frame`; the earlier of two as near.
+pub(super) fn nearest(frames: &[usize], frame: usize) -> Option<usize> {
+    let after = frames.partition_point(|&f| f < frame);
+    match (after.checked_sub(1).map(|i| frames[i]), frames.get(after).copied()) {
+        (Some(before), Some(after)) => Some(if frame - before <= after - frame { before } else { after }),
+        (before, after) => before.or(after),
+    }
+}
+
+/// the key frame a clip's poster is read at while its poster is all that is wanted: the one nearest the poster's
+/// frame, when it lies in the middle half of the clip. the poster's own frame, deep in a long group, costs every
+/// frame of the group before it: 67% of the time a folder of screen recordings' posters took (docs/development.md).
+/// None when the clip has no such key frame, or its frames stand alone: the poster's own frame is read. the middle
+/// half is our choice: a short clip's only key frame is its first, often black.
+pub(crate) fn key_poster(keys: Option<&[usize]>, clip_frames: usize) -> Option<usize> {
+    let key = nearest(keys?, poster(clip_frames))?;
+    (clip_frames / 4..=clip_frames * 3 / 4).contains(&key).then_some(key)
+}
+
+/// a frame as a small picture, with the frame it turned out to be: a key frame taken as it is at its place in the
+/// file is shown a few frames later in an open group, which the reader learns as it reads it.
+pub(super) fn placed<R: Reader>(clip: &mut R, frame: usize) -> Option<(usize, (u32, u32), Vec<u8>)> {
+    let place = clip.keys().and_then(|keys| keys.iter().position(|&k| k == frame));
+    let (size, pixels) = small(clip, frame)?;
+    let at = place.and_then(|i| clip.keys()?.get(i).copied()).unwrap_or(frame);
+    Some((at, size, pixels))
+}
+
 /// the size of a clip's small pictures: its own shape, inside `BOX`, and no larger than the clip.
 fn size(w: u32, h: u32) -> (u32, u32) {
     let scale = (BOX.0 as f64 / w.max(1) as f64).min(BOX.1 as f64 / h.max(1) as f64).min(1.0);
@@ -170,8 +198,9 @@ fn shrink(big: &[u16], w: u32, h: u32, by: u32) -> Vec<u8> {
 /// the maker's work, for a thread of its own: the pictures of each file wanted, in the order wanted, from the cache
 /// when they are there and from the file when not. the newest list is the only one that counts, and a file no
 /// longer in it is left at the next frame. nothing is made while a clip plays, and nothing on a network volume is
-/// read unless the want says its folder's previews were asked for (adr 0004). returns when the browser's end is gone.
-pub fn serve<R: Reader>(wants: Receiver<Vec<Want>>, got: Sender<Got>, cache: Option<Cache>, playing: &AtomicBool, mut open: impl FnMut(&Path) -> Option<R>) {
+/// read unless the want says its folder's previews were asked for (adr 0004). `open` is told when the poster alone is
+/// wanted: its reader then takes a key frame as it is. returns when the browser's end is gone.
+pub fn serve<R: Reader>(wants: Receiver<Vec<Want>>, got: Sender<Got>, cache: Option<Cache>, playing: &AtomicBool, mut open: impl FnMut(&Path, bool) -> Option<R>) {
     let (mut list, mut at): (Vec<Want>, usize) = (Vec::new(), 0);
     // what has been answered in full and is still on the list: the browser may not have seen the answer yet
     let mut answered: Vec<Want> = Vec::new();
@@ -207,7 +236,7 @@ pub fn serve<R: Reader>(wants: Receiver<Vec<Want>>, got: Sender<Got>, cache: Opt
 }
 
 /// one file's pictures. true when what was wanted was answered in full, false when it was left part way.
-fn make<R: Reader>(want: &Want, cache: Option<&Cache>, got: &Sender<Got>, playing: &AtomicBool, open: &mut impl FnMut(&Path) -> Option<R>, wanted: &mut impl FnMut() -> bool) -> bool {
+fn make<R: Reader>(want: &Want, cache: Option<&Cache>, got: &Sender<Got>, playing: &AtomicBool, open: &mut impl FnMut(&Path, bool) -> Option<R>, wanted: &mut impl FnMut() -> bool) -> bool {
     let answer = |clip_frames: usize, (width, height): (u32, u32), sound: bool, pictures: Vec<(usize, Vec<u8>)>, done: bool| {
         let _ = got.send(Got { want: want.clone(), clip_frames, width, height, pictures, sound, done });
     };
@@ -264,7 +293,7 @@ fn make<R: Reader>(want: &Want, cache: Option<&Cache>, got: &Sender<Got>, playin
         answer(1, BOX, false, Vec::new(), true);
         return true;
     }
-    let Some(mut reader) = open(&want.path) else {
+    let Some(mut reader) = open(&want.path, !want.all) else {
         answer(0, (0, 0), false, Vec::new(), true);
         return true;
     };
@@ -276,9 +305,10 @@ fn make<R: Reader>(want: &Want, cache: Option<&Cache>, got: &Sender<Got>, playin
     }
     let of = frames(clip_frames);
     let (mut made, mut left) = (false, false);
+    let key_frame = if want.all { None } else { key_poster(reader.keys().as_deref(), clip_frames) };
     // the poster is the first of these that can be read: a sequence may have a gap at its middle. it gives up
     // after a few, so a file that cannot be read is not read through
-    for frame in order(of.len()).into_iter().map(|i| of[i]).take(if want.all { COUNT } else { POSTER_TRIES }) {
+    for frame in key_frame.into_iter().chain(order(of.len()).into_iter().map(|i| of[i])).take(if want.all { COUNT } else { POSTER_TRIES + key_frame.iter().len() }) {
         if !want.all && made {
             break;
         }
@@ -289,9 +319,9 @@ fn make<R: Reader>(want: &Want, cache: Option<&Cache>, got: &Sender<Got>, playin
             left = true;
             break;
         }
-        let Some((_, picture)) = self::small(&mut reader, frame) else { continue };
-        answer(clip_frames, small, sound, vec![(frame, picture.clone())], false);
-        have.insert(frame, picture);
+        let Some((at, _, picture)) = placed(&mut reader, frame) else { continue };
+        answer(clip_frames, small, sound, vec![(at, picture.clone())], false);
+        have.insert(at, picture);
         made = true;
     }
     drop(reader);
@@ -394,7 +424,7 @@ mod tests {
         let reads = Arc::new(AtomicUsize::new(0));
         let (pictures, wants, got) = Pictures::new();
         let theirs = reads.clone();
-        let worker = std::thread::spawn(move || serve(wants, got, None, &AtomicBool::new(false), |_| Some(Gray(theirs.clone(), false))));
+        let worker = std::thread::spawn(move || serve(wants, got, None, &AtomicBool::new(false), |_, _| Some(Gray(theirs.clone(), false))));
         let path = std::env::temp_dir().join("eyepiece-no-such-clip.mov");
         // the poster: the middle frame, and nothing else read
         assert_eq!(ask(&pictures, &path, false), [(5, 5)]);
@@ -412,12 +442,101 @@ mod tests {
         let reads = Arc::new(AtomicUsize::new(0));
         let (pictures, wants, got) = Pictures::new();
         let theirs = reads.clone();
-        let worker = std::thread::spawn(move || serve(wants, got, None, &AtomicBool::new(false), |_| Some(Gray(theirs.clone(), true))));
+        let worker = std::thread::spawn(move || serve(wants, got, None, &AtomicBool::new(false), |_, _| Some(Gray(theirs.clone(), true))));
         // the middle frame and the first cannot be read: the third in the order is the poster, and no more is read
         assert_eq!(ask(&pictures, &std::env::temp_dir().join("eyepiece-no-such-clip.mov"), false), [(2, 2)]);
         assert_eq!(reads.load(Ordering::Relaxed), 3);
         drop(pictures);
         worker.join().unwrap();
+    }
+
+    /// a clip with a key frame every 250, which says of each read the frame and whether key frames were to be taken
+    /// as they are. taken so, the key frame at place 500 turns out to be frame 502, as in an open group; `.3` is a
+    /// frame that cannot be read.
+    struct Grouped(usize, bool, Arc<std::sync::Mutex<Vec<(usize, bool)>>>, Option<usize>, Vec<usize>);
+
+    impl Reader for Grouped {
+        fn frames(&self) -> usize {
+            self.0
+        }
+        fn size(&self) -> (u32, u32) {
+            (8, 4)
+        }
+        fn rate(&self) -> f64 {
+            60.0
+        }
+        fn sound(&self) -> bool {
+            false
+        }
+        fn keys(&self) -> Option<Vec<usize>> {
+            Some(self.4.clone())
+        }
+        fn read(&mut self, frame: usize, w: u32, h: u32) -> Option<Vec<u16>> {
+            self.2.lock().unwrap().push((frame, self.1));
+            if self.3 == Some(frame) {
+                return None;
+            }
+            if let Some(at) = self.4.iter().position(|&k| self.1 && k == frame && k == 500) {
+                self.4[at] = 502;
+            }
+            Some(vec![0; (w * h * 4) as usize])
+        }
+    }
+
+    /// the frames a clip of `frames` gave for what was wanted of it, and each read: the frame, and whether key frames
+    /// were taken as they are.
+    fn asked_of_grouped(frames: usize, unread: Option<usize>, all: bool) -> (Vec<usize>, Vec<(usize, bool)>) {
+        let reads = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (pictures, wants, got) = Pictures::new();
+        let theirs = reads.clone();
+        let worker = std::thread::spawn(move || serve(wants, got, None, &AtomicBool::new(false), |_, poster| Some(Grouped(frames, poster, theirs.clone(), unread, (0..frames).step_by(250).collect()))));
+        pictures.want(vec![Want { path: std::env::temp_dir().join("eyepiece-no-such-clip.mov"), size: 1, modified: SystemTime::UNIX_EPOCH, all, asked: false }]);
+        let mut given = Vec::new();
+        loop {
+            let got = pictures.got.recv_timeout(Duration::from_secs(20)).expect("an answer");
+            given.extend(got.pictures.iter().map(|(frame, _)| *frame));
+            if got.done {
+                break;
+            }
+        }
+        drop(pictures);
+        worker.join().unwrap();
+        let reads = reads.lock().unwrap().clone();
+        (given, reads)
+    }
+
+    #[test]
+    fn a_poster_is_the_key_frame_nearest_the_middle_and_not_the_group_before_it() {
+        // 1000 frames, the poster's own frame 521: the key frame at 500 is read, as it is, and nothing else; it is
+        // kept as the frame it turned out to be
+        assert_eq!(poster(1000), 521);
+        assert_eq!(asked_of_grouped(1000, None, false), (vec![502], vec![(500, true)]));
+        // 1200 frames, the poster's own frame 626: the key frame at 750 is as near as the one at 500 is not
+        assert_eq!(asked_of_grouped(1200, None, false), (vec![750], vec![(750, true)]));
+    }
+
+    #[test]
+    fn a_poster_with_no_key_frame_in_the_clips_middle_half_is_its_own_frame() {
+        // 300 frames with key frames at 0 and 250: the nearest, 250, is past three quarters, so frame 156 is read
+        assert_eq!(key_poster(Some(&[0, 250]), 300), None);
+        assert_eq!(asked_of_grouped(300, None, false), (vec![156], vec![(156, true)]));
+        // one key frame, the first: never the poster of a clip of more than a frame or two
+        assert_eq!((key_poster(Some(&[0]), 200), key_poster(Some(&[]), 200), key_poster(None, 200)), (None, None, None));
+        // the edges of the middle half count as in it
+        assert_eq!((key_poster(Some(&[250, 750]), 1000), key_poster(Some(&[249, 751]), 1000)), (Some(750), None));
+    }
+
+    #[test]
+    fn a_poster_whose_key_frame_cannot_be_read_is_its_own_frame() {
+        assert_eq!(asked_of_grouped(1000, Some(500), false), (vec![521], vec![(500, true), (521, true)]));
+    }
+
+    #[test]
+    fn the_previews_are_the_very_frames_and_never_a_key_frame_in_their_place() {
+        let (given, reads) = asked_of_grouped(1000, None, true);
+        assert_eq!(given.len(), 24);
+        assert_eq!(given[..3], [521, 0, 261]);
+        assert!(reads.iter().all(|(_, keys)| !keys), "the previews were read with key frames taken as they are");
     }
 
     #[test]
@@ -426,7 +545,7 @@ mod tests {
         let (pictures, wants, got) = Pictures::new();
         let theirs = opened.clone();
         let worker = std::thread::spawn(move || {
-            serve(wants, got, None, &AtomicBool::new(false), |path| {
+            serve(wants, got, None, &AtomicBool::new(false), |path, _| {
                 theirs.lock().unwrap().push(path.to_path_buf());
                 Some(Gray(Arc::new(AtomicUsize::new(0)), false))
             })
