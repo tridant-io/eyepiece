@@ -6,6 +6,7 @@ use super::color::Matrix;
 use super::ff::{self, Input, Sample};
 use super::hap::{self, Tex};
 use super::still::{self, Samples};
+use super::svg::{Drawing, SizeFrom};
 use super::timeline::Timeline;
 use crate::browse;
 use crate::view::Look;
@@ -238,6 +239,9 @@ fn still_facts(path: &str) -> Result<Meta, String> {
     let file = std::fs::metadata(path).map_err(|e| format!("{path}: {e}"))?;
     let image = still::decode(path)?;
     let place = place_rows(path, &file);
+    if let Some(drawing) = image.drawing {
+        return Ok(Meta { groups: vec![place, drawing_rows(&image, drawing)] });
+    }
     let mut picture = vec![row("codec", image.codec, Tone::Plain), row("size", format!("{} × {}", image.width, image.height), Tone::Plain)];
     if let Some(run) = clip::run_of(Path::new(path)) {
         picture.push(row("sequence", format!("{} · {} frames · this file is frame {}", run.name, grouped(run.frames as u64), run.at), Tone::Plain));
@@ -267,6 +271,24 @@ fn still_facts(path: &str) -> Result<Meta, String> {
         _ => row("color", "not read from this kind of file yet. shown as stored", Tone::Assumed),
     });
     Ok(Meta { groups: vec![place, picture] })
+}
+
+/// a drawing's facts: what it states of its size, and the size the picture was drawn at, which is eyepiece's choice.
+/// it has no bit depth of its own, and its colors are srgb by svg's own definition
+fn drawing_rows(image: &still::Image, drawing: Drawing) -> Vec<Row> {
+    let (w, h) = (decimal(drawing.size.0 as f64, 2), decimal(drawing.size.1 as f64, 2));
+    let stated = match drawing.from {
+        SizeFrom::Stated => format!("it states {w} × {h}, by its width and height"),
+        SizeFrom::ViewBox => format!("it states no size; its viewbox is {w} × {h}"),
+        SizeFrom::Drawn => format!("it states no size or viewbox; what it draws spans {w} × {h}"),
+    };
+    vec![
+        row("codec", "svg · a vector drawing", Tone::Plain),
+        row("size", format!("{} × {} · drawn at this size: a drawing has no pixels. {stated}", image.width, image.height), Tone::Assumed),
+        row("bit depth", "none: a drawing. drawn in 8 bits", Tone::Assumed),
+        row("alpha", "yes · clear where nothing is drawn", Tone::Plain),
+        row("color", "srgb, as svg defines it", Tone::Plain),
+    ]
 }
 
 /// where a file is and what the system says of it: its name and size, when it was written, its path
@@ -1158,6 +1180,24 @@ mod tests {
         assert_eq!((none.duration(), none.channels().1), (("not stated in file".to_string(), Tone::Assumed), Tone::Assumed));
         let silent = Heard { sound: ff::Sound { channels: 0, ..none.sound.clone() }, ..none };
         assert_eq!(silent.channels(), ("not stated in file".to_string(), Tone::Assumed));
+    }
+
+    /// an svg's facts say it is a drawing: the size is the one it was drawn at, labeled as such beside what the file
+    /// states, and a bit depth it does not have is not made up
+    #[test]
+    fn an_svg_says_it_is_a_drawing() {
+        let mut s = Scratch::new("meta-svg");
+        let svg = |size: &str| format!(r#"<svg xmlns="http://www.w3.org/2000/svg" {size}><rect width="8" height="4" fill="red" fill-opacity="0.5"/></svg>"#);
+        let m = Meta::read(&s.write("icon.svg", svg(r#"width="16" height="16""#).as_bytes())).unwrap();
+        assert_eq!(get(&m, "codec"), ("svg · a vector drawing", Tone::Plain));
+        assert_eq!(get(&m, "size"), ("2048 × 2048 · drawn at this size: a drawing has no pixels. it states 16 × 16, by its width and height", Tone::Assumed));
+        assert_eq!(get(&m, "bit depth"), ("none: a drawing. drawn in 8 bits", Tone::Assumed));
+        assert_eq!(get(&m, "alpha"), ("yes · clear where nothing is drawn", Tone::Plain));
+        assert_eq!(get(&m, "color"), ("srgb, as svg defines it", Tone::Plain));
+        let m = Meta::read(&s.write("box.svg", svg(r#"viewBox="0 0 640 480.5""#).as_bytes())).unwrap();
+        assert_eq!(get(&m, "size").0, "2048 × 1538 · drawn at this size: a drawing has no pixels. it states no size; its viewbox is 640 × 480.5");
+        let m = Meta::read(&s.write("bare.svg", svg("").as_bytes())).unwrap();
+        assert_eq!(get(&m, "size").0, "2048 × 1024 · drawn at this size: a drawing has no pixels. it states no size or viewbox; what it draws spans 8 × 4");
     }
 
     #[test]

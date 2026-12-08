@@ -95,7 +95,7 @@ click or drag to go to a frame: while playing, play goes on from where you let g
 - with notes on, the clip's groups of marks go with the new file as its own notes, as a saved trim's do. every export is logged on its clip in the folder's `eyepiece.yaml`, a re-encode with the ffmpeg command that made it.
 - **exports**, at the foot of the list, holds every export asked for: waiting, under way with a gray meter, or finished. **cancel**, **remove** and **reveal** are on each, **cancel all** and **clear the list** at the foot. a failure says what happened in plain words; amber is used only for a fault in the clip itself: a file that does not read as a clip, or a sequence with a frame missing in the part exported.
 - while exports wait or run, the strip has a quiet **exporting 2 of 4** button; once they are done it says **4 exported** until you press it or look at the list. closing eyepiece with exports running asks first: **keep exporting**, or **stop them and close**; once none is left, the close goes on. an update's restart waits until none runs.
-- not yet: a trim of a clip whose frames do not all last the same (export the whole of it), a sequence with frames missing in the part exported, more than a re-encode's first sound track, an image sequence's alpha.
+- not yet: a trim of a clip whose frames do not all last the same (export the whole of it), a sequence with frames missing in the part exported, more than a re-encode's first sound track, an image sequence's alpha, an svg.
 
 ---
 
@@ -132,7 +132,7 @@ click or drag to go to a frame: while playing, play goes on from where you let g
 ![the metadata panel pinned at the top right](images/metadata.png)
 *the metadata panel pinned at the top right*
 
-rest the pointer on the metadata button to read it. click it or press **I** to pin it. drag it by its header to put it anywhere in the window, and it stays there, the next time too; dragging it while it is up on rest pins it. double-click its header to put it back at the top right. it covers the file, its path, container and date, the codec with its profile and level, size and aspect, frames, rate, bit rate, bit depth, chroma, color and range, alpha, rotation, audio, timecode, key frames and how it is decoded; a sound file's are under [sound files](#sound-files). a value the file does not state is dim, with the assumption in use. faults, such as missing frames or a variable rate, are amber.
+rest the pointer on the metadata button to read it. click it or press **I** to pin it. drag it by its header to put it anywhere in the window, and it stays there, the next time too; dragging it while it is up on rest pins it. double-click its header to put it back at the top right. it covers the file, its path, container and date, the codec with its profile and level, size and aspect, frames, rate, bit rate, bit depth, chroma, color and range, alpha, rotation, audio, timecode, key frames and how it is decoded; a sound file's are under [sound files](#sound-files). an svg is a drawing with no pixels of its own: its size is the one it was drawn at, dim, beside the size it states, and it has no bit depth. a value the file does not state is dim, with the assumption in use. faults, such as missing frames or a variable rate, are amber.
 
 a value's text can be selected: drag across it, down several values too, double-click a word or triple-click a whole value. **ctrl+C** then copies the text, unless marks are selected in markup mode, and a click anywhere else or **esc** lets go of it. **copy all**, at the panel's top, copies every row.
 
@@ -383,7 +383,7 @@ in the browser, letters select names instead of running commands:
 |---|---|
 | **video** | hap (hap, hap alpha, hap q, hap q alpha, hap alpha-only, hap r, hap hdr), notchlc, prores (422 proxy to 4444 xq), h.264, hevc (8 and 10-bit), vp9 |
 | **containers** | mov, mp4 (fragmented too), m4v, mkv, webm |
-| **stills** | png, jpeg, tiff, tga, dpx, exr: one file, or a numbered sequence as one clip |
+| **stills** | png, jpeg, tiff, tga, dpx, exr: one file, or a numbered sequence as one clip. svg, drawn at the size it states with its longer side brought up to 2048 pixels or down to 4096; a numbered run of svgs is a set of drawings, each its own, not a sequence |
 | **sound** | a clip's sound track, and wav, w64, aif, aiff, caf, mp3, flac, m4a, aac, ogg, opus, wma, ac3, eac3 and dts files (see [sound files](#sound-files)) |
 | **decoding** | hap on the GPU. h.264, hevc and vp9 on the GPU where it can, else in software. prores and notchlc in software. on macOS, h.264, hevc and prores 422 use the system's decoder |
 | **export** | copies of any of these. h.264 and hevc from the GPU's or the system's own encoder, prores, hap and png sequences. sound as aac from the system, or as pcm |

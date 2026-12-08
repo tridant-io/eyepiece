@@ -1,8 +1,9 @@
 //! one still file into one picture: png, jpeg, tiff, tga, exr or dpx. the whole file goes to ffmpeg's decoder as one
-//! packet, and whatever comes back is unpacked into rgba here.
+//! packet, and whatever comes back is unpacked into rgba here. an svg, which ffmpeg cannot read, is drawn (`svg`).
 
 use super::color::{self, Matrix, Stored};
 use super::ff::{self, err};
+use super::svg::{self, Drawing};
 use ffmpeg_sys_next as ffi;
 use std::ffi::CStr;
 use std::path::Path;
@@ -32,6 +33,8 @@ pub struct Image {
     pub codec: &'static str,
     /// the frame rate the file states, as its own ratio. only exr states one exactly
     pub rate: Option<(i64, i64)>,
+    /// a drawing (svg), which has no pixels of its own: what it says of its size, which the picture was drawn from
+    pub drawing: Option<Drawing>,
 }
 
 struct Format {
@@ -58,7 +61,7 @@ fn by_name(path: &str) -> Option<&'static Format> {
 
 /// true when the file's name is that of a still this module reads.
 pub fn is_still(path: &str) -> bool {
-    by_name(path).is_some()
+    by_name(path).is_some() || svg::is_svg(path)
 }
 
 /// what one decode holds of ffmpeg's, freed together however it ends
@@ -87,6 +90,9 @@ pub fn decode(path: &str) -> Result<Image, String> {
 /// over as it is, where fresh memory the system has to clear first: a 4K half float exr took 83 ms into a spare
 /// against 104 ms into fresh memory (medians of nine, dev machine, busy).
 pub fn decode_into(path: &str, spare: Vec<u8>) -> Result<Image, String> {
+    if svg::is_svg(path) {
+        return svg::decode_into(path, spare);
+    }
     let file = ff::open_shared(path)?;
     let len = file.metadata().map_err(|e| format!("{path}: {e}"))?.len();
     let len = i32::try_from(len).map_err(|_| format!("{path}: too big for one picture"))?;
@@ -102,7 +108,7 @@ pub fn decode_into(path: &str, spare: Vec<u8>) -> Result<Image, String> {
             .iter()
             .find(|f| f.signatures.iter().any(|s| bytes.starts_with(s)))
             .or_else(|| by_name(path))
-            .ok_or_else(|| format!("{path}: not a still this build reads (png, jpeg, tiff, tga, exr, dpx)"))?;
+            .ok_or_else(|| format!("{path}: not a still this build reads (png, jpeg, tiff, tga, exr, dpx, svg)"))?;
         let codec = ffi::avcodec_find_decoder(format.codec);
         if codec.is_null() {
             return Err(format!("{path}: this build of ffmpeg has no {} decoder", format.name));
@@ -133,7 +139,7 @@ pub fn decode_into(path: &str, spare: Vec<u8>) -> Result<Image, String> {
         let rate = (format.codec == ffi::AVCodecID::AV_CODEC_ID_EXR && r.num > 0 && r.den > 0).then_some((r.num as i64, r.den as i64));
         let (samples, has_alpha, bits, data) = unpack(&*w.frame, spare).map_err(|e| format!("{path}: {e}"))?;
         let f = &*w.frame;
-        Ok(Image { width: f.width as usize, height: f.height as usize, samples, has_alpha, bits, data, codec: format.name, rate })
+        Ok(Image { width: f.width as usize, height: f.height as usize, samples, has_alpha, bits, data, codec: format.name, rate, drawing: None })
     }
 }
 
@@ -375,7 +381,7 @@ mod tests {
     #[test]
     fn what_is_not_a_still_is_an_error() {
         let e = decode(&media("hap_64.frame0.rgb")).err().expect("an error");
-        assert!(e.ends_with("not a still this build reads (png, jpeg, tiff, tga, exr, dpx)"), "{e}");
+        assert!(e.ends_with("not a still this build reads (png, jpeg, tiff, tga, exr, dpx, svg)"), "{e}");
         assert!(decode(&media("no such file.png")).is_err());
         assert!(is_still("a.EXR") && is_still("b.jpeg") && !is_still("c.mov") && !is_still("png"));
     }

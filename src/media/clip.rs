@@ -629,7 +629,13 @@ pub struct ForExport {
 /// why a file that reads has nothing to export as a clip: it holds no picture, which is no fault in it
 pub const NO_PICTURE: &str = "no picture in this file";
 
+/// why an svg is not exported: ffmpeg, which makes every export, cannot read one
+pub const DRAWING_NOT_EXPORTED: &str = "an svg is a drawing, which export does not take yet";
+
 pub fn for_export(path: &str, stop: &AtomicBool) -> Result<ForExport, String> {
+    if super::svg::is_svg(path) {
+        return Err(format!("{path}: {DRAWING_NOT_EXPORTED}"));
+    }
     if still::is_still(path) {
         let image = still::decode(path)?;
         let run = run_of(Path::new(path));
@@ -942,6 +948,24 @@ mod tests {
         let c = Clip::open(&media("seq.0004.png")).expect("open");
         assert_eq!((c.timeline.frames(), c.first_frame), (5, 3));
         assert_eq!(red(&c, 3), Ok(160));
+    }
+
+    /// an svg opens as a lone still at the size it is drawn at, and is not taken by an export: ffmpeg cannot read it
+    #[test]
+    fn an_svg_is_a_still_that_export_does_not_take() {
+        let mut s = crate::browse::tests::Scratch::new("clip-svg");
+        let path = s.dir.join("logo_1.svg");
+        std::fs::write(&path, r#"<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16"><rect width="32" height="16" fill="red"/></svg>"#).unwrap();
+        s.made.push((path.clone(), false));
+        let path = path.to_string_lossy().into_owned();
+        let c = Clip::open(&path).expect("open");
+        assert_eq!((c.name.as_str(), c.codec, (c.width, c.height), c.timeline.frames(), c.rate_text().as_str()), ("logo_1.svg", "svg", (2048, 1024), 1, "still"));
+        assert!(matches!(c.lane, Lane::Stills(_)));
+        assert_eq!(red(&c, 0), Ok(255));
+        let f = facts(&path).unwrap();
+        assert_eq!((f.width, f.height, f.frames), (2048, 1024, Some(1)));
+        let e = for_export(&path, &AtomicBool::new(false)).err().expect("an svg was taken for export");
+        assert_eq!(e, format!("{path}: {DRAWING_NOT_EXPORTED}"));
     }
 
     #[test]
