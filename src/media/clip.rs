@@ -42,8 +42,9 @@ pub struct Clip {
     /// the file has sound in it: beside its picture, or the whole of a sound file. the header says so, and nothing
     /// of the sound is read for it
     pub has_sound: bool,
-    /// its picture is drawn (an svg), at a size of eyepiece's choosing: the file has no pixels of its own
-    pub drawn: bool,
+    /// a drawing (svg), whose picture is drawn at a size of eyepiece's choosing: the file has no pixels of its own.
+    /// kept to draw what is on screen again at the zoom it is shown at (`crate::sharp`)
+    pub vector: Option<Arc<super::svg::Vector>>,
 }
 
 /// where a clip's frame rate comes from, as the bar, the title and the metadata panel say it
@@ -427,15 +428,21 @@ impl Clip {
             }
         };
         let clock = clock(&timeline, meta::timecode_tag(&input, video.index).map(|text| (text, input.timecode_base())));
-        Ok(Clip { name, width: video.width, height: video.height, codec, timeline, lane, first_frame: 0, missing: Vec::new(), rate_from: RateFrom::File, own_rate: None, clock, turn: turn(&input, &video), has_sound: input.first_audio().is_some(), drawn: false })
+        Ok(Clip { name, width: video.width, height: video.height, codec, timeline, lane, first_frame: 0, missing: Vec::new(), rate_from: RateFrom::File, own_rate: None, clock, turn: turn(&input, &video), has_sound: input.first_audio().is_some(), vector: None })
     }
 
     /// a still, or the numbered run of stills it is a frame of, opened on its frame. the file's own picture gives the
     /// size and codec, and is the first frame shown. a run runs at its files' own rate when they state one (exr), else
     /// at `assumed`.
     fn open_stills(path: &str, assumed: (i64, i64)) -> Result<Clip, String> {
-        let image = Arc::new(still::decode(path)?);
-        let (width, height, codec, rate, drawn) = (image.width, image.height, image.codec, image.rate, image.drawing.is_some());
+        let (image, vector) = if super::svg::is_svg(path) {
+            let (image, vector) = super::svg::open(path)?;
+            (image, Some(Arc::new(vector)))
+        } else {
+            (still::decode(path)?, None)
+        };
+        let image = Arc::new(image);
+        let (width, height, codec, rate) = (image.width, image.height, image.codec, image.rate);
         let alone = path.to_string();
         let run = run_of(Path::new(path)).unwrap_or_else(|| Run { name: file_name(path), frames: 1, at: 0, missing: Vec::new(), pattern: String::new(), first: 0, path_of: Box::new(move |_| alone.clone()) });
         let rate_from = if rate.is_none() && run.frames > 1 { RateFrom::Assumed } else { RateFrom::File };
@@ -443,7 +450,7 @@ impl Clip {
         let timeline = Timeline::even((den, num), run.frames, 1);
         let lane = SeqLane::open(run.missing.clone(), (run.at, image), run.path_of)?;
         let clock = clock(&timeline, None);
-        Ok(Clip { name: run.name, width, height, codec, timeline, lane: Lane::Stills(lane), first_frame: run.at, missing: run.missing, rate_from, own_rate: rate, clock, turn: Look::default(), has_sound: false, drawn })
+        Ok(Clip { name: run.name, width, height, codec, timeline, lane: Lane::Stills(lane), first_frame: run.at, missing: run.missing, rate_from, own_rate: rate, clock, turn: Look::default(), has_sound: false, vector })
     }
 
     /// a file with sound and no picture (or only a cover's), as a clip with no picture counted in frames at `assumed`:
@@ -467,7 +474,7 @@ impl Clip {
         let sound = Sound { sample_rate: audio.sample_rate as u32, channels: audio.channels as u16, length, exact: stated.is_some() };
         let timeline = Timeline::even((assumed.1, assumed.0), sound.frames(assumed), 1);
         let clock = clock(&timeline, None);
-        Ok(Clip { name: file_name(path), width: 0, height: 0, codec, timeline, lane: Lane::Sound(sound), first_frame: 0, missing: Vec::new(), rate_from: RateFrom::Assumed, own_rate: None, clock, turn: Look::default(), has_sound: true, drawn: false })
+        Ok(Clip { name: file_name(path), width: 0, height: 0, codec, timeline, lane: Lane::Sound(sound), first_frame: 0, missing: Vec::new(), rate_from: RateFrom::Assumed, own_rate: None, clock, turn: Look::default(), has_sound: true, vector: None })
     }
 
     /// an image sequence or a sound at another rate, which `from` says where it came from: a sequence's frames stay
@@ -967,7 +974,7 @@ mod tests {
         assert_eq!((c.name.as_str(), c.codec, (c.width, c.height), c.timeline.frames(), c.rate_text().as_str()), ("logo_1.svg", "svg", (2048, 1024), 1, "still"));
         assert!(matches!(c.lane, Lane::Stills(_)));
         assert_eq!(red(&c, 0), Ok(255));
-        assert!(c.drawn && !Clip::open(&media("still_8bit.png")).unwrap().drawn);
+        assert!(c.vector.is_some() && Clip::open(&media("still_8bit.png")).unwrap().vector.is_none());
         // in a played folder's list it has no size, and so none that differs from the others'
         let f = facts(&path).unwrap();
         assert_eq!((f.width, f.height, f.frames), (0, 0, Some(1)));
