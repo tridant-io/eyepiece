@@ -282,9 +282,10 @@ fn drawing_rows(image: &still::Image, drawing: Drawing) -> Vec<Row> {
         SizeFrom::ViewBox => format!("it states no size; its viewbox is {w} × {h}"),
         SizeFrom::Drawn => format!("it states no size or viewbox; what it draws spans {w} × {h}"),
     };
+    let reduced = if drawing.reduced { ". drawn smaller than usual: it asks for more drawing than one picture may take" } else { "" };
     vec![
         row("codec", "svg · a vector drawing", Tone::Plain),
-        row("size", format!("{} × {} · drawn at this size: a drawing has no pixels. {stated}", image.width, image.height), Tone::Assumed),
+        row("size", format!("{} × {} · drawn at this size: a drawing has no pixels. {stated}{reduced}", image.width, image.height), Tone::Assumed),
         row("bit depth", "none: a drawing. drawn in 8 bits", Tone::Assumed),
         row("alpha", "yes · clear where nothing is drawn", Tone::Plain),
         row("color", "srgb, as svg defines it", Tone::Plain),
@@ -1198,6 +1199,10 @@ mod tests {
         assert_eq!(get(&m, "size").0, "2048 × 1538 · drawn at this size: a drawing has no pixels. it states no size; its viewbox is 640 × 480.5");
         let m = Meta::read(&s.write("bare.svg", svg("").as_bytes())).unwrap();
         assert_eq!(get(&m, "size").0, "2048 × 1024 · drawn at this size: a drawing has no pixels. it states no size or viewbox; what it draws spans 8 × 4");
+        // one that asks for more drawing than one picture may take says it was drawn smaller
+        let heavy = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">{}</svg>"#, r#"<rect width="10" height="10" fill="red"/>"#.repeat(40));
+        let m = Meta::read(&s.write("heavy.svg", heavy.as_bytes())).unwrap();
+        assert!(get(&m, "size").0.ends_with("it states 10 × 10, by its width and height. drawn smaller than usual: it asks for more drawing than one picture may take"), "{}", get(&m, "size").0);
     }
 
     #[test]

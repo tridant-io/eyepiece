@@ -1,12 +1,13 @@
 //! a drawing (svg) into one picture. ffmpeg has no svg decoder, so resvg draws it. a drawing has no pixels of its own:
 //! it is drawn at the size it states, brought within a floor and a cap (`drawn_size`), and what it states is kept
 //! beside the picture for the metadata panel. it is untrusted: it is read whole up to a size, nothing it names outside
-//! itself is read, and a fault in it, or in resvg, is an error, never a crash.
+//! itself is read, what drawing it would take is counted before it is drawn (`Cost`), and a fault in it, or in resvg,
+//! is an error, never a crash.
 
 use super::ff;
 use super::still::{Image, Samples};
-use resvg::usvg::{self, roxmltree};
 use resvg::tiny_skia;
+use resvg::usvg::{self, roxmltree, ImageKind, Node, Paint, Rect, Transform};
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -16,6 +17,16 @@ const FLOOR: f32 = 2048.0;
 const CAP: f32 = 4096.0;
 /// the most of a file read. an svg is text: one larger is refused unread
 const MOST: u64 = 64 << 20;
+/// the most drawing one picture may take, in pixels painted, and in pixels of layers held at once (256 MB). a drawing
+/// that asks for more is drawn smaller, down to `SMALLEST` on its longer side, and refused below it. targets, not
+/// measured limits: a 1.2 KB file of 10,000 copies of a shape that fills the picture, or of one filter whose region is
+/// 21 times the picture's width, held a debug build past 20 s or at 1.9 GB before them (2026-12-07)
+const WORK: f64 = (1u64 << 26) as f64;
+const HELD: f64 = (1u64 << 26) as f64;
+const SMALLEST: f32 = 512.0;
+/// the most pixels an image inside a drawing may have, as its own header states them: 4096 × 4096 (64 MB). a 507 KB
+/// png that states 20000 × 20000 held a debug build at 1.9 GB after 20 s before it (2026-12-07)
+const RASTER_MOST: u64 = 4096 * 4096;
 /// the stack a drawing is drawn on. usvg and resvg go down a drawing's nesting by calling themselves, and the 1,023
 /// levels usvg allows overflowed 1 MB, the main thread's on windows, at 500 in a debug build, and fit in 4 MB (2026-12-07)
 const STACK: usize = 16 << 20;
@@ -35,6 +46,8 @@ pub enum SizeFrom {
 pub struct Drawing {
     pub size: (f32, f32),
     pub from: SizeFrom,
+    /// drawn smaller than the floor and the cap would have it: it asks for more drawing than one picture may take
+    pub reduced: bool,
 }
 
 pub fn is_svg(path: &str) -> bool {
@@ -79,8 +92,15 @@ fn draw(bytes: &[u8], spare: Vec<u8>) -> Result<Image, String> {
     let xml = roxmltree::Document::parse_with_options(text, roxmltree::ParsingOptions { allow_dtd: true, ..Default::default() }).map_err(|e| e.to_string())?;
     let from = size_from(xml.root_element());
     let resolvers = usvg::Resolvers {
-        // an image named by a path or url is not read: only one inside the file, as a data url
-        image_href: usvg::ImageHrefResolver { resolve_data: usvg::ImageHrefResolver::default_data_resolver(), resolve_string: Box::new(|_, _, _| None) },
+        // an image named by a path or url is not read: only one inside the file, as a data url, and then only a png,
+        // jpeg, gif or webp whose header states a size within `RASTER_MOST`. an svg inside an svg is not drawn
+        image_href: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|mime, data, options, resolvers| {
+                raster_size(&data).filter(|&(w, h)| w as u64 * h as u64 <= RASTER_MOST)?;
+                (usvg::ImageHrefResolver::default_data_resolver())(mime, data, options, resolvers).filter(|kind| !matches!(kind, ImageKind::SVG(_)))
+            }),
+            resolve_string: Box::new(|_, _, _| None),
+        },
         font: fonts(),
     };
     let tree = usvg::Tree::from_xmltree(&xml, &usvg::Options::default(), &resolvers).map_err(|e| e.to_string())?;
@@ -90,7 +110,7 @@ fn draw(bytes: &[u8], spare: Vec<u8>) -> Result<Image, String> {
         return Err("it states no size and draws nothing".into());
     }
     let size = (tree.size().width(), tree.size().height());
-    let (width, height) = drawn_size(size)?;
+    let ((width, height), reduced) = drawn_size(size, &cost(&tree))?;
     let len = width as usize * height as usize * 4;
     // cleared: resvg draws over what is there
     let data = if spare.len() == len {
@@ -104,7 +124,7 @@ fn draw(bytes: &[u8], spare: Vec<u8>) -> Result<Image, String> {
     resvg::render(&tree, tiny_skia::Transform::from_scale(width as f32 / size.0, height as f32 / size.1), &mut pixmap.as_mut());
     // straight alpha, as a png's
     let data = pixmap.take_demultiplied();
-    Ok(Image { width: width as usize, height: height as usize, samples: Samples::U8, has_alpha: true, bits: 8, data, codec: "svg", rate: None, drawing: Some(Drawing { size, from }) })
+    Ok(Image { width: width as usize, height: height as usize, samples: Samples::U8, has_alpha: true, bits: 8, data, codec: "svg", rate: None, drawing: Some(Drawing { size, from, reduced }) })
 }
 
 /// how usvg finds the size: a width or height in units, else the viewbox, else the extent of what is drawn
@@ -119,14 +139,138 @@ fn size_from(svg: roxmltree::Node) -> SizeFrom {
     }
 }
 
-/// the picture's size for a drawing of `size`: its shape, the longer side brought up to the floor or down to the cap
-fn drawn_size((w, h): (f32, f32)) -> Result<(u32, u32), String> {
+/// the picture's size for a drawing of `size`: its shape, the longer side brought up to the floor or down to the cap,
+/// then down as far as `cost` needs to stay within `WORK` and `HELD`, with whether it was. both grow with the square of
+/// the scale
+fn drawn_size((w, h): (f32, f32), cost: &Cost) -> Result<((u32, u32), bool), String> {
     if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
         return Err("its size is not a size".into());
     }
     let longer = w.max(h);
     let scale = longer.clamp(FLOOR, CAP) / longer;
-    Ok(((w * scale).round().max(1.0) as u32, (h * scale).round().max(1.0) as u32))
+    let square = (scale * scale) as f64;
+    let fits = (WORK / (cost.work * square)).min(HELD / (cost.held * square)).min(1.0).sqrt() as f32;
+    if longer * scale * fits < SMALLEST {
+        return Err("too much to draw: it asks for more than one picture may take".into());
+    }
+    let scale = scale * fits;
+    Ok((((w * scale).round().max(1.0) as u32, (h * scale).round().max(1.0) as u32), fits < 1.0))
+}
+
+/// what drawing a tree takes from resvg at one pixel a css pixel: the pixels painted, and the most pixels of layers
+/// held at once (a group drawn on its own: with opacity, a clip, a mask or a filter; and a pattern's tile)
+#[derive(Debug, Default)]
+struct Cost {
+    work: f64,
+    held: f64,
+}
+
+fn cost(tree: &usvg::Tree) -> Cost {
+    let mut cost = Cost::default();
+    let canvas = Rect::from_xywh(0.0, 0.0, tree.size().width(), tree.size().height());
+    if let Some(canvas) = canvas {
+        group_cost(tree.root(), Transform::identity(), canvas, 0.0, &mut cost);
+    }
+    cost
+}
+
+/// adds what drawing `group`'s children takes onto a pixmap that is `onto` in pixels, `to` taking the coordinates of
+/// the tree the group is in to pixels, while `held` pixels of layers are held around it. as resvg draws: a group
+/// drawn on its own takes a layer of its bounds within the pixmap, and with a filter within two pixmaps' widths past
+/// each side of it (its `max_filter_bbox`), and a copy of it for each filter, clip and mask; what those draw is drawn
+/// onto the layer. a pattern's tile is its size at the scale it is painted at
+fn group_cost(group: &usvg::Group, to: Transform, onto: Rect, held: f64, cost: &mut Cost) {
+    let area = |rect: Option<Rect>, within: Rect| rect.and_then(|r| r.intersect(&within)).map_or(0.0, |r| r.width() as f64 * r.height() as f64);
+    for node in group.children() {
+        let bounds = node.abs_layer_bounding_box().and_then(|b| b.transform(to)).map(|b| b.to_rect());
+        match node {
+            Node::Group(g) => {
+                let mut inner = (to, onto, held);
+                if g.should_isolate() {
+                    let within = if g.filters().is_empty() { Some(onto) } else { Rect::from_ltrb(onto.left() - 2.0 * onto.width(), onto.top() - 2.0 * onto.height(), onto.right() + 2.0 * onto.width(), onto.bottom() + 2.0 * onto.height()) };
+                    let layer = within.and_then(|within| bounds.and_then(|b| b.intersect(&within)));
+                    // the layer, and a copy for a clip, a mask, and a filter's input and result. each of a filter's steps
+                    // works over all of it
+                    let copies = 1 + 2 * g.filters().len() + g.clip_path().is_some() as usize + g.mask().is_some() as usize;
+                    let steps: usize = g.filters().iter().map(|f| f.nodes().len()).sum();
+                    let layer_area = layer.map_or(0.0, |l| l.width() as f64 * l.height() as f64);
+                    let pixels = layer_area * copies as f64;
+                    cost.work += pixels + layer_area * 4.0 * steps as f64;
+                    cost.held = cost.held.max(held + pixels);
+                    let Some(layer) = layer else { continue };
+                    inner = (to, layer, held + pixels);
+                    // a clip's, a mask's and a filter's own content, in their own coordinates
+                    node.subroots(|root| group_cost(root, to.pre_concat(g.abs_transform()), layer, held + pixels, cost));
+                }
+                group_cost(g, inner.0, inner.1, inner.2, cost);
+            }
+            Node::Path(path) => {
+                // within its bounds, a fill paints no more than the triangles from its first point to each of its
+                // edges, however they wind, and a stroke no more than its length times its width
+                let (sx, sy) = to.pre_concat(path.abs_transform()).get_scale();
+                let points = path.data().points();
+                let (fill, length) = points.windows(2).fold((0.0, 0.0), |(fill, length), p| {
+                    let (a, b) = ((p[0].x - points[0].x, p[0].y - points[0].y), (p[1].x - points[0].x, p[1].y - points[0].y));
+                    (fill + (a.0 * b.1 - a.1 * b.0).abs() as f64 / 2.0, length + ((p[1].x - p[0].x) * sx).hypot((p[1].y - p[0].y) * sy) as f64)
+                });
+                let fill = path.fill().map_or(0.0, |_| fill * (sx * sy) as f64);
+                let stroke = path.stroke().map_or(0.0, |s| length * (s.width().get() * sx.max(sy)) as f64);
+                cost.work += area(bounds, onto).min(fill + stroke);
+                for paint in [path.fill().map(|f| f.paint()), path.stroke().map(|s| s.paint())].into_iter().flatten() {
+                    if let Paint::Pattern(pattern) = paint {
+                        let (sx, sy) = to.pre_concat(path.abs_transform()).pre_concat(pattern.transform()).get_scale();
+                        let Some(tile) = Rect::from_xywh(0.0, 0.0, pattern.rect().width() * sx, pattern.rect().height() * sy) else { continue };
+                        let pixels = area(Some(tile), tile);
+                        cost.work += pixels;
+                        cost.held = cost.held.max(held + pixels);
+                        group_cost(pattern.root(), Transform::from_scale(sx, sy), tile, held + pixels, cost);
+                    }
+                }
+            }
+            Node::Image(_) => cost.work += area(bounds, onto),
+            Node::Text(text) => group_cost(text.flattened(), to, onto, held, cost),
+        }
+    }
+}
+
+/// the width and height an image's header states: png, jpeg, gif or webp. none for anything else
+fn raster_size(data: &[u8]) -> Option<(u32, u32)> {
+    let be16 = |at: usize| Some(u16::from_be_bytes(data.get(at..at + 2)?.try_into().ok()?) as u32);
+    let le16 = |at: usize| Some(u16::from_le_bytes(data.get(at..at + 2)?.try_into().ok()?) as u32);
+    let le24 = |at: usize| Some(u32::from_le_bytes([*data.get(at)?, *data.get(at + 1)?, *data.get(at + 2)?, 0]));
+    if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let be32 = |at: usize| Some(u32::from_be_bytes(data.get(at..at + 4)?.try_into().ok()?));
+        return Some((be32(16)?, be32(20)?));
+    }
+    if data.starts_with(b"GIF8") {
+        return Some((le16(6)?, le16(8)?));
+    }
+    if data.starts_with(b"\xff\xd8") {
+        // the segments up to the first start of frame, which states the size
+        let mut at = 2;
+        loop {
+            while *data.get(at)? != 0xff || *data.get(at + 1)? == 0xff {
+                at += 1;
+            }
+            let marker = *data.get(at + 1)?;
+            if (0xc0..=0xcf).contains(&marker) && !matches!(marker, 0xc4 | 0xc8 | 0xcc) {
+                return Some((be16(at + 7)?, be16(at + 5)?));
+            }
+            at += 2 + be16(at + 2)? as usize;
+        }
+    }
+    if data.starts_with(b"RIFF") && data.get(8..12)? == b"WEBP" {
+        return match data.get(12..16)? {
+            b"VP8 " => Some((le16(26)? & 0x3fff, le16(28)? & 0x3fff)),
+            b"VP8L" => {
+                let bits = u32::from_le_bytes(data.get(21..25)?.try_into().ok()?);
+                Some(((bits & 0x3fff) + 1, ((bits >> 14) & 0x3fff) + 1))
+            }
+            b"VP8X" => Some((le24(24)? + 1, le24(27)? + 1)),
+            _ => None,
+        };
+    }
+    None
 }
 
 #[cfg(test)]
@@ -171,7 +315,7 @@ mod tests {
             assert_eq!((image.codec, image.samples, image.bits, image.has_alpha, image.rate), ("svg", Samples::U8, 8, true, None), "{name}");
             assert_eq!((image.width, image.height), drawn, "{name}");
             assert_eq!(image.data.len(), drawn.0 * drawn.1 * 4, "{name}");
-            assert_eq!(image.drawing, Some(Drawing { size, from }), "{name}");
+            assert_eq!(image.drawing, Some(Drawing { size, from, reduced: false }), "{name}");
         }
     }
 
@@ -241,6 +385,79 @@ mod tests {
             let read = std::thread::Builder::new().stack_size(1 << 20).spawn(move || still::decode(&path).map(|image| image.width)).unwrap().join().unwrap();
             assert_eq!(read.is_ok(), drawn, "{depth}: {read:?}");
         }
+    }
+
+    /// `levels` of groups that each use the one below `fan` times, round `leaf`: fan^levels copies of it from a file
+    /// of a kilobyte or two
+    fn copies(levels: usize, fan: usize, leaf: &str) -> String {
+        let mut text = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100" height="100"><defs><g id="a0">{leaf}</g>"#);
+        for level in 1..=levels {
+            text += &format!(r#"<g id="a{level}">{}</g>"#, format!(r##"<use xlink:href="#a{}"/>"##, level - 1).repeat(fan));
+        }
+        text + &format!(r##"</defs><use xlink:href="#a{levels}"/></svg>"##)
+    }
+
+    /// copies of a shape that fills the picture, by use upon use: past what one picture may take they are refused
+    /// before anything is drawn; up to it they are drawn smaller, and say so. the shape's own copies stop at usvg's
+    /// million elements
+    #[test]
+    fn copies_upon_copies_are_drawn_smaller_or_refused() {
+        let mut s = Scratch::new("svg-copies");
+        let fill = r#"<rect width="100" height="100" fill="red" fill-opacity="0.5"/>"#;
+        let e = still::decode(&file(&mut s, "ten thousand.svg", &copies(4, 10, fill))).err().expect("drawn");
+        assert!(e.ends_with("too much to draw: it asks for more than one picture may take"), "{e}");
+        let image = still::decode(&file(&mut s, "a hundred.svg", &copies(2, 10, fill))).unwrap();
+        assert!(image.width < 2048 && image.width >= 512 && image.drawing.unwrap().reduced, "{}", image.width);
+        // a few are as any drawing
+        let image = still::decode(&file(&mut s, "four.svg", &copies(2, 2, fill))).unwrap();
+        assert!(image.width == 2048 && !image.drawing.unwrap().reduced);
+        // lines that cross the whole picture paint their length, not their bounds: five hundred of them are drawn whole
+        let lines: String = (0..500).map(|i| format!(r#"<line x1="0" y1="{}" x2="100" y2="{}" stroke="white" stroke-width="0.2"/>"#, i % 100, 99 - i % 100)).collect();
+        let image = still::decode(&file(&mut s, "lines.svg", &format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100">{lines}</svg>"#))).unwrap();
+        assert!(image.width == 2048 && !image.drawing.unwrap().reduced);
+    }
+
+    /// a filter's region may ask for a layer many times the picture: it is drawn smaller to keep its layers within
+    /// what one picture may hold, and filters inside filters inside filters are refused
+    #[test]
+    fn a_filter_region_is_held_within_bounds() {
+        let mut s = Scratch::new("svg-filter");
+        let filtered = |nest: usize| {
+            let mut body = r#"<rect width="2048" height="2048" fill="red"/>"#.to_string();
+            for _ in 0..nest {
+                body = format!(r#"<g filter="url(#f)">{body}</g>"#);
+            }
+            format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="2048"><defs><filter id="f" filterUnits="userSpaceOnUse" x="-20480" y="-20480" width="43008" height="43008"><feOffset dx="1" dy="1"/></filter></defs>{body}</svg>"#)
+        };
+        let image = still::decode(&file(&mut s, "one.svg", &filtered(1))).unwrap();
+        assert!(image.width < 2048 && image.width >= 512 && image.drawing.unwrap().reduced, "{}", image.width);
+        assert!(still::decode(&file(&mut s, "three.svg", &filtered(3))).is_err());
+        // a drop shadow, its region a tenth past each side as by default, is as any drawing
+        let shadow = r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><defs><filter id="s"><feGaussianBlur stdDeviation="2"/></filter></defs><rect x="10" y="10" width="80" height="80" filter="url(#s)"/></svg>"#;
+        let image = still::decode(&file(&mut s, "shadow.svg", shadow)).unwrap();
+        assert!(image.width == 2048 && !image.drawing.unwrap().reduced);
+    }
+
+    /// an image inside a drawing is drawn only when its header states a size within 4096 × 4096: a few bytes may
+    /// state a png of 20000 × 20000, which would take 1.6 GB drawn
+    #[test]
+    fn an_image_inside_is_drawn_only_within_a_size() {
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        png.extend(20000u32.to_be_bytes());
+        png.extend(30000u32.to_be_bytes());
+        assert_eq!(raster_size(&png), Some((20000, 30000)));
+        assert_eq!(raster_size(b"GIF89a\x10\x00\x20\x00"), Some((16, 32)));
+        // jpeg: an app0 segment, then a start of frame stating 480 high and 640 wide
+        assert_eq!(raster_size(b"\xff\xd8\xff\xe0\x00\x04ab\xff\xc0\x00\x11\x08\x01\xe0\x02\x80"), Some((640, 480)));
+        let webp = |kind: &[u8], header: &[u8]| [b"RIFF\0\0\0\0WEBP".as_slice(), kind, &[0; 4], header].concat();
+        assert_eq!(raster_size(&webp(b"VP8X", &[0, 0, 0, 0, 0x7f, 0x02, 0, 0xdf, 0x01, 0])), Some((640, 480)));
+        assert_eq!(raster_size(&webp(b"VP8L", &[0x2f, 0x7f, 0xc2, 0x77, 0x00])), Some((640, 480)));
+        assert_eq!(raster_size(&webp(b"VP8 ", &[0, 0, 0, 0x9d, 0x01, 0x2a, 0x80, 0x02, 0xe0, 0x01])), Some((640, 480)));
+        assert_eq!((raster_size(b"<svg/>"), raster_size(b"\xff\xd8\xff")), (None, None));
+        let mut s = Scratch::new("svg-raster");
+        let path = file(&mut s, "huge.svg", &format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><image width="100" height="100" href="data:image/png;base64,{}"/></svg>"#, base64(&png)));
+        let image = still::decode(&path).unwrap();
+        assert!(image.data.chunks_exact(4).all(|p| p[3] == 0));
     }
 
     /// a file larger than the most read is refused before it is read
