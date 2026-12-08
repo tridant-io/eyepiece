@@ -150,7 +150,7 @@ a value's text can be selected: drag across it, down several values too, double-
 ### tabs and comparing versions
 
 - **N** or **+** opens a tab, **[** and **]** go round them, **ctrl+W** closes one and **ctrl+shift+T** brings it back.
-- **the back arrow** at the left of a tab that shows its file takes you back to the browser, laid over the tab in the file's folder with the file selected, as **show in browser** does. a tab that shows the browser has none.
+- **the back arrow** at the left of a tab that shows its file takes you back to the browser, laid over the tab in the file's folder with the file selected, as **show in browser** does. it shows on the tab that is up, and on another while the pointer is on it. a tab that shows the browser has none.
 - **right-click** a tab for what can be done with it: **reload** reads its file from disk again and keeps the frame, trim, zoom and pan, as a file that changed on disk does; **show in browser** opens the browser on its folder; **reveal in explorer** (finder on macOS), a file on a network volume too; **copy path**; **close**; **close others**.
 - **compare versions:** open `wall_v011.mov` and `wall_v012.mov` in two tabs and flip with **[** and **]**. clips of one size and length switch on the same frame, zoom and pan.
 
