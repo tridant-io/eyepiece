@@ -39,6 +39,8 @@ pub enum Icon {
     // the strip's right end (fig. 32): help, and settings
     Help,
     Gear,
+    // a magnifier, at the left of a field that finds (the owner, 2026-12-08: the notices' field did not read as one)
+    Find,
 }
 
 /// the gear's outline: eight teeth round it, as the design draws it
@@ -232,6 +234,11 @@ pub fn draw_sized(painter: &Painter, middle: Pos2, size: f32, icon: Icon, color:
         Icon::Gear => {
             painter.add(Shape::closed_line(GEAR.iter().map(|&(x, y)| p(x, y)).collect(), stroke));
             painter.circle_stroke(p(8.0, 8.0), 2.1 * unit, stroke);
+        }
+        // its lens and handle centered together in the box
+        Icon::Find => {
+            painter.circle_stroke(p(7.0, 7.0), 4.3 * unit, stroke);
+            line(&[(10.2, 10.2), (13.3, 13.3)]);
         }
     }
 }

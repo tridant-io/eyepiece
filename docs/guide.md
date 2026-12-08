@@ -298,7 +298,7 @@ the gear, or **ctrl+,** (on a mac also **settings…** in the eyepiece menu), op
 - **display:** what is behind the picture, chroma blended or nearest, the grid's tile size and the guides' color.
 - **browser:** where it starts, recent folders, and the preview cache's limit.
 - **screenshots:** the folder, caption, guides and markup, pen smoothing, a new group's length, and notes beside the clip.
-- **open-source notices.**
+- **open-source notices:** the notices and ffmpeg's license, as installed with the program. type in the field with the magnifier to find a word: every match is lit, the one it is on in white and brought into view, with a count such as 2 of 9 beside the field; **enter** goes to the next match and **shift+enter** to the one before, round from the last to the first. **reveal the file** shows the notices file.
 
 a new rate for image sequences holds for sequences opened after it changes. settings are also a plain text file you can edit. **?** opens help: the keys, and what eyepiece does.
 
