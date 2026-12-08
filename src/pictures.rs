@@ -466,6 +466,147 @@ mod tests {
         }
     }
 
+    /// a folder's posters, timed at the maker's reader with no browser: each file opened as a card's picture opens it,
+    /// its poster read and made small and stored, and the file let go, by EYEPIECE_WORKERS makers at once (1 when
+    /// not set, 0 for the probe alone), each with a device of its own. EYEPIECE_POSTERS names the folders or files,
+    /// separated by ';', gone through EYEPIECE_ROUNDS times; EYEPIECE_KEYS takes the key frame nearest the poster's
+    /// frame in its place; EYEPIECE_PROBE names a clip another thread opens over and over meanwhile, for its first
+    /// frame at its own size, as a file opened in the window is; EYEPIECE_PHASES prints each file's times;
+    /// EYEPIECE_CACHE names the cache the pictures go to, and without it none is written.
+    /// `cargo test --release a_folders_posters_are_timed -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn a_folders_posters_are_timed() {
+        use crate::preview::Previews;
+        use std::sync::atomic::Ordering::Relaxed;
+        use std::sync::Mutex;
+        let var = |name: &str| std::env::var(name).ok();
+        let ms = |d: Duration| d.as_secs_f64() * 1000.0;
+        let number = |name: &str| var(name).map_or(1, |n| n.parse::<usize>().expect("a number"));
+        let (workers, rounds, keys) = (number("EYEPIECE_WORKERS"), number("EYEPIECE_ROUNDS"), var("EYEPIECE_KEYS").is_some());
+        let mut once: Vec<PathBuf> = Vec::new();
+        for given in var("EYEPIECE_POSTERS").expect("EYEPIECE_POSTERS names the folders").split(';').map(PathBuf::from) {
+            if given.is_dir() {
+                let video = |p: &PathBuf| p.extension().and_then(|e| e.to_str()).is_some_and(|e| ["mov", "mp4", "mkv", "mxf", "webm", "avi", "m4v"].contains(&e.to_ascii_lowercase().as_str()));
+                let mut inside: Vec<PathBuf> = std::fs::read_dir(&given).expect("it lists").flatten().map(|e| e.path()).filter(video).collect();
+                inside.sort();
+                once.extend(inside);
+            } else {
+                once.push(given);
+            }
+        }
+        let files: Vec<PathBuf> = (0..rounds).flat_map(|_| once.clone()).collect();
+        let cache = var("EYEPIECE_CACHE").and_then(|_| Cache::open());
+        let (next, done) = (AtomicUsize::new(0), AtomicBool::new(false));
+        // of each file: its place, what it is, and its times: open, count, view, read, put, let go
+        let rows: Mutex<Vec<(usize, String, String, [f64; 6], bool)>> = Mutex::new(Vec::new());
+        let began = Instant::now();
+        let (mut devices, mut wall, mut probed) = (Vec::new(), Duration::ZERO, Vec::new());
+        std::thread::scope(|s| {
+            let probe = var("EYEPIECE_PROBE").map(PathBuf::from).map(|clip| {
+                let done = &done;
+                s.spawn(move || {
+                    let gpu = Gpu::offscreen().expect("a graphics device");
+                    let mut times = Vec::new();
+                    while if workers == 0 { times.len() < 10 } else { !done.load(Relaxed) } {
+                        let asked = Instant::now();
+                        let mut reader = Open::new(&gpu, &clip).expect("the probe opens");
+                        let (w, h) = reader.size();
+                        reader.read(0, w, h).expect("the probe's first frame");
+                        drop(reader);
+                        times.push(ms(asked.elapsed()));
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                    times
+                })
+            });
+            let makers: Vec<_> = (0..workers)
+                .map(|_| {
+                    s.spawn(|| {
+                        let asked = Instant::now();
+                        let gpu = Gpu::offscreen().expect("a graphics device");
+                        let device = ms(asked.elapsed());
+                        while let Some((i, path)) = Some(next.fetch_add(1, Relaxed)).and_then(|i| Some((i, files.get(i)?))) {
+                            let file = path.to_str().expect("a path in utf-8");
+                            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                            let length = std::fs::metadata(path).map_or(0, |m| m.len());
+                            let mut t = [0.0; 6];
+                            let asked = Instant::now();
+                            let known = Clip::open_known(file);
+                            t[0] = ms(asked.elapsed());
+                            let asked = Instant::now();
+                            let clip = match known {
+                                Ok(clip) => Some(clip),
+                                Err(why) if why.ends_with(UNCOUNTED) && length <= COUNT_UP_TO && browse::volume_of(path) == browse::Volume::Local => {
+                                    let clip = Clip::open_counting(file, &AtomicUsize::new(0), &AtomicBool::new(false)).ok();
+                                    t[1] = ms(asked.elapsed());
+                                    clip
+                                }
+                                Err(_) => None,
+                            };
+                            let asked = Instant::now();
+                            let reader = clip.and_then(|clip| Open::of(&gpu, clip));
+                            t[2] = ms(asked.elapsed());
+                            let Some(mut reader) = reader else {
+                                rows.lock().unwrap().push((i, name, format!("no picture, {:.0} MB", length as f64 / 1e6), t, false));
+                                continue;
+                            };
+                            let (frames, (w, h)) = (reader.frames(), reader.size());
+                            let (mut frame, groups) = (make::poster(frames), reader.keys());
+                            if let Some(key) = groups.as_ref().filter(|_| keys).and_then(|g| g.iter().copied().min_by_key(|k| k.abs_diff(frame))) {
+                                frame = key;
+                            }
+                            // how many frames are decoded for it: from the key frame before it
+                            let deep = groups.as_ref().and_then(|g| g.iter().rev().find(|k| **k <= frame).map(|k| frame - k + 1)).unwrap_or(1);
+                            let asked = Instant::now();
+                            let small = make::small(&mut reader, frame);
+                            t[3] = ms(asked.elapsed());
+                            let asked = Instant::now();
+                            if let (Some(cache), Some(((pw, ph), pixels))) = (&cache, &small) {
+                                let modified = std::fs::metadata(path).and_then(|m| m.modified()).expect("its time");
+                                let previews = Previews { width: *pw, height: *ph, clip_frames: frames, frames: vec![frame], pixels: pixels.clone(), sound: reader.sound() };
+                                cache.put(&Cache::key(path, length, modified), &previews).expect("it is stored");
+                                t[4] = ms(asked.elapsed());
+                            }
+                            let lane = match &reader.view.clip.lane {
+                                Lane::Hap(_) => "hap",
+                                Lane::Video(video) if video.layout.hardware => "hardware",
+                                Lane::Video(_) => "software",
+                                Lane::Stills(_) => "stills",
+                                Lane::Waiting(_) | Lane::Sound(_) => "other",
+                            };
+                            let asked = Instant::now();
+                            drop(reader);
+                            t[5] = ms(asked.elapsed());
+                            rows.lock().unwrap().push((i, name, format!("{lane} {w}x{h}, {frames} frames, {:.0} MB, frame {frame}, {deep} decoded", length as f64 / 1e6), t, small.is_some()));
+                        }
+                        device
+                    })
+                })
+                .collect();
+            devices = makers.into_iter().map(|m| m.join().expect("a maker")).collect();
+            wall = began.elapsed();
+            done.store(true, Relaxed);
+            probed = probe.map(|p| p.join().expect("the probe")).unwrap_or_default();
+        });
+        let mut rows = rows.into_inner().unwrap();
+        rows.sort_by_key(|row| row.0);
+        if var("EYEPIECE_PHASES").is_some() {
+            println!("ms: open count view read put let-go");
+            for (_, name, what, t, ok) in &rows {
+                println!("{:>6.0} {:>6.0} {:>6.0} {:>6.0} {:>6.0} {:>6.0}  {}{name}: {what}", t[0], t[1], t[2], t[3], t[4], t[5], if *ok { "" } else { "NO PICTURE " });
+            }
+        }
+        let sum = |k: usize| rows.iter().map(|row| row.3[k]).sum::<f64>();
+        let made = rows.iter().filter(|row| row.4).count();
+        println!("workers {workers}, keys {keys}: {made} posters of {} files in {:.0} ms, {:.1} a second", rows.len(), ms(wall), made as f64 / wall.as_secs_f64().max(1e-9));
+        println!("  summed ms: open {:.0}, count {:.0}, view {:.0}, read {:.0}, put {:.0}, let go {:.0}; devices {devices:.0?}", sum(0), sum(1), sum(2), sum(3), sum(4), sum(5));
+        if !probed.is_empty() {
+            probed.sort_by(f64::total_cmp);
+            println!("  probe: {} opens, median {:.0} ms, slowest {:.0} ms", probed.len(), probed[probed.len() / 2], probed[probed.len() - 1]);
+        }
+    }
+
     /// a picture of a real clip, through a device with no window: the frame asked for, at the size asked for.
     #[test]
     fn a_frame_is_read_with_no_window() {
