@@ -68,6 +68,15 @@ const RING: Color32 = Color32::from_rgba_premultiplied(89, 89, 89, 89);
 const BEHIND: [[u8; 3]; 3] = [[0, 0, 0], [0x26, 0x26, 0x26], [0x80, 0x80, 0x80]];
 /// a line of the notices, 11 at 1.55
 const NOTICE_LINE: f32 = 11.0 * 1.55;
+/// the room a scrollbar takes right of what it scrolls: its 10 at full width, 6 clear of the controls, the gap
+/// between a row's parts. a page's bar stands in the page's margin of 20, 4 in from the panel's edge, so the controls
+/// end at one place whether the bar shows or not (the owner, 2026-12-08: the bar touched the buttons)
+const BAR_ROOM: f32 = 16.0;
+
+/// a scroll area's content, its bar's room kept clear at its right
+fn clear_of_bar() -> egui::Margin {
+    egui::Margin { right: BAR_ROOM as i8, ..egui::Margin::ZERO }
+}
 
 /// which panel
 #[derive(Clone, Copy, Debug, PartialEq, Hash)]
@@ -400,12 +409,14 @@ fn license() -> String {
     beside.filter(|file| file.is_file()).map_or(LICENSE.to_string(), |file| file.to_string_lossy().into_owned())
 }
 
-/// `add` in a column that scrolls when the window is too short for it, its place kept for each page
+/// `add` in a column that scrolls when the window is too short for it, its place kept for each page. the column is
+/// `body` whether it scrolls or not; its bar stands in the page's margin at its right (`BAR_ROOM`)
 pub(super) fn scrolled<R>(ui: &mut egui::Ui, body: Rect, id: impl std::hash::Hash + std::fmt::Debug, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(egui::Layout::top_down(Align::Min)));
+    let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(body.with_max_x(body.right() + BAR_ROOM)).layout(egui::Layout::top_down(Align::Min)));
     egui::ScrollArea::vertical()
         .id_salt(id)
         .auto_shrink([false, false])
+        .content_margin(clear_of_bar())
         .max_height(body.height())
         .show(&mut inner, |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
@@ -739,10 +750,19 @@ fn notices(ui: &mut egui::Ui, panel: &mut Panel, body: Rect, actions: &mut Vec<A
     let count_left = at.left() - 8.0 - count.size().x;
     painter.galley(Pos2::new(count_left, text_top(&painter, font(MONO, 11.0), find.center().y)), count, DIM);
     let field = Rect::from_min_max(find.min, Pos2::new(count_left - 8.0, find.bottom()));
+    // a magnifier at the field's left, its ink 8 in as the text was, and the text 6 after it, the gap between parts
+    icons::draw_sized(&painter, Pos2::new(field.left() + 13.0, find.center().y), 14.0, Icon::Find, DIM);
+    let words = field.left() + 24.0;
     // the text is laid out by egui, which centers a line by its box: it is lifted by the difference, as `field` does
     let lift = text_top(&painter, font(MONO_MEDIUM, 11.5), 0.0) + painter.layout_no_wrap("0".to_string(), font(MONO_MEDIUM, 11.5), FG).size().y / 2.0;
-    let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(field.min + Vec2::new(8.0, 1.0 + lift), Vec2::new(field.width() - 16.0, widgets::ROW - 2.0))).layout(egui::Layout::left_to_right(Align::Center)));
-    let edit = inside.add(egui::TextEdit::singleline(&mut notices.query).id(ui.scope_id().with("notices-find")).frame(egui::Frame::NONE).font(font(MONO_MEDIUM, 11.5)).text_color(FG).margin(egui::Margin::ZERO).desired_width(field.width() - 16.0).return_key(None));
+    let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::new(words, field.top() + 1.0 + lift), Vec2::new(field.right() - 8.0 - words, widgets::ROW - 2.0))).layout(egui::Layout::left_to_right(Align::Center)));
+    let edit = inside.add(egui::TextEdit::singleline(&mut notices.query).id(ui.scope_id().with("notices-find")).frame(egui::Frame::NONE).font(font(MONO_MEDIUM, 11.5)).text_color(FG).margin(egui::Margin::ZERO).desired_width(field.right() - 8.0 - words).return_key(None));
+    // empty, it says what it finds, in the faint ink of the right-click menu's field. drawn here, not as egui's hint,
+    // which stands where the mono text does, high for archivo: this is level with "reveal the file"
+    if notices.query.is_empty() {
+        let faint = ui.visuals().weak_text_color();
+        painter.galley(Pos2::new(words, text_top(&painter, font(SANS, 12.0), find.center().y)), painter.layout_no_wrap("find in the notices".to_string(), font(SANS, 12.0), faint), faint);
+    }
     if edit.changed() {
         notices.find();
     }
@@ -758,33 +778,38 @@ fn notices(ui: &mut egui::Ui, panel: &mut Panel, body: Rect, actions: &mut Vec<A
     let text = Rect::from_min_max(Pos2::new(body.left(), find.bottom() + 10.0), body.max);
     painter.rect_filled(text, 0.0, PAPER);
     painter.rect_stroke(text, 0.0, (1.0, LINE), egui::StrokeKind::Inside);
-    let inner = Rect::from_min_max(text.min + Vec2::new(11.0, 9.0), text.max - Vec2::new(14.0, 9.0));
-    let laid = notices.laid(&painter, inner.width());
+    // the text 11 in at its left; its bar 4 in from the box's right, the text clear of it (`BAR_ROOM`)
+    let inner = Rect::from_min_max(text.min + Vec2::new(11.0, 9.0), text.max - Vec2::new(4.0, 9.0));
+    let wide = inner.width() - BAR_ROOM;
+    let laid = notices.laid(&painter, wide);
     let total = laid.last().map_or(0.0, |(top, item)| top + item.height());
-    let current = notices.found.get(notices.at).copied();
+    // the match it is on, when it changes, in the middle of the view, or as near it as the text's ends allow. found
+    // here, before the view is drawn, which draws only the paragraphs in it
     let reveal = std::mem::take(&mut notices.reveal);
+    let current = notices.found.get(notices.at).copied();
+    let to = current.filter(|_| reveal).and_then(|(para, start, _)| {
+        let (Some((top, Laid::Words(_, galley))), Some(Para::Words { text, .. })) = (laid.get(para), notices.paras.get(para)) else { return None };
+        let place = galley.pos_from_cursor(CCursor::new(text[..start].chars().count()));
+        Some((top + place.center().y - inner.height() / 2.0).clamp(0.0, (total - inner.height()).max(0.0)))
+    });
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
-    egui::ScrollArea::vertical().id_salt("notices").auto_shrink([false, false]).max_height(inner.height()).show_viewport(&mut child, |ui, view| {
+    let mut scroll = egui::ScrollArea::vertical().id_salt("notices").auto_shrink([false, false]).content_margin(clear_of_bar()).max_height(inner.height());
+    if let Some(to) = to {
+        scroll = scroll.vertical_scroll_offset(to);
+    }
+    scroll.show_viewport(&mut child, |ui, view| {
         ui.set_height(total);
         let origin = ui.min_rect().min;
-        for (i, (top, item)) in laid.iter().enumerate() {
+        for (top, item) in &laid {
             if top + item.height() < view.min.y || *top > view.max.y {
                 continue;
             }
             match item {
                 Laid::Rule => {
-                    ui.painter().rect_filled(Rect::from_min_size(origin + Vec2::new(0.0, top + 2.0), Vec2::new(inner.width(), 1.0)), 0.0, TEXT_RULE);
+                    ui.painter().rect_filled(Rect::from_min_size(origin + Vec2::new(0.0, top + 2.0), Vec2::new(wide, 1.0)), 0.0, TEXT_RULE);
                 }
                 Laid::Blank => {}
                 Laid::Words(indent, galley) => ui.painter().galley(origin + Vec2::new(*indent, *top), galley.clone(), DIM),
-            }
-            // the match it is on, brought into view when it changes
-            if let (true, Some((para, start, _)), Laid::Words(indent, galley)) = (reveal, current, item) {
-                if para == i {
-                    let Some(Para::Words { text, .. }) = notices.paras.get(para) else { continue };
-                    let place = galley.pos_from_cursor(CCursor::new(text[..start].chars().count()));
-                    ui.scroll_to_rect(place.translate(origin.to_vec2() + Vec2::new(*indent, *top)), Some(Align::Center));
-                }
             }
         }
     });
@@ -1394,6 +1419,123 @@ mod tests {
                 assert_eq!(at("space"), at("R"), "at full size the right column went under the left");
             }
         }
+    }
+
+    /// no control on a settings page lies under its scrollbar, at its full hovered width (the owner, 2026-12-08: the
+    /// bar touched the buttons), at the panel's full size, in a 9:16 window 720 wide and in the least window; and
+    /// every page's controls end at one right edge, the page's less 20, whether its bar shows or not.
+    #[test]
+    fn no_control_lies_under_a_settings_pages_scrollbar() {
+        use crate::ui::{tests::drive, Ui};
+        let mut bars_seen = 0;
+        for window in [(1240, 700), (720, 1280), (640, 360)] {
+            let mut ui = Ui::new(window, 1.0, false, None, None);
+            drive(&mut ui, &[(5.0, 5.0, None)]);
+            for page in 0..SETTINGS.len() - 1 {
+                ui.open_panel(Which::Settings, page);
+                // the bar comes in over a few passes
+                for _ in 0..4 {
+                    drive(&mut ui, &[(5.0, 5.0, None)]);
+                    std::thread::sleep(Duration::from_millis(60));
+                }
+                let panel = ui.panel.as_ref().unwrap().rect;
+                let page_right = panel.right() - 20.0;
+                let (top, bottom) = (panel.top() + HEAD, panel.bottom() - if page == ABOUT { 0.0 } else { FOOT });
+                let widgets: Vec<egui::WidgetRect> = ui.ctx.viewport(|v| v.this_pass.widgets.layers().flat_map(|(_, rects)| rects.to_vec()).collect());
+                let in_page = |r: &Rect| r.left() > panel.left() + SIDE && r.top() >= top && r.bottom() <= bottom + 0.5;
+                let bars: Vec<Rect> = widgets.iter().filter(|w| w.sense.senses_drag() && w.rect.width() <= 12.0 && w.rect.height() > 60.0 && in_page(&w.rect)).map(|w| w.rect).collect();
+                let controls: Vec<Rect> = widgets.iter().filter(|w| (w.sense.senses_click() || w.sense.senses_drag()) && w.rect.height() <= 60.0 && in_page(&w.rect)).map(|w| w.interact_rect).collect();
+                bars_seen += bars.len();
+                for bar in &bars {
+                    for control in controls.iter().filter(|c| c.intersects(*bar)) {
+                        panic!("in a window {window:?}, on {}, a control at {control:?} lies under the bar at {bar:?}", SETTINGS[page]);
+                    }
+                }
+                let right = controls.iter().map(|c| c.right()).fold(f32::MIN, f32::max);
+                assert!(right <= page_right + 0.5, "in a window {window:?}, on {}, a control ends at {right}, past {page_right}", SETTINGS[page]);
+                // (a row of choices ends 1 in, inside its outline)
+                if page != ABOUT {
+                    assert!(right >= page_right - 1.5, "in a window {window:?}, on {}, the controls end at {right}, not {page_right}", SETTINGS[page]);
+                }
+            }
+        }
+        assert!(bars_seen > 0, "no page scrolled");
+    }
+
+    /// a pass of the notices page alone, `body` as the panel gives it, with what was typed; its shapes
+    fn notices_pass(ctx: &egui::Context, panel: &mut Panel, body: Rect, events: Vec<egui::Event>) -> Vec<egui::epaint::ClippedShape> {
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1240.0, 700.0))), events, ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| notices(ui, panel, body, &mut Vec::new()));
+        out.textures_delta.clear();
+        out.shapes
+    }
+
+    /// notices of 120 paragraphs, "needle" in the 60th and the 100th, far under the first view
+    fn long_notices() -> Panel {
+        let text: String = (0..120).map(|i| if i == 60 || i == 100 { format!("line {i} has a needle in it.\n\n") } else { format!("line {i} of the notices.\n\n") }).collect();
+        let mut panel = Panel::new(Which::Settings, SETTINGS.len() - 1);
+        panel.notices = Some(Notices { file: None, paras: paragraphs(&text, false), query: String::new(), found: Vec::new(), at: 0, reveal: false });
+        panel
+    }
+
+    /// the paragraphs drawn, by their text, each with its rect, whether it has the match it is on, and its clip
+    fn drawn(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, Rect, bool, Rect)> {
+        shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(text) => Some((text.galley.text().to_string(), Rect::from_min_size(text.pos, text.galley.size()), text.galley.job.sections.iter().any(|section| section.format.background == CHOSEN), s.clip_rect)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// the find field reads as one: a magnifier at its left, and "find in the notices" while it is empty
+    #[test]
+    fn the_notices_field_shows_it_finds() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::ui::fonts());
+        let body = Rect::from_min_size(Pos2::new(400.0, 100.0), Vec2::new(524.0, 400.0));
+        let mut panel = long_notices();
+        let shapes = notices_pass(&ctx, &mut panel, body, Vec::new());
+        let field = Rect::from_min_size(Pos2::new(body.left(), body.top() + 12.0), Vec2::new(60.0, widgets::ROW));
+        assert!(shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c) if field.contains(c.center))), "no magnifier at the field's left");
+        assert!(drawn(&shapes).iter().any(|(text, ..)| text == "find in the notices"), "no word in the empty field");
+    }
+
+    /// typing a word below the fold brings its first match into view, lit as the one it is on; enter goes on to the
+    /// next and brings that into view; a word with no match moves nothing and lights nothing, and neither does an
+    /// empty field
+    #[test]
+    fn the_notices_scroll_to_the_match_they_are_on() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::ui::fonts());
+        let body = Rect::from_min_size(Pos2::new(400.0, 100.0), Vec2::new(524.0, 400.0));
+        let mut panel = long_notices();
+        let field = Pos2::new(body.left() + 100.0, body.top() + 12.0 + widgets::ROW / 2.0);
+        notices_pass(&ctx, &mut panel, body, vec![egui::Event::PointerMoved(field)]);
+        let press = |pressed| egui::Event::PointerButton { pos: field, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        notices_pass(&ctx, &mut panel, body, vec![press(true)]);
+        notices_pass(&ctx, &mut panel, body, vec![press(false)]);
+        let first = drawn(&notices_pass(&ctx, &mut panel, body, Vec::new()));
+        assert!(first.iter().any(|(text, ..)| text == "line 0 of the notices."), "the notices start at their top");
+        // the current match's paragraph, drawn whole inside the view
+        let on = |shapes: &[egui::epaint::ClippedShape], line: usize| {
+            drawn(shapes).into_iter().any(|(text, rect, lit, clip)| text == format!("line {line} has a needle in it.") && lit && clip.contains_rect(rect))
+        };
+        notices_pass(&ctx, &mut panel, body, vec![egui::Event::Text("needle".to_string())]);
+        let shapes = notices_pass(&ctx, &mut panel, body, Vec::new());
+        assert!(on(&shapes, 60), "the first match, at line 60, is not in view");
+        let enter = |pressed| egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE };
+        notices_pass(&ctx, &mut panel, body, vec![enter(true), enter(false)]);
+        let shapes = notices_pass(&ctx, &mut panel, body, Vec::new());
+        assert!(on(&shapes, 100), "enter did not bring the next match, at line 100, into view");
+        // no match: the text stays where it was, with nothing lit
+        let before: Vec<_> = drawn(&shapes).into_iter().filter(|(text, ..)| text.starts_with("line ")).map(|(text, rect, ..)| (text, rect)).collect();
+        notices_pass(&ctx, &mut panel, body, vec![egui::Event::Text("x".to_string())]);
+        let after = drawn(&notices_pass(&ctx, &mut panel, body, Vec::new()));
+        assert!(after.iter().all(|(_, _, lit, _)| !lit), "a word with no match lights one");
+        assert_eq!(before, after.iter().filter(|(text, ..)| text.starts_with("line ")).map(|(text, rect, ..)| (text.clone(), *rect)).collect::<Vec<_>>(), "a word with no match moved the text");
+        assert!(after.iter().any(|(text, ..)| text == "0 of 0"), "the count says there is none");
     }
 
     /// the find field finds a word in any case in every paragraph, and the count follows it.
