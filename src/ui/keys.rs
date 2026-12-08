@@ -242,7 +242,10 @@ const SECTIONS: &[(&str, &[Command])] = &[
     (
         "tabs",
         &[
-            both("open", "open", "O", Key::O, NONE),
+            // the browser's address key shares open's line, as O is what brings the browser up: help's page has no
+            // line to spare. on the table only, as the right-click menu is the clip's
+            both("open · type or paste a path", "open", "O", Key::O, NONE),
+            also("open · type or paste a path", "ctrl L", Key::L, CTRL),
             both("new tab", "new tab", "N", Key::N, NONE),
             both("switch tabs", "previous tab", "[", Key::BracketLeft, NONE),
             both("switch tabs", "next tab", "]", Key::BracketRight, NONE),
@@ -664,12 +667,13 @@ mod tests {
     fn the_table_of_keys_is_the_designs_as_built() {
         let keys: Vec<String> = sections().into_iter().flat_map(|(_, lines)| lines.into_iter().map(|(keys, _)| keys)).collect();
         let wanted = [
-            "space", "F G left right", "shift F G home end", "J K L", "wheel", "shift wheel", "0 1 2", "- =", "double-click", "alt arrows", "O", "N", "[ ]", "ctrl left right", "R", "A", "shift - =", "shift [ ]", "shift backspace", "T", "I", "D C", "H V Q", "S shift S", "E ctrl C V", "M ↑ ↓", "P shift P", "right-click", "?", "ctrl , E", "esc",
+            "space", "F G left right", "shift F G home end", "J K L", "wheel", "shift wheel", "0 1 2", "- =", "double-click", "alt arrows", "O ctrl L", "N", "[ ]", "ctrl left right", "R", "A", "shift - =", "shift [ ]", "shift backspace", "T", "I", "D C", "H V Q", "S shift S", "E ctrl C V", "M ↑ ↓", "P shift P", "right-click", "?", "ctrl , E", "esc",
         ];
         assert_eq!(keys, wanted);
         assert_eq!(named(Key::Comma, CTRL), Some(("settings".to_string(), "ctrl ,".to_string())));
         assert_eq!(line(Key::E, CTRL), Some(("settings · export".to_string(), "ctrl , E".to_string())));
         assert_eq!(line(Key::Equals, SHIFT), Some(("slower / faster".to_string(), "shift - =".to_string())));
+        assert_eq!(line(Key::L, CTRL), Some(("open · type or paste a path".to_string(), "O ctrl L".to_string())));
         assert_eq!(line(Key::M, NONE), Some(("mute · volume".to_string(), "M ↑ ↓".to_string())));
         // the trim's section stands after loop and speed, the other commands about time
         let names: Vec<&str> = sections().into_iter().map(|(name, _)| name).collect();
