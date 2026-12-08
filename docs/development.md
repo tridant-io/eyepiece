@@ -64,6 +64,8 @@ cargo run --release -- wall_v012.mov
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\e2e.ps1
 # dragging the window by its picture, with the real mouse (it borrows the pointer for a few seconds: hands off)
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\drag.ps1
+# reveal, pressed for real (it puts explorer in front for a few seconds a case, and closes what it opened)
+powershell -NoProfile -ExecutionPolicy Bypass -File testseveal.ps1
 # pacing on real clips of your own: plays each for 10 s; fails a clip that did not open, lost frames, or ran late
 powershell -NoProfile -ExecutionPolicy Bypass -Command "& tests\play.ps1 -Clips a.mov,b.mov"
 # measurements on clips of your own: start to first picture, and what stepping back costs

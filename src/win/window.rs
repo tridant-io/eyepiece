@@ -415,13 +415,13 @@ pub fn copy_picture(width: u32, height: u32, pixels: &[u16]) -> bool {
     to_clipboard(DIB, &dib)
 }
 
-/// shows a file in explorer, selected in its folder's window. explorer may take a moment, so it is asked on a thread
-/// of its own; a line in the window says so when it could not show the file.
+/// shows a file in explorer, selected in its folder's window.
 pub fn reveal(file: &std::path::Path, wake: Sender<Event>) {
     use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
     use windows::Win32::UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems};
+    static BUSY: AtomicBool = AtomicBool::new(false);
     let file = HSTRING::from(file.as_os_str());
-    std::thread::spawn(move || unsafe {
+    let ask = move || unsafe {
         // the shell wants com on the thread that asks it
         let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
         let item = ILCreateFromPathW(&file);
@@ -430,6 +430,37 @@ pub fn reveal(file: &std::path::Path, wake: Sender<Event>) {
         if com {
             CoUninitialize();
         }
+        shown
+    };
+    asked(ask, std::time::Duration::from_secs(1), &BUSY, wake);
+}
+
+/// asks explorer on a thread of its own, as it may take a moment. explorer sat on two presses for half a minute, the
+/// window said nothing, and both of its windows came up behind the player (the owner, 2026-12-07): past `patience`
+/// the window says it is waiting, and a press meanwhile says so again and asks nothing. an answer that late is asked
+/// for once more, as windows lets explorer's window come forward only for a fresh ask, and only while the player is
+/// in front. a line in the window says so when explorer could not show the file.
+fn asked(ask: impl Fn() -> bool + Send + 'static, patience: std::time::Duration, busy: &'static AtomicBool, wake: Sender<Event>) {
+    const WAITING: &str = "waiting for explorer";
+    if busy.swap(true, Ordering::AcqRel) {
+        let _ = wake.send(Event::Toast(WAITING.into()));
+        return;
+    }
+    std::thread::spawn(move || {
+        let (done, answer) = std::sync::mpsc::channel();
+        let late = wake.clone();
+        std::thread::spawn(move || {
+            if answer.recv_timeout(patience).is_err() {
+                let _ = late.send(Event::Toast(WAITING.into()));
+            }
+        });
+        let began = std::time::Instant::now();
+        let mut shown = ask();
+        let _ = done.send(());
+        if shown && began.elapsed() > patience {
+            shown = ask();
+        }
+        busy.store(false, Ordering::Release);
         if !shown {
             let _ = wake.send(Event::Toast("explorer could not show the file".into()));
         }
@@ -948,5 +979,60 @@ mod tests {
     #[test]
     fn a_design_size_is_scaled_to_the_display() {
         assert_eq!([scaled((1180, 720), 96), scaled((1180, 720), 144), scaled((1180, 720), 120)], [(1180, 720), (1770, 1080), (1475, 900)]);
+    }
+
+    /// what the window was told within a moment of explorer being asked, and how often it was asked. `takes` is how
+    /// long each ask takes to answer, `shows` what it answers
+    fn ask_explorer(busy: &'static AtomicBool, takes: u64, shows: bool) -> (Vec<String>, usize) {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::Arc;
+        use std::time::Duration;
+        let (wake, said) = std::sync::mpsc::channel();
+        let asks = Arc::new(AtomicUsize::new(0));
+        let count = asks.clone();
+        let ask = move || {
+            count.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(Duration::from_millis(takes));
+            shows
+        };
+        asked(ask, Duration::from_millis(100), busy, wake);
+        let mut heard = Vec::new();
+        while let Ok(Event::Toast(line)) = said.recv_timeout(Duration::from_millis(takes * 3 + 300)) {
+            heard.push(line);
+        }
+        (heard, asks.load(Ordering::SeqCst))
+    }
+
+    /// explorer sat on two presses of reveal for half a minute, the window said nothing, and both of its windows came
+    /// up behind the player (the owner, 2026-12-07). a slow answer is said, and asked for once more when it comes, as
+    /// only a fresh ask may bring explorer's window forward
+    #[test]
+    fn a_slow_explorer_is_said_and_asked_again() {
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        assert_eq!(ask_explorer(&BUSY, 250, true), (vec!["waiting for explorer".to_string()], 2));
+        assert!(!BUSY.load(Ordering::SeqCst), "the wait is over");
+    }
+
+    /// an answer in good time says nothing and is asked for once
+    #[test]
+    fn a_prompt_explorer_says_nothing() {
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        assert_eq!(ask_explorer(&BUSY, 0, true), (vec![], 1));
+    }
+
+    /// a press while explorer has not answered asks nothing more, and says why nothing came of it
+    #[test]
+    fn a_press_while_explorer_is_asked_waits() {
+        static BUSY: AtomicBool = AtomicBool::new(true);
+        assert_eq!(ask_explorer(&BUSY, 0, true), (vec!["waiting for explorer".to_string()], 0));
+    }
+
+    /// a no is said, late or not, and is not asked for again
+    #[test]
+    fn an_explorer_that_cannot_show_the_file_says_so() {
+        static BUSY: AtomicBool = AtomicBool::new(false);
+        assert_eq!(ask_explorer(&BUSY, 0, false), (vec!["explorer could not show the file".to_string()], 1));
+        static SLOW: AtomicBool = AtomicBool::new(false);
+        assert_eq!(ask_explorer(&SLOW, 250, false), (vec!["waiting for explorer".to_string(), "explorer could not show the file".to_string()], 1));
     }
 }
