@@ -25,6 +25,7 @@ use crate::preview::mini::Mini;
 use crate::preview::spare::{Answer, Ask, Seam};
 use crate::save::{self, Saving};
 use crate::settings::{self, Settings};
+use crate::sharp::{self, Region, Sharp};
 use crate::shot;
 use crate::ui::{self, Action, Copied, Extras, Facts, FolderList, ListItem, Model, Offer, Screen, Shot, Ui};
 use crate::view::{Channel, Framing, Guides, Look};
@@ -77,6 +78,21 @@ pub(crate) struct View {
     wave_seen: u32,
     /// the samples a sound's waveform counted and their rate, where its header did not state its length
     counted: Option<(u64, u32)>,
+    /// a drawing's draws of what is on screen at the zoom it is shown at, and the last that came, in a painter of
+    /// its own (`crate::sharp`)
+    sharp: Option<Sharp>,
+    layer: Option<(Region, Paint)>,
+}
+
+/// the one channel a look shows, as the picture shaders take it: 0 for all
+fn channel(look: Look) -> f32 {
+    match look.channel {
+        Channel::Rgb => 0.0,
+        Channel::Red => 1.0,
+        Channel::Green => 2.0,
+        Channel::Blue => 3.0,
+        Channel::Alpha => 4.0,
+    }
 }
 
 /// how far back a scrub's pace is measured: a few refreshes, as a pace between whole frames lands on them unevenly
@@ -143,11 +159,12 @@ impl View {
         // a clip ffmpeg decodes starts here, now that there is a device for a hardware decoder to write into
         clip.start(Some(gpu.hardware()))?;
         let paint = if clip.is_sound() { None } else { Some(Paint::new(gpu, &clip)?) };
+        let clip_vector = clip.vector.clone().map(Sharp::new);
         let mut transport = Transport::new(clip.timeline.frames(), clip.timeline.fps(), hz).with_starts(clip.timeline.starts());
         // a sequence opened by one of its files opens on that file's frame
         transport.go(clip.first_frame as i64);
         let framing = Framing::new(if clip.is_sound() { SOUND_CANVAS } else { clip.upright() });
-        Ok(View { clip, transport, paint, shown: None, fault: None, late: 0, unshowable: 0, framing, look: Look::default(), probe: None, sound: None, sounding: None, resynced: 0, before_toggle: None, seam_asked: false, seam_change: None, hold: None, pace: Pace::new(hz), wave: None, wave_seen: 0, counted: None })
+        Ok(View { clip, transport, paint, shown: None, fault: None, late: 0, unshowable: 0, framing, look: Look::default(), probe: None, sound: None, sounding: None, resynced: 0, before_toggle: None, seam_asked: false, seam_change: None, hold: None, pace: Pace::new(hz), wave: None, wave_seen: 0, counted: None, sharp: clip_vector, layer: None })
     }
 
     /// an image sequence at another rate: the clip's timeline and clock and play's pace together, the frame kept. a
@@ -334,24 +351,54 @@ impl View {
 
     /// the picture, turned as the file asks and the look has it, where the framing puts it. nothing during the pause
     /// on black.
+    /// a drawing's part drawn again at the zoom on screen stands in the base's place while it is the part on screen.
     fn draw(&self, gpu: &Gpu) {
         let (true, Show::Frame(_)) = (self.drawable(), self.transport.show()) else { return };
-        self.draw_in(gpu, self.framing.rect((gpu.w as f32, gpu.h as f32)), self.turned());
+        let window = (gpu.w as f32, gpu.h as f32);
+        match self.layer.as_ref().filter(|(region, _)| Some(*region) == self.region(window)) {
+            Some((region, layer)) => {
+                let (at, size) = ((region.at.0 as f32, region.at.1 as f32), (region.size.0 as f32, region.size.1 as f32));
+                layer.draw(gpu, (at.0, at.1, size.0, size.1), size, Some(([1.0, 0.0, 0.0, 1.0], [0.0, 0.0], channel(self.look))));
+            }
+            None => self.draw_in(gpu, self.framing.rect(window), self.turned()),
+        }
+    }
+
+    /// the part of a drawing the window shows past one screen pixel to a base pixel, to draw again (`sharp::region`).
+    /// None for anything else
+    fn region(&self, window: (f32, f32)) -> Option<Region> {
+        self.sharp.as_ref()?;
+        let look = self.turned();
+        let shown = look.shown(self.size());
+        sharp::region(window, self.framing.rect(window), (shown.0 as f32, shown.1 as f32), look.to_source(self.size()))
+    }
+
+    /// a drawing's part on screen, drawn again once the view has stood still (`Sharp::look`) and put in a painter of
+    /// its own. true when it came, with when to look again. a painter that cannot be made leaves the base up
+    fn sharpen(&mut self, gpu: &Gpu, now: Instant, wake: &Sender<Event>) -> (bool, Option<Instant>) {
+        let want = self.region((gpu.w as f32, gpu.h as f32)).filter(|_| self.drawable());
+        if want.is_none() {
+            self.layer = None;
+        }
+        let have = self.layer.as_ref().map(|(region, _)| *region);
+        let Some(sharp) = &mut self.sharp else { return (false, None) };
+        let wake = wake.clone();
+        let (ready, due) = sharp.look(want, have, now, move || _ = wake.send(Event::Wake));
+        let Some((region, pixels)) = ready else { return (false, due) };
+        let reused = self.layer.take().map(|(_, layer)| layer).filter(|_| have.is_some_and(|had| had.size == region.size));
+        self.layer = reused.map_or_else(|| Paint::layer(gpu, region.size), Ok).and_then(|mut layer| layer.fill(gpu, &pixels, region.size).map(|()| (region, layer))).ok();
+        if self.layer.is_none() {
+            sharp.refuse(region);
+        }
+        (self.layer.is_some(), due)
     }
 
     /// the frame in the painter, turned by `look`, drawn into `rect` of the target.
     fn draw_in(&self, gpu: &Gpu, rect: (f32, f32, f32, f32), look: Look) {
         let (to_source, to_source_add) = look.to_source(self.size());
-        let channel = match look.channel {
-            Channel::Rgb => 0.0,
-            Channel::Red => 1.0,
-            Channel::Green => 2.0,
-            Channel::Blue => 3.0,
-            Channel::Alpha => 4.0,
-        };
         let shown = look.shown(self.size());
         if let Some(paint) = &self.paint {
-            paint.draw(gpu, rect, (shown.0 as f32, shown.1 as f32), Some((to_source, to_source_add, channel)));
+            paint.draw(gpu, rect, (shown.0 as f32, shown.1 as f32), Some((to_source, to_source_add, channel(look))));
         }
     }
 
@@ -660,7 +707,7 @@ impl View {
             Lane::Video(video) if video.layout.hardware => ", hardware",
             Lane::Video(_) => ", software",
             // its size is the one it was drawn at, not the file's
-            Lane::Stills(_) if c.drawn => ", drawn",
+            Lane::Stills(_) if c.vector.is_some() => ", drawn",
             Lane::Hap(_) | Lane::Stills(_) | Lane::Waiting(_) | Lane::Sound(_) => "",
         };
         // what went wrong stays in the title: late refreshes, frames that could not be shown, and the one on screen
@@ -3145,6 +3192,12 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
             v.set_chroma(settings.chroma);
             v.load(&gpu, patience)
         });
+        // a drawing's part on screen, drawn again at its zoom once the view stands still
+        let (sharper, sharp_due) = tabs.view().map_or((false, None), |v| v.sharpen(&gpu, Instant::now(), &wake));
+        if let Some(due) = sharp_due {
+            ui_due = Some(ui_due.map_or(due, |d| d.min(due)));
+        }
+        let changed = changed || sharper;
         // the chip was laid out before this frame arrived: a new value under the pointer is one more look
         again |= tabs.view().is_some_and(|v| {
             let pixel = pixel_of(v);
@@ -3656,6 +3709,113 @@ mod tests {
         assert_eq!(v.title((64.0, 64.0), &Settings::default(), ("", "")), "mark.svg · 0 / 1 · 2048 × 1024 · svg, drawn · still");
         let (_gpu, v) = view("still_8bit.png");
         assert_eq!(v.title((64.0, 64.0), &Settings::default(), ("", "")), "still_8bit.png · 0 / 1 · 16 × 16 · png · still");
+    }
+
+    /// `sharpen` again and again until a layer comes, up to five seconds. true when it came
+    fn sharpened(gpu: &Gpu, v: &mut View) -> bool {
+        let (wake, _woken) = mpsc::channel();
+        let until = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < until {
+            if v.sharpen(gpu, Instant::now(), &wake).0 {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        false
+    }
+
+    /// the alpha of each pixel of row `y` of a picture read back `w` wide
+    fn alphas(pixels: &[u16], w: usize, y: usize) -> Vec<u16> {
+        pixels[y * w * 4..(y + 1) * w * 4].chunks_exact(4).map(|p| p[3]).collect()
+    }
+
+    /// zoomed past 1:1, a drawing's part on screen is drawn again at the window's pixels, once the view stands
+    /// still, and shown in the base's place: an edge that falls inside a base pixel is one window pixel soft, where
+    /// the base, eight window pixels a base pixel, is soft for eight. what counts in pixels (the title, the full
+    /// frame) keeps the base's
+    #[test]
+    fn a_zoomed_drawing_is_drawn_again_sharp() {
+        let mut s = crate::browse::tests::Scratch::new("player-sharp");
+        let path = s.dir.join("edge.svg");
+        // the red's right edge half way through base pixel 210 of 2048
+        std::fs::write(&path, r#"<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"><rect width="10.2783203125" height="100" fill="red"/></svg>"#).unwrap();
+        s.made.push((path.clone(), false));
+        let (mut gpu, mut v) = open(&path.to_string_lossy());
+        (gpu.w, gpu.h) = (256, 256);
+        let window = (256.0, 256.0);
+        // at fit the base is finer than the window: nothing to draw again
+        assert!(v.region(window).is_none() && !sharpened(&gpu, &mut v));
+        v.framing.set_zoom(Some(8.0), Some((210.5 / 8.0, 128.0)), window);
+        let base = v.picture(&gpu, (256, 256), None, |_| {}).expect("the base");
+        let soft = |row: Vec<u16>| row.iter().filter(|a| **a > 0 && **a < 65535).count();
+        assert!(soft(alphas(&base, 256, 128)) >= 7, "{:?}", alphas(&base, 256, 128));
+        assert!(sharpened(&gpu, &mut v));
+        let region = v.layer.as_ref().unwrap().0;
+        assert_eq!((region.at, region.size), ((0, 0), (256, 256)));
+        let sharp = v.picture(&gpu, (256, 256), None, |_| {}).expect("the view");
+        let row = alphas(&sharp, 256, 128);
+        assert!(soft(row.clone()) <= 1, "{row:?}");
+        // red to the left of the edge and clear to its right, across the whole window, as the base has it
+        let edge = row.iter().position(|a| *a < 65535).unwrap();
+        assert!(row[..edge].iter().all(|a| *a == 65535) && row[edge + 1..].iter().all(|a| *a == 0));
+        assert!(alphas(&base, 256, 128).iter().position(|a| *a < 65535).unwrap() <= edge + 1);
+        // another view shows the base until it too is drawn again
+        v.framing.pan((3.0, 0.0), window);
+        assert_eq!(v.picture(&gpu, (256, 256), None, |_| {}).unwrap(), {
+            let mut b = v.layer.take();
+            let base = v.picture(&gpu, (256, 256), None, |_| {}).unwrap();
+            std::mem::swap(&mut v.layer, &mut b);
+            base
+        });
+        assert!(sharpened(&gpu, &mut v));
+        // a screenshot as shown is the sharp view; the full frame is the base's, at its own size
+        let settings = Settings::default();
+        let sharp = v.picture(&gpu, (256, 256), None, |_| {}).unwrap();
+        assert!(shot_pixels(&v, None, &gpu, Shot::View, &settings, 1.0).is_some_and(|(size, pixels, _)| size == (256, 256) && pixels == sharp));
+        let frame = shot_pixels(&v, None, &gpu, Shot::Frame, &settings, 1.0).expect("the full frame");
+        assert!(frame.0 == (2048, 2048) && Some(frame.1) == v.read(&gpu, 2048, 2048));
+        // fitted, the layer goes; zoomed back to the same view, it is drawn again (2, 0, 2)
+        let zoomed = v.framing.clone();
+        v.framing.set_zoom(None, None, window);
+        let (wake, _woken) = mpsc::channel();
+        v.sharpen(&gpu, Instant::now(), &wake);
+        assert!(v.layer.is_none());
+        v.framing = zoomed;
+        assert!(sharpened(&gpu, &mut v));
+    }
+
+    /// turned a quarter and mirrored, the sharp view is the base's picture, as sharp: with every edge on a base
+    /// pixel's edge, the two agree but for a pixel's softening along the edges
+    #[test]
+    fn a_turned_drawing_is_drawn_again_as_turned() {
+        let mut s = crate::browse::tests::Scratch::new("player-sharp-turned");
+        let path = s.dir.join("turned.svg");
+        std::fs::write(&path, r#"<svg xmlns="http://www.w3.org/2000/svg" width="2048" height="1024"><rect width="2048" height="1024" fill="white"/><rect x="1010" y="300" width="500" height="700" fill="blue"/><rect x="200" y="500" width="1300" height="100" fill="red"/></svg>"#).unwrap();
+        s.made.push((path.clone(), false));
+        let (mut gpu, mut v) = open(&path.to_string_lossy());
+        (gpu.w, gpu.h) = (256, 256);
+        let window = (256.0, 256.0);
+        v.set_look(Look { turns: 1, mirror: true, ..Look::default() });
+        v.framing.set_zoom(Some(8.0), None, window);
+        let base = v.picture(&gpu, (256, 256), None, |_| {}).unwrap();
+        assert!(sharpened(&gpu, &mut v));
+        let sharp = v.picture(&gpu, (256, 256), None, |_| {}).unwrap();
+        let colors: std::collections::HashSet<&[u16]> = base.chunks_exact(4).collect();
+        assert!(colors.len() >= 3, "{} colors in view", colors.len());
+        let differ = base.chunks_exact(4).zip(sharp.chunks_exact(4)).filter(|(a, b)| a.iter().zip(b.iter()).any(|(a, b)| a.abs_diff(*b) > 257)).count();
+        assert!(differ < 256 * 256 / 100, "{differ} pixels differ");
+    }
+
+    /// a png is shown as it was: nothing is drawn again, zoomed or not
+    #[test]
+    fn a_zoomed_png_is_as_it_was() {
+        let (mut gpu, mut v) = view("still_8bit.png");
+        (gpu.w, gpu.h) = (256, 256);
+        v.framing.set_zoom(Some(16.0), None, (256.0, 256.0));
+        assert!(v.sharp.is_none() && v.region((256.0, 256.0)).is_none());
+        let (wake, _woken) = mpsc::channel();
+        assert_eq!(v.sharpen(&gpu, Instant::now() + Duration::from_secs(1), &wake), (false, None));
+        assert!(v.layer.is_none());
     }
 
     /// a sound that comes after a clip in a played folder takes its speed, and neither its look nor its loop

@@ -193,6 +193,23 @@ impl Paint {
         Ok(Paint { ps, painter, constants })
     }
 
+    /// a painter of the window's own pixels, `size` big, red, green, blue and alpha in 8 bits: a drawing's part drawn
+    /// again at the zoom on screen (`crate::sharp`), shown in the frame's place, at one texel to a screen pixel.
+    pub fn layer(gpu: &Gpu, size: (u32, u32)) -> Result<Paint, String> {
+        let (tex, view) = gpu.dynamic_texture(size.0, size.1, DXGI_FORMAT_R8G8B8A8_UNORM).map_err(text)?;
+        let ps = gpu.pixel_shader(&format!("#define CONVERT(v) v\n{CONSTANTS_HLSL}\n{ONE_TEXTURE}\n{MAIN}")).map_err(text)?;
+        let constants = Constants { size: [size.0 as f32, size.1 as f32], to_source: [1.0, 0.0, 0.0, 1.0], ..Default::default() };
+        Ok(Paint { ps, painter: Painter::Image { tex, view }, constants })
+    }
+
+    /// puts a layer's pixels into it (`layer`): `size` as it was made.
+    pub fn fill(&mut self, gpu: &Gpu, pixels: &[u8], size: (u32, u32)) -> Result<(), String> {
+        let Painter::Image { tex, .. } = &self.painter else { return Err("not a layer".into()) };
+        let row_bytes = size.0 as usize * 4;
+        let _lock = gpu.locked();
+        gpu.fill(tex, pixels, size.1 as usize, row_bytes, row_bytes).map_err(text)
+    }
+
     /// puts a frame of the clip into the painter, waiting up to `patience` for it. Ok(false) while it is still on
     /// its way.
     pub fn put(&mut self, gpu: &Gpu, clip: &Clip, frame: usize, patience: Duration) -> Result<bool, String> {

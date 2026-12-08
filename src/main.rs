@@ -18,6 +18,7 @@ mod player;
 mod preview;
 mod save;
 mod settings;
+mod sharp;
 mod shot;
 mod listen;
 mod sound;

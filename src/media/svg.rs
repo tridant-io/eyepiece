@@ -27,9 +27,9 @@ const SMALLEST: f32 = 512.0;
 /// the most pixels an image inside a drawing may have, as its own header states them: 4096 × 4096 (64 MB). a 507 KB
 /// png that states 20000 × 20000 held a debug build at 1.9 GB after 20 s before it (2026-12-07)
 const RASTER_MOST: u64 = 4096 * 4096;
-/// the stack a drawing is drawn on. usvg and resvg go down a drawing's nesting by calling themselves, and the 1,023
+/// the stack a drawing is drawn on, and a part of it drawn again (`Vector::draw`). usvg and resvg go down a drawing's nesting by calling themselves, and the 1,023
 /// levels usvg allows overflowed 1 MB, the main thread's on windows, at 500 in a debug build, and fit in 4 MB (2026-12-07)
-const STACK: usize = 16 << 20;
+pub(crate) const STACK: usize = 16 << 20;
 
 /// how a drawing's own size was found
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,17 +54,61 @@ pub fn is_svg(path: &str) -> bool {
     Path::new(path).extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("svg"))
 }
 
-/// reads a drawing through our own shared handle and draws it, into `spare` when it is the size this one needs. it is
-/// drawn on a thread of its own, with the stack it needs, where a panic in resvg ends that thread and not the player
+/// a drawing as usvg reads it, kept while its tab shows it, to draw a part of it again at the zoom on screen
+/// (`draw`, `crate::sharp`) without reading the file again
+pub struct Vector {
+    tree: usvg::Tree,
+    /// the base picture's pixels for one of the drawing's units, across and down: the picture `open` drew
+    base: (f32, f32),
+}
+
+/// reads a drawing through our own shared handle and draws it, into `spare` when it is the size this one needs.
 pub fn decode_into(path: &str, spare: Vec<u8>) -> Result<Image, String> {
+    read_and_draw(path, spare).map(|(image, _)| image)
+}
+
+/// `decode_into`, with the drawing kept.
+pub fn open(path: &str) -> Result<(Image, Vector), String> {
+    read_and_draw(path, Vec::new())
+}
+
+/// drawn on a thread of its own, with the stack it needs, where a panic in resvg ends that thread and not the player
+fn read_and_draw(path: &str, spare: Vec<u8>) -> Result<(Image, Vector), String> {
     let bytes = read(path, MOST)?;
+    own_stack(move || draw(&bytes, spare)).map_err(|e| format!("{path}: {e}"))
+}
+
+/// `work`, on a thread with `STACK`, waited for. a panic in it is an error
+fn own_stack<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     std::thread::Builder::new()
         .name("svg".into())
         .stack_size(STACK)
-        .spawn(move || draw(&bytes, spare))
+        .spawn(work)
         .map_err(|e| e.to_string())
         .and_then(|drawing| drawing.join().unwrap_or_else(|_| Err("resvg stopped on it".into())))
-        .map_err(|e| format!("{path}: {e}"))
+}
+
+impl Vector {
+    /// draws the drawing into a picture `size` big, `to` taking the base picture's pixels to its own (as
+    /// `tiny_skia::Transform::from_row`'s numbers): a part of it, at another scale. within the same bounds as a whole
+    /// drawing (`Cost`), counted for this picture alone. straight alpha, as the base picture. on its own stack
+    pub fn draw(self: &std::sync::Arc<Self>, to: [f32; 6], size: (u32, u32)) -> Result<Vec<u8>, String> {
+        let vector = self.clone();
+        own_stack(move || vector.draw_here(to, size))
+    }
+
+    fn draw_here(&self, to: [f32; 6], (w, h): (u32, u32)) -> Result<Vec<u8>, String> {
+        let to = Transform::from_row(to[0], to[1], to[2], to[3], to[4], to[5]).pre_scale(self.base.0, self.base.1);
+        let mut cost = Cost::default();
+        let onto = Rect::from_xywh(0.0, 0.0, w as f32, h as f32).ok_or("no picture of its size")?;
+        group_cost(self.tree.root(), to, onto, 0.0, &mut cost);
+        if cost.work > WORK || cost.held > HELD {
+            return Err("too much to draw at this zoom".into());
+        }
+        let mut pixmap = tiny_skia::Pixmap::new(w, h).ok_or("no picture of its size")?;
+        resvg::render(&self.tree, to, &mut pixmap.as_mut());
+        Ok(pixmap.take_demultiplied())
+    }
 }
 
 fn read(path: &str, most: u64) -> Result<Vec<u8>, String> {
@@ -84,7 +128,7 @@ fn fonts() -> &'static usvg::FontdbResolver {
     FONTS.get_or_init(usvg::FontdbResolver::system)
 }
 
-fn draw(bytes: &[u8], spare: Vec<u8>) -> Result<Image, String> {
+fn draw(bytes: &[u8], spare: Vec<u8>) -> Result<(Image, Vector), String> {
     // utf-8 text only, read here: usvg's own read would inflate a gzipped file, with no limit
     let text = std::str::from_utf8(bytes).map_err(|_| "not an svg: not utf-8 text".to_string())?;
     // a doctype's entities are allowed, as illustrator writes them. roxmltree bounds their expansion and reads no
@@ -127,7 +171,8 @@ fn draw(bytes: &[u8], spare: Vec<u8>) -> Result<Image, String> {
     resvg::render(&tree, tiny_skia::Transform::from_scale(width as f32 / size.0, height as f32 / size.1), &mut pixmap.as_mut());
     // straight alpha, as a png's
     let data = pixmap.take_demultiplied();
-    Ok(Image { width: width as usize, height: height as usize, samples: Samples::U8, has_alpha: true, bits: 8, data, codec: "svg", rate: None, drawing: Some(Drawing { size, from, reduced }) })
+    let image = Image { width: width as usize, height: height as usize, samples: Samples::U8, has_alpha: true, bits: 8, data, codec: "svg", rate: None, drawing: Some(Drawing { size, from, reduced }) };
+    Ok((image, Vector { tree, base: (width as f32 / size.0, height as f32 / size.1) }))
 }
 
 /// how usvg finds the size: a width or height in units, else the viewbox, else the extent of what is drawn
@@ -601,6 +646,20 @@ mod tests {
             }
         }
         out
+    }
+
+    /// a part drawn again at 64 window pixels a base pixel, the player's deepest zoom, far from the picture's corner
+    /// on the largest base (4096): an edge 4000.3 base pixels in lands within a fiftieth of a window pixel of where it
+    /// should, at the region's pixel 100
+    #[test]
+    fn a_part_is_drawn_exactly_at_the_deepest_zoom() {
+        let mut s = Scratch::new("svg-deep-zoom");
+        let path = file(&mut s, "wide.svg", r#"<svg xmlns="http://www.w3.org/2000/svg" width="4096" height="4096"><rect width="4000.3" height="4096" fill="red"/></svg>"#);
+        let vector = std::sync::Arc::new(open(&path).unwrap().1);
+        let pixels = vector.draw([64.0, 0.0, 0.0, 64.0, 100.0 - 4000.3 * 64.0, -2000.0 * 64.0], (200, 4)).unwrap();
+        let alpha = |x: usize| pixels[x * 4 + 3];
+        assert!((0..100).all(|x| alpha(x) == 255) && (101..200).all(|x| alpha(x) == 0), "{:?}", (98..103).map(alpha).collect::<Vec<_>>());
+        assert!(alpha(100) <= 5, "{}", alpha(100));
     }
 
     #[test]

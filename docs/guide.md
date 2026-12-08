@@ -107,6 +107,7 @@ click or drag to go to a frame: while playing, play goes on from where you let g
 - **0** fits, **1** is 1:1, **2** is 2×. **-**, **=** and **shift+wheel** zoom about the pointer, up to 6400%.
 - the zoom chip names the pixel under the pointer and its values. from 1000%, a grid marks every pixel.
 - drag or **alt+arrows** to pan. **the navigator** at the lower left shows the whole picture: press in it to go there.
+- an svg zoomed past 1:1 stays sharp: once the view has stood still for 150 ms, what is on screen is drawn again from the file at the screen's own pixels, and the picture drawn when it opened shows until then. the zoom, the pixel readout, marks and a full-frame screenshot still count in that picture's pixels, and a screenshot as shown saves the sharp view. it has no pixel grid. a part that would take more drawing than one picture may (a pattern deep in, for one) stays as the picture drawn when it opened.
 
 ---
 
