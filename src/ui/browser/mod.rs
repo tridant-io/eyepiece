@@ -1817,7 +1817,7 @@ impl State {
             (Some(Ok(entries)), 1) => holds(entries),
             // of folders picked together, the videos of them all
             (_, picked) if shown.iter().any(|folder| !self.nav.listings.contains_key(folder)) => format!("reading {picked} folders…"),
-            (_, picked) => format!("{} in {picked} folders", if self.nav.cards().next().is_none() { "no video".to_string() } else { holds(self.nav.cards()) }),
+            (_, picked) => format!("{} in {picked} folders", if self.nav.cards().next().is_none() { "no video, sound file or image".to_string() } else { holds(self.nav.cards()) }),
         };
         text(&painter, line.left() + 14.0, middle, &holds, font(MONO, 11.5), DIM, line.width() - 28.0);
 
@@ -4324,7 +4324,7 @@ mod tests {
         // two folders with nothing in them, in a folder that holds a video: no place for a screenshot
         real.press("reel_d", false, false);
         real.press("reel_e", false, true);
-        assert_eq!(real.shows(), (Vec::new(), "no video in 2 folders".to_string()));
+        assert_eq!(real.shows(), (Vec::new(), "no video, sound file or image in 2 folders".to_string()));
         assert!(!real.browser.clear_of_media(), "a folder with a video in it is not clear of media, whatever is picked in it");
         // control on the one of two leaves the other, selected as a plain press selects it
         real.press("reel_e", false, true);
