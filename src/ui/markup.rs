@@ -1863,7 +1863,7 @@ mod tests {
         for (frame, row, arrow) in [(129, lane, true), (129, track, true), (55, lane, false), (55, track, true), (90, lane, false), (90, track, false)] {
             drive_with(&mut ui, trimmed(), &[(along(frame), row, None)]);
             ui.pointer_move(along(frame), row);
-            let mut out = ui.run(&super::super::Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(trimmed()), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &super::super::tests::DEFAULTS });
+            let mut out = ui.run(&super::super::Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(trimmed()), error: None, opening: None, list: None, viewing: Vec::new(), browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &super::super::tests::DEFAULTS });
             out.textures.clear();
             assert_eq!(out.resize, arrow, "the pointer on frame {frame}, {row} down");
         }
@@ -1882,7 +1882,7 @@ mod tests {
         // the corners of what is drawn in a color above the track's own rows, each once
         let drawn = |ui: &mut Ui| {
             ui.pointer_move(320.0, 100.0);
-            let mut out = ui.run(&super::super::Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(clip(&marks)), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &super::super::tests::DEFAULTS });
+            let mut out = ui.run(&super::super::Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(clip(&marks)), error: None, opening: None, list: None, viewing: Vec::new(), browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &super::super::tests::DEFAULTS });
             out.textures.clear();
             let meshes = out.primitives.iter().filter_map(|p| match &p.primitive {
                 egui::epaint::Primitive::Mesh(mesh) => Some(mesh),
@@ -2043,7 +2043,7 @@ mod tests {
         let stray = |points: &[Point]| points[5..points.len() - 5].iter().map(|p| (p.1 - file((0.0, 180.0)).1).abs()).fold(0.0, f32::max);
         for strength in [0.0, crate::settings::Settings::default().pen_smoothing] {
             let settings = crate::settings::Settings { pen_smoothing: strength, ..Default::default() };
-            let screen = super::super::Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model()), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &settings };
+            let screen = super::super::Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model()), error: None, opening: None, list: None, viewing: Vec::new(), browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &settings };
             let mut ui = Ui::new((640, 360), 1.0, false, None, None);
             ui.toggle_markup();
             ui.markup.tool = Tool::Pen;
@@ -2079,7 +2079,7 @@ mod tests {
         drive(&mut ui, &[(300.0, 200.0, None)]);
         assert!(ui.cross);
         ui.pointer_leave();
-        let mut out = ui.run(&super::super::Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model()), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &super::super::tests::DEFAULTS });
+        let mut out = ui.run(&super::super::Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model()), error: None, opening: None, list: None, viewing: Vec::new(), browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &super::super::tests::DEFAULTS });
         out.textures.clear();
         assert!(!out.cross, "out of the window");
     }

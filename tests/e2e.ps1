@@ -575,18 +575,20 @@ Send-Key 0xDD; Assert-Title '] goes round to the new tab' '^eyepiece$'
 Send-Key 0x57 1 4; Assert-Frame 'control + W closes the tab that is up' 1 24
 Send-Key 0x57 1 4; Assert-Title 'closing the last tab leaves an empty one, and the window stays' '^eyepiece$'
 Send-Key 0x54 1 5; Assert-Frame 'control + shift + T brings the closed tab back on its frame' 1 24
-# the strip: the clip's tab is as wide as its name and 40 more (123 here), then the + that opens a new tab
-Click-At 139 16; Assert-Title 'the + opens a new tab' '^eyepiece$'
+# the strip: the clip's tab is as wide as its name and 40 more, and 16 for its back arrow (139 here), then the + that
+# opens a new tab. the arrow is the tab's first 22, so a click at 60 is on its name
+Click-At 155 16; Assert-Title 'the + opens a new tab' '^eyepiece$'
 Click-At 60 16; Assert-Frame 'a click on a tab puts it up' 1 24
-Click-At 109 16; Assert-Title 'the mark on the tab that is up closes it' '^eyepiece$'
+Click-At 125 16; Assert-Title 'the mark on the tab that is up closes it' '^eyepiece$'
 Stop-Player
 
 # ---- a tab's right-click menu (the owner's ask, 2026-11-27): its corner under the pointer, its rows 24 high from 13
-# under it (reload, show in browser, reveal, copy path), then a rule of 9 and close, close others. the clip's tab is 123
-# wide from the left. reload keeps the frame; with a new tab up, close others on the clip's tab leaves the clip, alone;
-# copy path puts its path on the clipboard, which is put back after as above; show in browser (the owner's ask,
-# 2026-12-02) lays the browser over the clip in the clip's folder, which the settings keep. reveal is never pressed
-# here: it would bring explorer up in front of whoever is using the machine
+# under it (reload, show in browser, reveal, copy path), then a rule of 9 and close, close others. the clip's tab is 139
+# wide from the left, its back arrow 6 to 22 in. reload keeps the frame; with a new tab up, close others on the clip's
+# tab leaves the clip, alone; copy path puts its path on the clipboard, which is put back after as above; show in
+# browser (the owner's ask, 2026-12-02) lays the browser over the clip in the clip's folder, which the settings keep,
+# and so does the tab's back arrow (the owner's ask, 2026-12-07). reveal is never pressed here: it would bring
+# explorer up in front of whoever is using the machine
 function Get-TabRow([int]$n) { 16 + 13 + 24 * ($n + 0.5) + $(if ($n -ge 4) { 9 } else { 0 }) }
 $clip = Join-Path $media 'h264_320.mp4'
 Start-Player $clip
@@ -610,6 +612,10 @@ if ($more.Count -eq 0) {
 } else { Write-Host 'skip  copy path in a tab''s menu: the clipboard holds more than plain text, which this test would not put back' }
 RightClick-At 60 16; Click-At 150 (Get-TabRow 1)
 Assert-Title 'show in browser, in the tab''s menu, lays the browser over the clip' ' . browser$'
+Send-Key 0x1B; Assert-Frame 'escape takes it away again' 1 24
+Click-At 14 16; Assert-Title 'the back arrow at the tab''s left does as show in browser does' ' . browser$'
+Send-Key 0x1B; Assert-Frame 'escape takes it away again' 1 24
+Send-Key 0x1B; Assert-Title 'escape on the clip, with nothing else to close, does as the back arrow does' ' . browser$'
 Stop-Player
 $kept = Get-Content -LiteralPath (Join-Path $env:APPDATA 'eyepiece\settings.txt')
 Confirm-That 'and the browser is in the clip''s folder' ($kept -contains "browser_folder = $media") "the settings say: $($kept -match 'browser_folder')"
@@ -1453,13 +1459,13 @@ Send-Key 0x25 1 4; Assert-Title 'control + left goes back' '^hap_64\.mov . .* . 
 Send-Key 0x25 1 4; Assert-Title 'control + left from the first clip goes round to the last, which does not open and says why' '^eyepiece . .*y_broken\.mov'
 Send-Key 0x25 1 4; Assert-Title 'and control + left again goes on to the clip before it' '^x_roll\.mov . .* . clip 3 of 4'
 Go-FirstClip
-# the folder's tab (fig. 14): "browse /" from 12 (8 letters 6.9 wide), then the count, "1 of 4", between two arrows
-# 16.9 wide with their room. the arrows do what the page keys do
-Click-At 134 16; Assert-Title 'the arrow after the tab''s count goes to the next clip' '^prores_64\.mov . .* . clip 2 of 4'
-Click-At 76 16; Assert-Title 'the arrow before it goes back' '^hap_64\.mov . .* . clip 1 of 4'
+# the folder's tab (fig. 14): its back arrow, then "browse /" from 28 (8 letters 6.9 wide), then the count, "1 of 4",
+# between two arrows 16.9 wide with their room. the arrows do what the page keys do
+Click-At 150 16; Assert-Title 'the arrow after the tab''s count goes to the next clip' '^prores_64\.mov . .* . clip 2 of 4'
+Click-At 92 16; Assert-Title 'the arrow before it goes back' '^hap_64\.mov . .* . clip 1 of 4'
 # a click on the count lists the folder's clips under the tab: 8 in from the left and 8 under the strip, a heading,
 # then rows 23 high. a click on the third row goes to the third clip; esc puts the list away
-Click-At 105 16; Start-Sleep -Milliseconds 400; Click-At 100 133
+Click-At 121 16; Start-Sleep -Milliseconds 400; Click-At 100 133
 Assert-Title 'a click on a row of the folder''s list goes to that clip' '^x_roll\.mov . \d / 3 . .* . clip 3 of 4'
 Send-Key 0x1B
 Go-FirstClip

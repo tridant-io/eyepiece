@@ -2388,17 +2388,19 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                         }
                     }
                 }
-                // escape leaves fullscreen first; then it is the browser's, which goes back to the clip, or closes a menu
-                Event::Key { key: Key::Escape, .. } => {
-                    if fullscreen {
+                // escape leaves fullscreen first; then it is the browser's, which goes back to the clip, or closes what
+                // is up; and with nothing else to do it shows the tab's file in the browser, as the back arrow does
+                Event::Key { key: Key::Escape, .. } => match ui.esc(fullscreen, browsing, tabs.tab().path.as_deref().map(Path::new)) {
+                    ui::Esc::LeaveFullscreen => {
                         fullscreen = false;
                         window::set_fullscreen(window, false, false);
-                    } else if browsing {
-                        ui.browser_key(Key::Escape, Mods::default());
-                    } else {
-                        ui.escape();
                     }
-                }
+                    ui::Esc::ShowInBrowser(file) => {
+                        ui.show_in_browser(&file);
+                        tabs.tab().browse();
+                    }
+                    ui::Esc::Done => {}
+                },
                 // in the browser control + L makes the address a field to type a path into
                 Event::Key { key: Key::L, mods } if browsing && mods.ctrl => ui.browser_address(),
                 // in the browser back and forward go along the folders it has shown: alt with left and right, as in
@@ -2677,6 +2679,7 @@ fn play(window: Handle, events: Receiver<Event>, wake: Sender<Event>, first: Opt
                 tabs: tabs.all.iter().map(Tab::name).collect(),
                 places: tabs.all.iter().map(|t| t.played.as_ref().map(|p| ui::Place { folder: &p.title, at: p.at, count: p.items.len(), clip: t.clip_name() })).collect(),
                 files: tabs.all.iter().map(|t| t.path.as_deref().map(Path::new)).collect(),
+                viewing: tabs.all.iter().map(|t| !t.browsing()).collect(),
                 current: tabs.up,
                 clip: tab.view.as_ref().map(|v| {
                     let (cut, no_replace) = copied(v);
@@ -3756,7 +3759,7 @@ mod tests {
             }
             let asked = {
                 let model = clip.model(window, None, &settings, Facts::Reading, "", (settings::Loop::One, false));
-                let mut out = ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model), error: None, opening: None, list: None, browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &settings });
+                let mut out = ui.run(&Screen { tabs: vec!["clip"], current: 0, places: Vec::new(), files: Vec::new(), clip: Some(model), error: None, opening: None, list: None, viewing: Vec::new(), browsing: false, fullscreen: false, toast: None, exports: &[], close_asked: false, settings: &settings });
                 out.textures.clear();
                 out.actions
             };

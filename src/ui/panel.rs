@@ -1383,8 +1383,16 @@ mod tests {
                 keys_page(&mut page);
             });
             out.textures_delta.clear();
+            let texts: Vec<_> = out.shapes.iter().filter_map(|s| if let egui::Shape::Text(text) = &s.shape { Some((text.galley.text().to_string(), text.pos)) } else { None }).collect();
             let right = out.shapes.iter().filter_map(|s| if let egui::Shape::Text(text) = &s.shape { Some(text.pos.x + text.galley.size().x) } else { None }).fold(0.0, f32::max);
             assert!(right <= width + 0.5, "in a window {window} wide a line ends at {right}, past a page {width} wide");
+            // the browser's address key is on the page (the owner looked for it, 2026-12-07)
+            assert!(texts.iter().any(|(text, _)| text == "O ctrl L") && texts.iter().any(|(text, _)| text == "open · type or paste a path"), "in a window {window} wide the page has no ctrl L");
+            // at the panel's full size the columns stand side by side: the first lines of each, space and R, are level
+            if window > WIDTH {
+                let at = |key: &str| texts.iter().find(|(text, _)| text == key).map(|(_, pos)| pos.y);
+                assert_eq!(at("space"), at("R"), "at full size the right column went under the left");
+            }
         }
     }
 
