@@ -26,7 +26,7 @@ eyepiece is listed under **Open with** for videos and sound files, and checks fo
 
 1. **open:** drop a file or folder on the window, or press **O** for the browser.
 2. **play:** **space**. **step:** **F** and **G**, or **←** and **→**. the wheel scrubs.
-3. **fullscreen:** **P** or a double-click. **esc** leaves.
+3. **fullscreen:** **P** or a double-click. **esc** leaves, and from a clip goes back to the browser.
 4. **find anything:** right-click for every command, and type to find one. **?** lists the keys. on a Mac, the menu bar has them too.
 
 ## what it does
@@ -40,6 +40,7 @@ eyepiece is listed under **Open with** for videos and sound files, and checks fo
 - **screenshots:** **S** saves the frame at full size, **shift+S** what you see.
 - **the browser:** columns and cards you scrub with the pointer, and a picture that plays the selected file. network folders are look-only.
 - **played folders:** a folder's clips, or its images, in one tab.
+- **svg:** drawings open as stills and stay sharp at any zoom.
 - **sound:** a sound file's waveform, spectrum and meters; a video's meters on the bar.
 
 ![the browser: address, folder columns, cards and metadata column](docs/images/browser.png)

@@ -686,11 +686,11 @@ fn keys_page(ui: &mut egui::Ui) {
 }
 
 /// help's "what eyepiece does" (fig. 40): what it is, its features in eight lines, the links, the license
-// help checked against eyepiece 0.3.17. every release checks this page against every feature and changes this line
+// help checked against eyepiece 0.3.19. every release checks this page against every feature and changes this line
 // (the owner, 2026-12-06); scripts\release.ps1 refuses a release until it names it
 fn what(ui: &mut egui::Ui, actions: &mut Vec<Action>) {
     const FEATURES: [(&str, &str); 10] = [
-        ("opens what review needs", "hap, notchlc, prores, h.264, hevc and vp9, and numbered stills as one clip"),
+        ("opens what review needs", "hap, notchlc, prores, h.264, hevc and vp9, numbered stills as one clip, and svg"),
         ("one true frame at a time", "steps, a timebar with pictures, frames or the file's own timecode"),
         ("true pixels", "1:1 and up drawn square, with the pixel and its values under the pointer"),
         ("what the file is", "a metadata panel read from the file; what it cannot say is labeled"),
