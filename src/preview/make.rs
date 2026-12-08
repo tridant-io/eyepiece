@@ -338,6 +338,12 @@ fn make<R: Reader>(want: &Want, cache: Option<&Cache>, got: &Sender<Got>, playin
         return true;
     }
     let Some(mut reader) = open(&want.path, !want.all) else {
+        // a clip that began to play while the file was opened ended the count of its frames (a file that lists
+        // none): that is not a file with no picture to give. it is left, and made when the clip stops. answered
+        // for, its card stayed plain for good
+        if playing.load(Ordering::Relaxed) {
+            return false;
+        }
         answer(0, (0, 0), false, Vec::new(), true);
         return true;
     };
@@ -719,6 +725,36 @@ mod tests {
         assert_eq!(gathered(&pictures, &wants), [1, 1]);
         drop(pictures);
         threads.into_iter().for_each(|thread| thread.join().unwrap());
+    }
+
+    /// a file that lists no frames is counted for its card's picture, and a clip that begins to play ends the count:
+    /// the file then gives no reader, though nothing is wrong with it.
+    #[test]
+    fn a_file_whose_opening_a_playing_clip_cut_short_gets_its_poster_when_the_clip_stops() {
+        let playing = Arc::new(AtomicBool::new(false));
+        let (pictures, wants, got) = Pictures::new();
+        let theirs = playing.clone();
+        let worker = std::thread::spawn(move || {
+            let mut opened = 0;
+            let playing = theirs.clone();
+            serve(wants, got, None, &theirs, true, move |_, _| {
+                opened += 1;
+                // the first opening is cut short by a clip that begins to play
+                if opened == 1 {
+                    playing.store(true, Ordering::Relaxed);
+                    return None;
+                }
+                Some(Gray(Arc::new(AtomicUsize::new(0)), false))
+            })
+        });
+        let path = std::env::temp_dir().join("eyepiece-no-such-clip.mov");
+        pictures.want(vec![Want { path: path.clone(), size: 1, modified: SystemTime::UNIX_EPOCH, all: false, asked: false }]);
+        // while the clip plays the card is not answered for: a card answered with no picture stays plain
+        assert!(pictures.got.recv_timeout(Duration::from_millis(400)).is_err(), "the card was answered for while its file's opening was cut short");
+        playing.store(false, Ordering::Relaxed);
+        assert_eq!(ask(&pictures, &path, false), [(5, 5)]);
+        drop(pictures);
+        worker.join().unwrap();
     }
 
     #[test]
