@@ -1149,8 +1149,8 @@ pub enum Pointer {
     /// a hand: on a panel's header, which drags the panel, or on a mark, which a drag moves
     Move,
     Text,
-    /// on a handle of a mark: the arrow here, as appkit's diagonal resize pointers are public from macos 15 only and
-    /// the player runs on 13
+    /// on a handle of a mark: the arrow here. appkit's only public diagonal pointer (`frameResizeCursorFromPosition`)
+    /// is newer than the macos 13 the player runs on
     ScaleNwse,
     ScaleNesw,
 }

@@ -486,12 +486,12 @@ impl Markup {
         }
         let seen: Vec<Seen> = on.iter().map(|mark| Seen::of(ui.painter(), mark, &place, scale)).collect();
         // what the pointer shows: what a press there would do, as things stand before the press; while the button is
-        // held, what it did when it went down on the picture, and the arrow when it went down anywhere else
+        // held, what it did when it went down on the picture or the field, and the arrow when it went down anywhere else
         let (pressed, down) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down()));
         if pressed || !down {
             self.aim = ui.ctx().pointer_latest_pos().and_then(|at| self.aim_at(at, &seen, on_picture(&at)));
         }
-        self.aiming = down && (self.aiming || (pressed && picture.hovered()));
+        self.aiming = down && (self.aiming || (pressed && (picture.hovered() || self.aim == Some(Aim::Type))));
         if down && !self.aiming {
             self.aim = None;
         }
@@ -2210,12 +2210,24 @@ mod tests {
         let field = ui.markup.field_rect.expect("the field is drawn");
         ui.markup.tool = Tool::Select;
         assert_eq!(at(&mut ui, clip(), (field.center().x, field.center().y)), Some(Aim::Type), "on the field");
+        drive_with(&mut ui, clip(), &[(field.center().x, field.center().y, Some((Left, true))), (450.0, 300.0, None)]);
+        assert_eq!(ui.aim, Some(Aim::Type), "a press in the field, held off it");
+        drive_with(&mut ui, clip(), &[(450.0, 300.0, Some((Left, false))), (450.0, 300.0, None)]);
         ui.escape();
         assert_eq!(at(&mut ui, clip(), (field.center().x, field.center().y)), None, "the field gone");
         // leaving markup mode puts the arrow back
         assert_eq!(at(&mut ui, clip(), (230.0, 100.0)), Some(Aim::Move));
         ui.toggle_markup();
         assert_eq!(at(&mut ui, clip(), (230.0, 100.0)), None, "markup off again");
+        // the metadata panel pinned over the picture: the arrow on it
+        ui.toggle_markup();
+        ui.toggle_facts();
+        ui.markup.tool = Tool::Rectangle;
+        drive_with(&mut ui, clip(), &[(300.0, 200.0, None), (300.0, 200.0, None)]);
+        let facts = ui.facts_rect;
+        let on = (facts.left() + 10.0, facts.center().y);
+        assert!(on.0 < 490.0 && on.1 < 300.0, "the panel stands over the picture: {facts:?}");
+        assert_eq!(at(&mut ui, clip(), on), None, "on the metadata panel");
     }
 
     /// a drag keeps the pointer it began with, wherever the pointer goes, over the bar too: moving stays four ways,

@@ -1376,7 +1376,8 @@ impl Ui {
         let held = ui.input(|i| i.pointer.any_down());
         // in markup mode the pointer says what a press would do: on the picture, clear of everything over it, or
         // anywhere while a press on the picture is held
-        let clear = !over && self.panel.is_none() && pointer.is_some_and(|p| !(self.commands.is_some() && self.commands_rect.contains(p)));
+        let on_panel = |p: Pos2| (self.commands.is_some() && self.commands_rect.contains(p)) || ((self.facts_pinned || self.facts_up) && self.facts_rect.contains(p)) || self.meters_rect.contains(p);
+        let clear = !over && self.panel.is_none() && pointer.is_some_and(|p| !on_panel(p));
         self.aim = self.markup.aim(clear).filter(|_| self.markup.on && self.inside);
 
         // a press anywhere but on the open menu or its button closes the menu
