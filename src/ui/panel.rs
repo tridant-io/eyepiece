@@ -1536,6 +1536,13 @@ mod tests {
         assert!(after.iter().all(|(_, _, lit, _)| !lit), "a word with no match lights one");
         assert_eq!(before, after.iter().filter(|(text, ..)| text.starts_with("line ")).map(|(text, rect, ..)| (text.clone(), *rect)).collect::<Vec<_>>(), "a word with no match moved the text");
         assert!(after.iter().any(|(text, ..)| text == "0 of 0"), "the count says there is none");
+        // emptied, the field lights nothing and the text stays
+        let erase = |pressed| egui::Event::Key { key: egui::Key::Backspace, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE };
+        notices_pass(&ctx, &mut panel, body, (0.."needlex".len()).flat_map(|_| [erase(true), erase(false)]).collect());
+        let emptied = drawn(&notices_pass(&ctx, &mut panel, body, Vec::new()));
+        assert!(emptied.iter().any(|(text, ..)| text == "find in the notices"), "the field is not empty");
+        assert!(emptied.iter().all(|(_, _, lit, _)| !lit), "an empty field lights a match");
+        assert_eq!(before, emptied.iter().filter(|(text, ..)| text.starts_with("line ")).map(|(text, rect, ..)| (text.clone(), *rect)).collect::<Vec<_>>(), "an empty field moved the text");
     }
 
     /// the find field finds a word in any case in every paragraph, and the count follows it.

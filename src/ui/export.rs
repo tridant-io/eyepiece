@@ -1266,9 +1266,9 @@ mod tests {
 
     /// advanced's rows each change what export asks for: container, key frames, size (half, quarter, a width typed
     /// with the shape kept), and in a fresh panel a bit rate (its switch on with no figure gives its field the keys),
-    /// the frame rate and fit under, the last two scrolled to; and on a platform, loudness. the rows' parts end at the
-    /// page's right less 11 for the scrollbar its long page has. format's rows are 25.5 under its name: container and
-    /// key frames' choices at their right ends, 40 high with no note, the others 48.65
+    /// the frame rate and fit under, the last two scrolled to; and on a platform, loudness. the clicks stand 11 in
+    /// from the page's right, where the rows' parts end (its long page's bar stands past it). format's rows are 25.5
+    /// under its name: container and key frames' choices at their right ends, 40 high with no note, the others 48.65
     #[test]
     fn advanced_rows_set_what_export_asks_for() {
         let on = screen(trimmed(), &[]);
