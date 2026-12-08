@@ -16,6 +16,9 @@ const FLOOR: f32 = 2048.0;
 const CAP: f32 = 4096.0;
 /// the most of a file read. an svg is text: one larger is refused unread
 const MOST: u64 = 64 << 20;
+/// the stack a drawing is drawn on. usvg and resvg go down a drawing's nesting by calling themselves, and the 1,023
+/// levels usvg allows overflowed 1 MB, the main thread's on windows, at 500 in a debug build, and fit in 4 MB (2026-12-07)
+const STACK: usize = 16 << 20;
 
 /// how a drawing's own size was found
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -38,11 +41,16 @@ pub fn is_svg(path: &str) -> bool {
     Path::new(path).extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("svg"))
 }
 
-/// reads a drawing through our own shared handle and draws it, into `spare` when it is the size this one needs.
+/// reads a drawing through our own shared handle and draws it, into `spare` when it is the size this one needs. it is
+/// drawn on a thread of its own, with the stack it needs, where a panic in resvg ends that thread and not the player
 pub fn decode_into(path: &str, spare: Vec<u8>) -> Result<Image, String> {
     let bytes = read(path, MOST)?;
-    std::panic::catch_unwind(|| draw(&bytes, spare))
-        .unwrap_or_else(|_| Err("resvg stopped on it".into()))
+    std::thread::Builder::new()
+        .name("svg".into())
+        .stack_size(STACK)
+        .spawn(move || draw(&bytes, spare))
+        .map_err(|e| e.to_string())
+        .and_then(|drawing| drawing.join().unwrap_or_else(|_| Err("resvg stopped on it".into())))
         .map_err(|e| format!("{path}: {e}"))
 }
 
@@ -220,6 +228,19 @@ mod tests {
             assert!(e.starts_with(&format!("{path}: ")), "{e}");
         }
         assert!(still::decode(&s.dir.join("no such file.svg").to_string_lossy()).is_err());
+    }
+
+    /// nesting as deep as usvg allows is drawn, from a thread with the 1 MB stack of windows' main thread, and deeper is
+    /// refused
+    #[test]
+    fn deep_nesting_is_drawn_or_refused_not_a_crash() {
+        let mut s = Scratch::new("svg-deep");
+        for (depth, drawn) in [(1023, true), (5000, false)] {
+            let text = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">{}<rect width="10" height="10"/>{}</svg>"#, "<g>".repeat(depth), "</g>".repeat(depth));
+            let path = file(&mut s, &format!("deep {depth}.svg"), &text);
+            let read = std::thread::Builder::new().stack_size(1 << 20).spawn(move || still::decode(&path).map(|image| image.width)).unwrap().join().unwrap();
+            assert_eq!(read.is_ok(), drawn, "{depth}: {read:?}");
+        }
     }
 
     /// a file larger than the most read is refused before it is read
