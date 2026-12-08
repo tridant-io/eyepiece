@@ -27,8 +27,8 @@ const WAIT: Duration = Duration::from_secs(5);
 /// (2026-12-08). a slower disk reads a file this size in seconds; larger files keep their plain card
 const COUNT_UP_TO: u64 = 1 << 30;
 
-/// how many makers of the browser's pictures there are. two made a folder's posters 1.7 to 1.9 times as fast as one
-/// and four made them no faster on 4K clips for twice the graphics memory (docs/development.md, 2026-12-08)
+/// how many makers of the browser's pictures there are. two made a folder's posters 1.5 to 1.8 times as fast as one;
+/// four were about 1.3 times as fast again on 4K clips, for twice the graphics memory (docs/development.md, 2026-12-08)
 const MAKERS: usize = 2;
 
 /// starts the makers, each a thread with a device of its own. they make nothing while `playing` is set. the first
@@ -630,8 +630,8 @@ mod tests {
 
     /// a card's poster of real clips with long groups, through the maker: the key frame nearest the middle, as the
     /// frame it is shown as, and its picture is that frame's. h.264 with a key frame every 8 (24 frames, the
-    /// poster's own 12: the key frame at 8, the earlier of two as near); hevc with open groups (72 frames, the poster's own 37: the key frame
-    /// at place 47, which is frame 48). then all the previews: the very frames, the middle one with them.
+    /// poster's own 12: the key frame at 8, the earlier of two as near); hevc with open groups (72 frames, the
+    /// poster's own 37: the key frame at place 47, which is frame 48). then all the previews: the very frames, the middle one with them.
     #[test]
     fn a_cards_poster_is_a_key_frame_of_a_clip_with_long_groups() {
         for (name, key, middle) in [("h264_320.mp4", 8, 12), ("hevc_open_320.mp4", 48, 37)] {

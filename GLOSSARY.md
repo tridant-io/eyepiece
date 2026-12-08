@@ -17,7 +17,7 @@ how the browser treats a network folder: it lists names, sizes and dates from th
 _Avoid_: read-only (that is about never writing), lazy mode, offline mode
 
 **poster**:
-the one still frame shown on a browser card before anything else exists for that file.
+the one still frame shown on a browser card before anything else exists for that file: a key frame near the clip's middle, or its middle frame.
 _Avoid_: thumbnail
 
 **hover previews**:
