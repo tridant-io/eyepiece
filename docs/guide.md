@@ -2,7 +2,7 @@
 
 everything eyepiece does, in detail. the [readme](../README.md) is the short version.
 
-up to date with eyepiece 0.3.19.
+up to date with eyepiece 0.3.20.
 
 ## installing
 
@@ -196,7 +196,7 @@ a folder's clips, played in name order in one tab. press **open folder** in the 
 **O** lays the browser over the tab and **esc** goes back. **esc** on a clip, with nothing else to close, lays it over the tab in the clip's folder, the clip selected.
 
 - **the sidebar** lists places, volumes and recent folders.
-- **columns** lead to the folder. its videos, sequences, images and sound files are **cards**: move the pointer across a video's or a sequence's to scrub its preview, with its frame number, and rest on a sound file's to hear it. an image has no frames, and its card does not scrub. a video with sound in it has a small speaker at the foot of its picture, once the picture is there. the count over them names each kind: "3 videos · 1 sequence · 12 images". a path deeper than fits scrolls: each step along it slides the columns there, and the scrollbar under them, dragged or under the wheel, goes back up the path. a click on a folder back up the path leaves the columns under the pointer, and a moment later they slide along to fill the room it left.
+- **columns** lead to the folder. its videos, sequences, images and sound files are **cards**: move the pointer across a video's or a sequence's to scrub its preview, with its frame number, and rest on a sound file's to hear it. an image has no frames, and its card does not scrub. a video's own picture, before the pointer has rested on its card, is a key frame near the middle of the clip: the frames it scrubs through are the very frames. a video with sound in it has a small speaker at the foot of its picture, once the picture is there. the count over them names each kind: "3 videos · 1 sequence · 12 images". a path deeper than fits scrolls: each step along it slides the columns there, and the scrollbar under them, dragged or under the wheel, goes back up the path. a click on a folder back up the path leaves the columns under the pointer, and a moment later they slide along to fill the room it left.
 - drag the edge of the sidebar, of a column or of the metadata column to resize it; a double click puts it back. cards are one size, 160 wide, whatever is selected: as many go across as fit, and a selection that moves the edges never resizes them. the cards give the room, down to 72 wide, and only a main area narrower than a card makes them narrower. while not all the columns fit, the cards have an edge of their own just inside their left: drag it right for narrower cards and more columns.
 - **the metadata column** shows the selected card's picture and its facts. click the picture of a video or a sound file to play it there from the start, with its sound and a thin line along its foot for how far along it is, and again to pause: it stops at its end, when another card is selected or when the browser goes, and while it plays no card is heard.
 - the keys act in one column or in the cards, as in finder's column view. what is selected there is lit; the folders on the way are dim.
