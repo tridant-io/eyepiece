@@ -41,7 +41,7 @@ pub struct Image {
 /// what a still's file says of its color
 #[derive(Clone, Debug, PartialEq)]
 pub enum Color {
-    /// not read from this kind of file: every kind but png, and a png that is decoded, not asked for its facts
+    /// not read: of a picture decoded and not asked for its facts, of an exr, and of a file that could not be followed
     Unread,
     /// read, and the file states none
     Unstated,
@@ -115,7 +115,7 @@ pub fn decode_into(path: &str, spare: Vec<u8>) -> Result<Image, String> {
 
 /// what a still's file says of its picture, with none of its pixels: `data` is empty. the decoder is asked to stop
 /// once it has read what the picture is, and where it does not say by then (tga, dpx) the picture is decoded and
-/// let go.
+/// let go. its color is read from the file apart (`stated`), as ffmpeg does not pass it on.
 pub fn facts(path: &str) -> Result<Image, String> {
     if svg::is_svg(path) {
         return svg::facts(path);
@@ -131,7 +131,7 @@ pub fn facts(path: &str) -> Result<Image, String> {
             said = ((*w.frame).format, (*w.frame).width, (*w.frame).height);
         }
         let (samples, has_alpha, bits) = stored(said.0).map_err(|e| format!("{path}: {e}"))?;
-        Ok(Image { width: said.1 as usize, height: said.2 as usize, samples, has_alpha, bits, data: Vec::new(), codec: format.name, rate: rate(&w, format), drawing: None, color: Color::Unread })
+        Ok(Image { width: said.1 as usize, height: said.2 as usize, samples, has_alpha, bits, data: Vec::new(), codec: format.name, rate: rate(&w, format), drawing: None, color: super::stated::color(path, format.name) })
     }
 }
 
@@ -458,8 +458,8 @@ mod tests {
         assert_eq!(made("bare.png", &|_| ()), Color::Unstated);
         assert_eq!(made("srgb.png", &|png| png.set_source_srgb(png::SrgbRenderingIntent::Perceptual)), Color::Stated("srgb".into()));
         assert_eq!(made("gamma.png", &|png| png.set_source_gamma(png::ScaledFloat::new(0.45455))), Color::Stated("gamma 0.45455".into()));
-        // a still of another kind is not read for it, nor a png decoded for its picture
-        assert_eq!((facts(&media("still.jpg")).unwrap().color, decode(&media("still_8bit.png")).unwrap().color), (Color::Unread, Color::Unread));
+        // a png decoded for its picture is not read for it
+        assert_eq!(decode(&media("still_8bit.png")).unwrap().color, Color::Unread);
     }
 
     /// a finished picture's memory of the right size is written over, every byte of it; any other size is let go.

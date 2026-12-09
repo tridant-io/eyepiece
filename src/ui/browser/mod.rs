@@ -2582,14 +2582,17 @@ fn fact(label: &'static str, value: String, tone: Tone) -> Row {
     Row { label, value, tone }
 }
 
-/// what the folder listing says of a file: its name, a sequence's frames, its size and when it was last written
+/// what the folder listing says of a file: its name, a sequence's frames, its size and when it was last written. the
+/// frames a sequence has no file for are named by their files' numbers, the first eight of them
 fn listed_facts(entry: &Entry) -> Vec<Row> {
     let mut rows = vec![fact("file", entry.name.clone(), Tone::Plain)];
-    if let Kind::Sequence { first, last, missing, .. } = &entry.kind {
+    if let Kind::Sequence { first, last, missing, pad } = &entry.kind {
         let total = last - first + 1;
+        let named: Vec<String> = missing.iter().take(8).map(|n| format!("{n:0pad$}", pad = *pad)).collect();
+        let more = if missing.len() > 8 { " and more" } else { "" };
         rows.push(match missing.len() as u64 {
             0 => fact("frames", total.to_string(), Tone::Plain),
-            n => fact("frames", format!("{} of {total} · {n} missing", total - n), Tone::Fault),
+            n => fact("frames", format!("{} of {total} · {n} missing: {}{more}", total - n, named.join(", ")), Tone::Fault),
         });
     }
     rows.extend(entry.size.map(|s| fact("size", short_size(s), Tone::Plain)));
@@ -2599,14 +2602,15 @@ fn listed_facts(entry: &Entry) -> Vec<Row> {
 
 /// a sequence's facts once its first file is read. its card stands for the whole sequence, so the first group is what
 /// the listing says of it, its size beside its name as a file's is, and the picture's facts say which file they were
-/// read from: the others may differ. not the reader's own row on the sequence, which is about the one file
+/// read from: the others may differ. not the reader's own rows on the sequence and its missing frames, which are about
+/// the one file and count frames from 0 where the listing names files
 fn sequence_facts(entry: &Entry, first: &Meta) -> Vec<Vec<Row>> {
     let mut listed = listed_facts(entry);
     if let Some(size) = listed.iter().position(|row| row.label == "size").map(|at| listed.remove(at)) {
         listed[0].value = format!("{} · {}", listed[0].value, size.value);
     }
     let from = fact("read from", format!("{} · the sequence's first file", browse::name_of(&entry.path)), Tone::Plain);
-    let picture = first.groups.iter().skip(1).flatten().filter(|row| row.label != "sequence").cloned();
+    let picture = first.groups.iter().skip(1).flatten().filter(|row| !["sequence", "missing"].contains(&row.label)).cloned();
     vec![listed, std::iter::once(from).chain(picture).collect()]
 }
 
@@ -2722,7 +2726,7 @@ mod tests {
         assert_eq!(spec(&clip), ("4.82 GB · 2023-11-14 22:13 utc".to_string(), false));
         let seq = Entry { name: "s.[0001-0240].exr".into(), path: "s.0001.exr".into(), kind: Kind::Sequence { first: 1, last: 240, missing: vec![7, 9], pad: 4 }, size: None, modified: None, created: None, added: None, away: false, link: false };
         assert_eq!(spec(&seq), ("238 of 240".to_string(), true));
-        assert_eq!(listed_facts(&seq)[1].value, "238 of 240 · 2 missing");
+        assert_eq!(listed_facts(&seq)[1].value, "238 of 240 · 2 missing: 0007, 0009");
         assert_eq!(holds(&[clip, seq]), "1 video · 1 sequence");
         // a sound file is a card of its own kind, counted apart from the videos
         let made = |name: &str, kind: Kind| Entry { name: name.into(), path: name.into(), kind, size: None, modified: None, created: None, added: None, away: false, link: false };
@@ -4279,12 +4283,13 @@ mod tests {
         assert_eq!((codec, depth), (some("exr"), some("16-bit float")));
         let [_, codec, ..] = read("logo.svg", "logo.svg");
         assert_eq!(codec, some("svg · a vector drawing"));
-        // the run: its name and its frames from the listing, its missing frame a fault, and no word of "this file"
+        // the sequence: its name and its frames from the listing, its missing frame a fault named as its file is, once,
+        // and no word of "this file"
         let [file, codec, _, depth, frames, from, missing, sequence] = read("s.[0001-0005].png", "s.0001.png");
         assert_eq!((codec, depth, sequence), (some("png"), some("8-bit"), None));
         assert!(file.is_some_and(|f| f.starts_with("s.[0001-0005].png · ")));
-        assert_eq!((frames, from), (some("! 4 of 5 · 1 missing"), some("s.0001.png · the sequence's first file")));
-        assert_eq!(missing, some("! 1 frame has no file: 2"));
+        assert_eq!((frames, from), (some("! 4 of 5 · 1 missing: 0003"), some("s.0001.png · the sequence's first file")));
+        assert_eq!(missing, None);
     }
 
     /// an image's card has no frames to scrub: the pointer on it reads nothing more of it, as it does on a video's

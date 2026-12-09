@@ -10,6 +10,7 @@ pub mod hap_source;
 pub mod meta;
 pub mod seq_source;
 pub mod source;
+pub mod stated;
 pub mod still;
 pub mod svg;
 pub mod timeline;

@@ -271,7 +271,7 @@ fn still_facts(path: &str) -> Result<Meta, String> {
         (still::Color::Stated(said), _) => row("color", format!("{said} · stated in file. shown as stored"), Tone::Plain),
         (still::Color::Unstated, _) => row("color", "none stated in file. shown as stored", Tone::Assumed),
         (_, Samples::F32) => row("color", "linear light. shown through the srgb curve", Tone::Assumed),
-        _ => row("color", "not read from this kind of file yet. shown as stored", Tone::Assumed),
+        _ => row("color", "could not be read from this file. shown as stored", Tone::Assumed),
     });
     Ok(Meta { groups: vec![place, picture] })
 }
@@ -1206,6 +1206,15 @@ mod tests {
         let heavy = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">{}</svg>"#, r#"<rect width="10" height="10" fill="red"/>"#.repeat(40));
         let m = Meta::read(&s.write("heavy.svg", heavy.as_bytes())).unwrap();
         assert!(get(&m, "size").0.ends_with("it states 10 × 10, by its width and height. drawn smaller than usual: it asks for more drawing than one picture may take"), "{}", get(&m, "size").0);
+    }
+
+    /// a still's color is what its file states, or that it states none; a float exr's is the assumption in use
+    #[test]
+    fn a_stills_color_is_what_its_file_states() {
+        assert_eq!(get(&read("still_10bit.dpx"), "color"), ("unspecified video transfer and colorimetry · stated in file. shown as stored", Tone::Plain));
+        assert_eq!(get(&read("still.jpg"), "color"), ("none stated in file. shown as stored", Tone::Assumed));
+        assert_eq!(get(&read("still_8bit.png"), "color"), ("none stated in file. shown as stored", Tone::Assumed));
+        assert_eq!(get(&read("still_half.exr"), "color"), ("linear light. shown through the srgb curve", Tone::Assumed));
     }
 
     #[test]
