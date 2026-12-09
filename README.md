@@ -6,14 +6,14 @@ a video player for video professionals: extremely fast, lightweight, and only wh
 
 <p><picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/tridant-star-turning-light.svg"><img src="assets/brand/tridant-star-turning.svg" alt="" width="18" height="18" align="absmiddle"></picture> a <a href="https://tridant.io">tridant</a> system</p>
 
-https://github.com/user-attachments/assets/10cdebf4-ee97-412a-bbe3-04f22cc3f85d
-
 ![eyepiece playing a milky way time-lapse, tabs above, controls below](docs/images/hero.png)
 
 - **opens at once, playing:** a 4K clip is on screen 269 ms (h.264) or 203 ms (hap q) after launch. medians of twelve launches on a 10-core Windows development machine, 2026-11-24.
 - **true frames and pixels:** a step is one frame of the file, and at 100% one video pixel is one display pixel.
 - **exact or labeled:** metadata comes from the file, and anything assumed is labeled.
 - **your media is read-only:** trims, exports and notes are new files beside it, never over one.
+
+https://github.com/user-attachments/assets/10cdebf4-ee97-412a-bbe3-04f22cc3f85d
 
 ## get it
 
