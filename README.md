@@ -4,7 +4,7 @@
 
 a video player for video professionals: extremely fast, lightweight, and only what you need.
 
-<p><picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/tridant-star-turning-light.svg"><img src="assets/brand/tridant-star-turning.svg" alt="" width="18" height="18"></picture> a <a href="https://tridant.io">tridant</a> system</p>
+<p><picture><source media="(prefers-color-scheme: dark)" srcset="assets/brand/tridant-star-turning-light.svg"><img src="assets/brand/tridant-star-turning.svg" alt="" width="18" height="18" align="absmiddle"></picture> a <a href="https://tridant.io">tridant</a> system</p>
 
 https://github.com/user-attachments/assets/10cdebf4-ee97-412a-bbe3-04f22cc3f85d
 
