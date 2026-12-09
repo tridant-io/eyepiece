@@ -23,7 +23,7 @@ pub enum Tone {
     Assumed,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Row {
     pub label: &'static str,
     pub value: String,
@@ -237,7 +237,7 @@ impl Meta {
 /// a still, or the numbered run it is a frame of: what its own file says, and what the folder's listing says of the run.
 fn still_facts(path: &str) -> Result<Meta, String> {
     let file = std::fs::metadata(path).map_err(|e| format!("{path}: {e}"))?;
-    let image = still::decode(path)?;
+    let image = still::facts(path)?;
     let place = place_rows(path, &file);
     if let Some(drawing) = image.drawing {
         return Ok(Meta { groups: vec![place, drawing_rows(&image, drawing)] });
@@ -248,7 +248,8 @@ fn still_facts(path: &str) -> Result<Meta, String> {
         if !run.missing.is_empty() {
             let first: Vec<String> = run.missing.iter().take(8).map(|f| f.to_string()).collect();
             let more = if run.missing.len() > 8 { " and more" } else { "" };
-            picture.push(row("missing", format!("{} frames have no file: {}{more}", run.missing.len(), first.join(", ")), Tone::Fault));
+            let have = if run.missing.len() == 1 { "frame has" } else { "frames have" };
+            picture.push(row("missing", format!("{} {have} no file: {}{more}", run.missing.len(), first.join(", ")), Tone::Fault));
         }
         picture.push(match image.rate {
             Some(rate) => row("frame rate", crate::media::clip::rate_said(rate), Tone::Plain),
@@ -266,8 +267,10 @@ fn still_facts(path: &str) -> Result<Meta, String> {
         Tone::Plain,
     ));
     picture.push(row("alpha", if image.has_alpha { "yes" } else { "none" }, Tone::Plain));
-    picture.push(match image.samples {
-        Samples::F32 => row("color", "linear light. shown through the srgb curve", Tone::Assumed),
+    picture.push(match (image.color, image.samples) {
+        (still::Color::Stated(said), _) => row("color", format!("{said} · stated in file. shown as stored"), Tone::Plain),
+        (still::Color::Unstated, _) => row("color", "none stated in file. shown as stored", Tone::Assumed),
+        (_, Samples::F32) => row("color", "linear light. shown through the srgb curve", Tone::Assumed),
         _ => row("color", "not read from this kind of file yet. shown as stored", Tone::Assumed),
     });
     Ok(Meta { groups: vec![place, picture] })

@@ -50,14 +50,14 @@ pub fn is_card(entry: &Entry) -> bool {
     matches!(entry.kind, Kind::Clip | Kind::Sequence { .. })
 }
 
-/// a file whose metadata can be read: a clip or a sound file that is not a still (stills and sequences have no reader
-/// yet)
-pub fn readable(entry: &Entry) -> bool {
+/// a card whose file plays in the metadata column's picture: a video or a sound file, not an image or a sequence
+pub fn plays(entry: &Entry) -> bool {
     entry.kind == Kind::Clip && !browse::is_still(&entry.name)
 }
 
-/// a file's metadata is read at once when it is on a local volume and its data is on the disk; on a network
-/// volume, or for a file that would have to be downloaded first, only when asked for (adr 0004)
+/// a card's metadata (a sequence's is read from its first file) is read at once when it is on a local volume and its
+/// data is on the disk; on a network volume, or for a file that would have to be downloaded first, only when asked
+/// for (adr 0004)
 pub fn reads_metadata(volume: Volume, entry: &Entry, asked: bool) -> bool {
     (volume != Volume::Network && !entry.away) || asked
 }
@@ -538,7 +538,7 @@ impl Nav {
 
     /// the file whose metadata is to be read now: the selected card, when it can be read and may be (adr 0004).
     pub fn metadata(&self, asked: &HashSet<PathBuf>) -> Option<PathBuf> {
-        let card = self.card().filter(|e| readable(e))?;
+        let card = self.card()?;
         reads_metadata(self.volume, card, asked.contains(&card.path)).then(|| card.path.clone())
     }
 }
@@ -799,7 +799,7 @@ mod tests {
         assert!(!makes_pictures(Volume::Local, &entry(dir, "notes.txt", Kind::Other), true) && !makes_pictures(Volume::Local, &entry(dir, "sub", Kind::Folder), true));
         // a sound file's card has its picture, its cover or its waveform, by the same rule
         let sound = entry(dir, "mix.wav", Kind::Clip);
-        assert!(is_card(&sound) && readable(&sound) && makes_pictures(Volume::Local, &sound, false) && !makes_pictures(Volume::Network, &sound, false));
+        assert!(is_card(&sound) && plays(&sound) && makes_pictures(Volume::Local, &sound, false) && !makes_pictures(Volume::Network, &sound, false));
         // what making them reads: one file for a clip, a file a preview for a sequence
         let long = entry(dir, "l.[0001-0240].exr", Kind::Sequence { first: 1, last: 240, missing: vec![], pad: 4 });
         assert_eq!((files_read(&here), files_read(&run), files_read(&long)), (1, 3, 24));
@@ -831,6 +831,13 @@ mod tests {
         assert_eq!(nav.metadata(&asked), None);
         asked.insert(share.join("a.mov"));
         assert_eq!(nav.metadata(&asked), Some(share.join("a.mov")));
+        // an image and a sequence wait to be asked as a video does
+        for name in ["s.png", "q.[0001-0003].exr"] {
+            nav.choose_card(share.join(name));
+            assert_eq!(nav.metadata(&asked), None, "{name}");
+            asked.insert(share.join(name));
+            assert_eq!(nav.metadata(&asked), Some(share.join(name)));
+        }
 
         // nor is a file whose data is not on the disk, wherever it is: reading it would download it
         let (mut nav, r) = tree();
@@ -844,14 +851,14 @@ mod tests {
         asked.insert(folder.join("cloud.mov"));
         assert_eq!(nav.metadata(&asked), Some(folder.join("cloud.mov")));
 
-        // a local folder reads the selected clip's at once; a still or a sequence has no reader yet
+        // a local folder reads the selected card's at once. an image and a sequence do not play in the column's picture
         let (mut nav, r) = tree();
         assert_eq!(nav.volume, Volume::Local);
         press(&mut nav, Key::Down);
         press(&mut nav, Key::Down);
         assert_eq!(nav.metadata(&HashSet::new()), Some(r.join("a.mov")));
-        assert!(!readable(&entry(&r, "s.png", Kind::Clip)));
-        assert!(!readable(&entry(&r, "q.[0001-0003].exr", Kind::Sequence { first: 1, last: 3, missing: vec![], pad: 4 })));
+        assert!(plays(&entry(&r, "a.mov", Kind::Clip)) && !plays(&entry(&r, "s.png", Kind::Clip)));
+        assert!(!plays(&entry(&r, "q.[0001-0003].exr", Kind::Sequence { first: 1, last: 3, missing: vec![], pad: 4 })));
     }
 
     #[test]

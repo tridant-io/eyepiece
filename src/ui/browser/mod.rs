@@ -2026,14 +2026,13 @@ impl State {
         rule(&painter, rect.left(), rect);
         let Some(card) = self.nav.card() else { return };
         let (left, width) = (rect.left() + 1.0 + 14.0, rect.width() - 1.0 - 28.0);
-        let readable = nav::readable(card);
-        let reads = readable && nav::reads_metadata(self.nav.volume, card, self.asked.contains(&card.path));
+        let reads = nav::reads_metadata(self.nav.volume, card, self.asked.contains(&card.path));
         // at the foot: open, and then on a network volume read metadata until it is read
         // (fig. 29), or for a local file that is on the disk reveal (fig. 28). explorer would read a network folder
         // to show it, so a file there is not revealed
         let foot = rect.bottom() - 12.0 - 25.0;
         let mut x = left;
-        let third = match (readable && !reads, self.nav.volume != Volume::Network && !card.away) {
+        let third = match (!reads, self.nav.volume != Volume::Network && !card.away) {
             (true, _) => Some(("read metadata", Click::Read(card.path.clone()))),
             (false, true) => Some(("reveal", Click::Reveal(card.path.clone()))),
             (false, false) => None,
@@ -2058,8 +2057,8 @@ impl State {
         let top = rect.top() + 12.0 - self.meta_scroll;
         let picture = Rect::from_min_size(Pos2::new(left, top), Vec2::new(width, (width * 9.0 / 16.0).round()));
         // a video or a sound file plays in its picture (the owner's ask, 2026-12-07): on a network volume the click on
-        // it is the asking (adr 0004). stills and sequences do not, nor a file that would have to be downloaded first
-        let plays = readable && !card.away;
+        // it is the asking (adr 0004). images and sequences do not, nor a file that would have to be downloaded first
+        let plays = nav::plays(card) && !card.away;
         self.mini_on = plays.then(|| card.path.clone());
         let mini = self.mini.as_ref().filter(|mini| mini.path == card.path);
         if let Some(((w, h), pixels)) = self.mini_pixels.take() {
@@ -2098,10 +2097,13 @@ impl State {
         }
         let listed;
         let groups: &[Vec<Row>] = match self.read.get(&card.path).filter(|_| reads) {
+            Some(Ok(meta)) if matches!(card.kind, Kind::Sequence { .. }) => {
+                listed = sequence_facts(card, meta);
+                &listed
+            }
             Some(Ok(meta)) => &meta.groups,
             read => {
                 let rest = match read {
-                    _ if !readable => fact("everything else", "not read for stills and sequences yet.".to_string(), Tone::Assumed),
                     _ if !reads && card.away => fact("everything else", "not read: the file is not on this disk, and reading it downloads it.".to_string(), Tone::Assumed),
                     _ if !reads => fact("everything else", "not read. opening the file reads it.".to_string(), Tone::Assumed),
                     // not amber: a file locked or out of reach is no fault of the file's
@@ -2142,7 +2144,7 @@ impl State {
                     rows.push((reveal, "", Click::Reveal(file.clone()), None));
                 }
                 rows.push(("copy path", "", Click::Copy(file.clone()), None));
-                if nav::readable(entry) && !nav::reads_metadata(self.nav.volume, entry, self.asked.contains(file)) {
+                if is_card(entry) && !nav::reads_metadata(self.nav.volume, entry, self.asked.contains(file)) {
                     rows.push(("read metadata", "", Click::Read(file.clone()), None));
                 }
                 // after a rule: what export takes of what is picked, or of this one. its words say how many (`said`)
@@ -2593,6 +2595,19 @@ fn listed_facts(entry: &Entry) -> Vec<Row> {
     rows.extend(entry.size.map(|s| fact("size", short_size(s), Tone::Plain)));
     rows.extend(entry.modified.map(|t| fact("modified", when(t), Tone::Plain)));
     rows
+}
+
+/// a sequence's facts once its first file is read. its card stands for the whole sequence, so the first group is what
+/// the listing says of it, its size beside its name as a file's is, and the picture's facts say which file they were
+/// read from: the others may differ. not the reader's own row on the sequence, which is about the one file
+fn sequence_facts(entry: &Entry, first: &Meta) -> Vec<Vec<Row>> {
+    let mut listed = listed_facts(entry);
+    if let Some(size) = listed.iter().position(|row| row.label == "size").map(|at| listed.remove(at)) {
+        listed[0].value = format!("{} · {}", listed[0].value, size.value);
+    }
+    let from = fact("read from", format!("{} · the sequence's first file", browse::name_of(&entry.path)), Tone::Plain);
+    let picture = first.groups.iter().skip(1).flatten().filter(|row| row.label != "sequence").cloned();
+    vec![listed, std::iter::once(from).chain(picture).collect()]
 }
 
 /// the metadata column's facts, each label beside its value, with a rule between groups. a value's first part is
@@ -4222,6 +4237,54 @@ mod tests {
         assert_eq!(lines, [Rect::from_min_max(Pos2::new(rect.left(), rect.bottom() - PLAYED), Pos2::new(rect.left() + 0.5 * rect.width(), rect.bottom()))]);
         real.browser.away();
         assert!(real.browser.mini_on().is_none() && !real.browser.take_mini_click());
+    }
+
+    /// the metadata column reads an image, a drawing and a sequence as it reads a video: what the file says of its
+    /// picture under what the listing says of it. a sequence's card stands for the run, so the listing's facts are the
+    /// run's, and its picture's facts say which file they were read from. none of them plays in the picture
+    #[cfg(windows)]
+    #[test]
+    fn the_metadata_column_reads_an_image_a_drawing_and_a_sequence() {
+        let mut made = Scratch(Vec::new());
+        let top = made.folder(std::env::temp_dir().join(format!("eyepiece-still-meta-{}", std::process::id())));
+        let media = |name: &str| format!("{}/tests/media/{name}", env!("CARGO_MANIFEST_DIR"));
+        for (from, to) in [("still_8bit.png", "plate.png"), ("still_half.exr", "plate.exr"), ("seq.0001.png", "s.0001.png"), ("seq.0002.png", "s.0002.png"), ("seq.0004.png", "s.0004.png"), ("seq.0005.png", "s.0005.png")] {
+            std::fs::copy(media(from), top.join(to)).unwrap();
+            made.0.push((top.join(to), false));
+        }
+        std::fs::write(top.join("logo.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="8" height="4" fill="red"/></svg>"#).unwrap();
+        made.0.push((top.join("logo.svg"), false));
+        let mut real = Real::new(&top, None);
+        let mut read = |card: &str, file: &str| {
+            real.press(card, false, false);
+            let path = top.join(file);
+            for _ in 0..2000 {
+                if real.browser.state().read.contains_key(&path) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+                real.pass(Vec::new());
+            }
+            let out = real.pass(Vec::new());
+            assert!(real.browser.mini_on().is_none(), "{card} plays in the picture");
+            assert!(drawn(&out, "everything else").is_empty(), "{card} is not read");
+            let said = |label: &str| drawn(&out, label).first().and_then(|(at, _)| out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t) } else { None }).find(|t| t.pos.y == at.y && t.pos.x > at.x).map(|t| t.galley.text().to_string()));
+            ["file", "codec", "size", "bit depth", "frames", "read from", "missing", "sequence"].map(said)
+        };
+        let some = |words: &str| Some(words.to_string());
+        let [file, codec, size, depth, frames, ..] = read("plate.png", "plate.png");
+        assert_eq!((codec, depth, frames), (some("png"), some("8-bit"), None));
+        assert!(file.is_some_and(|f| f.starts_with("plate.png · ")) && size.is_some());
+        let [_, codec, _, depth, ..] = read("plate.exr", "plate.exr");
+        assert_eq!((codec, depth), (some("exr"), some("16-bit float")));
+        let [_, codec, ..] = read("logo.svg", "logo.svg");
+        assert_eq!(codec, some("svg · a vector drawing"));
+        // the run: its name and its frames from the listing, its missing frame a fault, and no word of "this file"
+        let [file, codec, _, depth, frames, from, missing, sequence] = read("s.[0001-0005].png", "s.0001.png");
+        assert_eq!((codec, depth, sequence), (some("png"), some("8-bit"), None));
+        assert!(file.is_some_and(|f| f.starts_with("s.[0001-0005].png · ")));
+        assert_eq!((frames, from), (some("! 4 of 5 · 1 missing"), some("s.0001.png · the sequence's first file")));
+        assert_eq!(missing, some("! 1 frame has no file: 2"));
     }
 
     /// an image's card has no frames to scrub: the pointer on it reads nothing more of it, as it does on a video's

@@ -230,7 +230,8 @@ known gaps:
 
 ### the metadata panel
 
-- the metadata panel reads timecode through ffmpeg (the design wants our own read of the track), says "not read for this codec yet" for alpha in h.264, hevc and vp9 and for vp9's bit depth, and for stills gives no color facts yet.
+- the metadata panel reads timecode through ffmpeg (the design wants our own read of the track), says "not read for this codec yet" for alpha in h.264, hevc and vp9 and for vp9's bit depth. of stills, only a png has its color read: what its chunks state (cicp, an icc profile, srgb or a gamma, the first of those it has), or that it states none; the other kinds say their color is not read yet, and none of it is applied.
+- **a still's facts are read without its pixels** (`still::facts`, 2026-12-08), for the panel and for the browser's metadata column, which before then read no image, drawing or sequence at all. a png's come from its chunks before the picture, read by the png crate; a jpeg's, a tiff's and an exr's from ffmpeg's decoder told to skip the frame; a tga and a dpx are still decoded, and the picture let go; an svg is read and measured, not drawn. the read alone, on the dev machine, medians of five, against the decode into rgba that it replaced (three runs), with the test program's peak memory: an 8K png under 1 ms and 9 MB (776 ms, 292 MB); an 8K jpeg 4 ms and 19 MB (452 ms, 203 MB); an 8K 16-bit tiff 32 ms and 80 MB (941 ms, 523 MB); an 8K half float exr 57 ms and 129 MB (380 ms, 850 MB); a 4K half float exr 15 ms and 40 MB (98 ms, 226 MB); a 4K 10-bit dpx 63 ms and 89 MB (113 ms, 152 MB). the files were made by ffmpeg from its test pattern with noise, and were in the system's file cache; all but the png are still read whole from the disk.
 
 ### screenshots and markup
 

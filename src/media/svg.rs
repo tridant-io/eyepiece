@@ -72,6 +72,12 @@ pub fn open(path: &str) -> Result<(Image, Vector), String> {
     read_and_draw(path, Vec::new())
 }
 
+/// what a drawing says of itself and the size it would be drawn at, with nothing drawn: `data` is empty.
+pub fn facts(path: &str) -> Result<Image, String> {
+    let bytes = read(path, MOST)?;
+    own_stack(move || parse(&bytes).map(|(image, _)| image)).map_err(|e| format!("{path}: {e}"))
+}
+
 /// drawn on a thread of its own, with the stack it needs, where a panic in resvg ends that thread and not the player
 fn read_and_draw(path: &str, spare: Vec<u8>) -> Result<(Image, Vector), String> {
     let bytes = read(path, MOST)?;
@@ -129,6 +135,26 @@ fn fonts() -> &'static usvg::FontdbResolver {
 }
 
 fn draw(bytes: &[u8], spare: Vec<u8>) -> Result<(Image, Vector), String> {
+    let (mut image, vector) = parse(bytes)?;
+    let (width, height) = (image.width as u32, image.height as u32);
+    let len = width as usize * height as usize * 4;
+    // cleared: resvg draws over what is there
+    let data = if spare.len() == len {
+        let mut spare = spare;
+        spare.fill(0);
+        spare
+    } else {
+        vec![0; len]
+    };
+    let mut pixmap = tiny_skia::IntSize::from_wh(width, height).and_then(|size| tiny_skia::Pixmap::from_vec(data, size)).ok_or("no picture of its size")?;
+    resvg::render(&vector.tree, tiny_skia::Transform::from_scale(vector.base.0, vector.base.1), &mut pixmap.as_mut());
+    // straight alpha, as a png's
+    image.data = pixmap.take_demultiplied();
+    Ok((image, vector))
+}
+
+/// a drawing read and measured: what its picture will be, with no pixels yet, and the drawing to draw it from
+fn parse(bytes: &[u8]) -> Result<(Image, Vector), String> {
     // utf-8 text only, read here: usvg's own read would inflate a gzipped file, with no limit
     let text = std::str::from_utf8(bytes).map_err(|_| "not an svg: not utf-8 text".to_string())?;
     // a doctype's entities are allowed, as illustrator writes them. roxmltree bounds their expansion and reads no
@@ -158,20 +184,7 @@ fn draw(bytes: &[u8], spare: Vec<u8>) -> Result<(Image, Vector), String> {
     }
     let size = (tree.size().width(), tree.size().height());
     let ((width, height), reduced) = drawn_size(size, &cost(&tree))?;
-    let len = width as usize * height as usize * 4;
-    // cleared: resvg draws over what is there
-    let data = if spare.len() == len {
-        let mut spare = spare;
-        spare.fill(0);
-        spare
-    } else {
-        vec![0; len]
-    };
-    let mut pixmap = tiny_skia::IntSize::from_wh(width, height).and_then(|size| tiny_skia::Pixmap::from_vec(data, size)).ok_or("no picture of its size")?;
-    resvg::render(&tree, tiny_skia::Transform::from_scale(width as f32 / size.0, height as f32 / size.1), &mut pixmap.as_mut());
-    // straight alpha, as a png's
-    let data = pixmap.take_demultiplied();
-    let image = Image { width: width as usize, height: height as usize, samples: Samples::U8, has_alpha: true, bits: 8, data, codec: "svg", rate: None, drawing: Some(Drawing { size, from, reduced }) };
+    let image = Image { width: width as usize, height: height as usize, samples: Samples::U8, has_alpha: true, bits: 8, data: Vec::new(), codec: "svg", rate: None, drawing: Some(Drawing { size, from, reduced }), color: super::still::Color::Unread };
     Ok((image, Vector { tree, base: (width as f32 / size.0, height as f32 / size.1) }))
 }
 
