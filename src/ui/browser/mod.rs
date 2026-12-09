@@ -2743,7 +2743,7 @@ mod tests {
         for bytes in [999, 86_000_000, 999_000_000_000_000] {
             let line = spec(&Entry { name: "a.mov".into(), path: "a.mov".into(), kind: Kind::Clip, size: Some(bytes), modified: Some(at), created: None, added: None, away: false, link: false }).0;
             let mut wide = 0.0;
-            let _ = ctx.run_ui(egui::RawInput::default(), |ui| wide = ui.painter().layout_no_wrap(line.clone(), font(MONO, 10.5), DIM).size().x);
+            ctx.run_ui(egui::RawInput::default(), |ui| wide = ui.painter().layout_no_wrap(line.clone(), font(MONO, 10.5), DIM).size().x).textures_delta.clear();
             assert!(wide <= CARD, "{line} is {wide} wide");
         }
         let seq = Entry { name: "s.[0001-0240].exr".into(), path: "s.0001.exr".into(), kind: Kind::Sequence { first: 1, last: 240, missing: vec![7, 9], pad: 4 }, size: None, modified: None, created: None, added: None, away: false, link: false };
