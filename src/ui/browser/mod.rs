@@ -2842,10 +2842,8 @@ mod tests {
 
     /// a folder tree under the temp folder that removes what it made one item at a time, the files first, never
     /// recursively
-    #[cfg(windows)]
     struct Scratch(Vec<(PathBuf, bool)>);
 
-    #[cfg(windows)]
     impl Scratch {
         fn folder(&mut self, path: PathBuf) -> PathBuf {
             std::fs::create_dir(&path).unwrap();
@@ -2859,7 +2857,6 @@ mod tests {
         }
     }
 
-    #[cfg(windows)]
     impl Drop for Scratch {
         fn drop(&mut self) {
             for (path, folder) in self.0.iter().rev() {
@@ -4107,14 +4104,12 @@ mod tests {
     }
 
     /// a browser on folders that are on the disk, which it lists itself: drawn 60 times a second in fig. 28's window
-    #[cfg(windows)]
     struct Real {
         browser: Browser,
         ctx: egui::Context,
         time: f64,
     }
 
-    #[cfg(windows)]
     impl Real {
         const AREA: Rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(1240.0, 700.0));
 
@@ -4246,7 +4241,6 @@ mod tests {
     /// the metadata column reads an image, a drawing and a sequence as it reads a video: what the file says of its
     /// picture under what the listing says of it. a sequence's card stands for the run, so the listing's facts are the
     /// run's, and its picture's facts say which file they were read from. none of them plays in the picture
-    #[cfg(windows)]
     #[test]
     fn the_metadata_column_reads_an_image_a_drawing_and_a_sequence() {
         let mut made = Scratch(Vec::new());
