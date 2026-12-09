@@ -689,8 +689,9 @@ fn bit_rates(picture: u64, file: u64, seconds: f64) -> String {
     if picture == file { picture } else { format!("picture {picture} · file {file}") }
 }
 
-/// a file size in decimal units to three figures, and in bytes.
-fn size(bytes: u64) -> String {
+/// a file size in decimal units to three figures: "4.82 GB", "512 B". no count of bytes beside it (the owner,
+/// 2026-12-08).
+pub fn size(bytes: u64) -> String {
     let mut v = bytes as f64;
     let mut unit = 0;
     while v >= 1000.0 && unit < 4 {
@@ -698,10 +699,10 @@ fn size(bytes: u64) -> String {
         unit += 1;
     }
     if unit == 0 {
-        return format!("{bytes} bytes");
+        return format!("{bytes} B");
     }
     let places = if v < 10.0 { 2 } else if v < 100.0 { 1 } else { 0 };
-    format!("{v:.places$} {} · {} bytes", ["", "KB", "MB", "GB", "TB"][unit], grouped(bytes))
+    format!("{v:.places$} {}", ["", "KB", "MB", "GB", "TB"][unit])
 }
 
 /// seconds since 1970 as a utc date and time. the os's time zone is not read: that needs a system call per os.
@@ -1053,7 +1054,7 @@ mod tests {
         let mut s = Scratch::new("sound-meta");
         let plain = s.write("mix.wav", &wav(48_000, 2, 16, 48_000, None));
         let m = Meta::read_known(&plain).unwrap();
-        assert_eq!(get(&m, "file"), ("mix.wav · 192 KB · 192,044 bytes", Tone::Plain));
+        assert_eq!(get(&m, "file"), ("mix.wav · 192 KB", Tone::Plain));
         assert_eq!(get(&m, "container"), ("wav · .wav", Tone::Plain));
         assert_eq!(get(&m, "codec"), ("pcm · 16-bit signed", Tone::Plain));
         assert_eq!(get(&m, "sample rate"), ("48,000 Hz", Tone::Plain));
@@ -1224,9 +1225,9 @@ mod tests {
         assert_eq!(utc(1_700_000_000), "2023-11-14 22:13:20 utc");
         assert_eq!(grouped(2_412_345_678), "2,412,345,678");
         assert_eq!(grouped(999), "999");
-        assert_eq!(size(2_412_345_678), "2.41 GB · 2,412,345,678 bytes");
-        assert_eq!(size(33_895), "33.9 KB · 33,895 bytes");
-        assert_eq!(size(512), "512 bytes");
+        assert_eq!(size(2_412_345_678), "2.41 GB");
+        assert_eq!(size(33_895), "33.9 KB");
+        assert_eq!(size(512), "512 B");
         assert_eq!(decimal(44.1, 3), "44.1");
         assert_eq!(decimal(30.0, 3), "30");
     }

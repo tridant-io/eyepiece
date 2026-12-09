@@ -1151,7 +1151,7 @@ if ($more.Count -eq 0) {
     Drag-On ($value[0] + 1) $value[1] ($value[0] + 240) $value[1]
     Send-Key 0x43 1 4; Start-Sleep -Milliseconds 400
     $copied = Get-Clipboard -Raw
-    Confirm-That 'a drag along a value of the metadata panel selects it, and control + C copies the text' ($copied -match '^hapq_64\.mov . [\d.]+ \w+ . [\d,]+ bytes$') "the clipboard holds '$copied'"
+    Confirm-That 'a drag along a value of the metadata panel selects it, and control + C copies the text' ($copied -match '^hapq_64\.mov . [\d.]+ \w+$') "the clipboard holds '$copied'"
     Send-Key 0x1B; Send-Key 0x43 1 4; Start-Sleep -Milliseconds 600
     Confirm-That 'escape lets go of the text, and control + C copies the frame again' ([System.Windows.Forms.Clipboard]::ContainsImage()) 'the clipboard holds no picture'
     Stop-Player

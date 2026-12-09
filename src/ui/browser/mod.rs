@@ -73,6 +73,9 @@ const NOTCH: f32 = 3.0 * ROW;
 const SLIDE: f64 = 0.18;
 /// how long the selection rests on a card before its file is read, in seconds
 const REST: f64 = 0.15;
+/// a read for the metadata column says it is under way only once it has taken this long: a quicker one shows nothing
+/// on its way, so no word comes and goes as the selection moves
+const SLOW: f64 = 0.5;
 /// seconds the pointer rests on a sound file's card before it is heard: longer than a picture's, so a pointer crossing
 /// the cards plays nothing
 const HEAR_REST: f64 = 0.4;
@@ -392,6 +395,10 @@ struct State {
     previews: HashSet<PathBuf>,
     /// the unread file the selection is on, and since when
     resting: Option<(PathBuf, f64)>,
+    /// the file being read for the metadata column, and since when
+    reading: Option<(PathBuf, f64)>,
+    /// a file whose facts are shown and are to be read again (f5): they stay up until the new ones are in
+    again: Option<PathBuf>,
     /// the maker of the cards' pictures, and what it was last asked for
     pictures: Option<Pictures>,
     wanted: Vec<Want>,
@@ -701,6 +708,8 @@ impl State {
             asked: HashSet::new(),
             previews: HashSet::new(),
             resting: None,
+            reading: None,
+            again: None,
             pictures,
             wanted: Vec::new(),
             cards: HashMap::new(),
@@ -1191,10 +1200,12 @@ impl State {
                 (self.sort, self.dropdown) = (sort, None);
                 self.resort();
             }
-            // what was read of the files is read again as well: a render may have written over one
+            // what was read of the files is read again as well: a render may have written over one. the facts on
+            // screen stay until the new ones are in
             Click::Refresh => {
                 self.reread();
-                self.read.clear();
+                self.again = self.nav.metadata(&self.asked).filter(|file| self.read.contains_key(file));
+                self.read.retain(|file, _| self.again.as_ref() == Some(file));
             }
         }
         self.nav.visit(false);
@@ -1603,11 +1614,13 @@ impl State {
         self.metas.keep_only(|f| Some(f) == file.as_deref());
         // a selection only passing over a card (an arrow held down) reads nothing: the read starts where it rests.
         // a file asked for by name is read at once
-        let file = file.filter(|f| !self.read.contains_key(f) && !self.metas.waiting(f))?;
-        let wait = if self.asked.contains(&file) { 0.0 } else { rest(&mut self.resting, &file, now, REST) };
+        self.again = self.again.take().filter(|f| file.as_ref() == Some(f));
+        let file = file.filter(|f| (!self.read.contains_key(f) || self.again.as_ref() == Some(f)) && !self.metas.waiting(f))?;
+        let wait = if self.asked.contains(&file) || self.again.is_some() { 0.0 } else { rest(&mut self.resting, &file, now, REST) };
         if wait > 0.0 {
             return Some(wait);
         }
+        (self.reading, self.again) = (Some((file.clone(), now)), None);
         self.metas.ask(file, read_meta);
         None
     }
@@ -2095,29 +2108,31 @@ impl State {
                 icons::draw_sized(&painter, mark.center(), 16.0, if playing { Icon::Pause } else { Icon::Play }, BADGE);
             }
         }
-        let listed;
-        let groups: &[Vec<Row>] = match self.read.get(&card.path).filter(|_| reads) {
-            Some(Ok(meta)) if matches!(card.kind, Kind::Sequence { .. }) => {
-                listed = sequence_facts(card, meta);
-                &listed
-            }
-            Some(Ok(meta)) => &meta.groups,
+        let now = ui.input(|i| i.time);
+        let waited = self.reading.as_ref().filter(|(on, _)| on == &card.path).map(|(_, since)| now - since);
+        let groups = match self.read.get(&card.path).filter(|_| reads) {
+            Some(Ok(meta)) => read_facts(card, meta),
             read => {
                 let rest = match read {
-                    _ if !reads && card.away => fact("everything else", "not read: the file is not on this disk, and reading it downloads it.".to_string(), Tone::Assumed),
-                    _ if !reads => fact("everything else", "not read. opening the file reads it.".to_string(), Tone::Assumed),
+                    _ if !reads && card.away => Some(fact("everything else", "not read: the file is not on this disk, and reading it downloads it.".to_string(), Tone::Assumed)),
+                    _ if !reads => Some(fact("everything else", "not read. opening the file reads it.".to_string(), Tone::Assumed)),
                     // not amber: a file locked or out of reach is no fault of the file's
                     Some(Err(why)) => {
                         let why = why.strip_prefix(&format!("{}: ", card.path.to_string_lossy())).unwrap_or(why);
-                        fact("everything else", format!("could not be read: {}", why.to_lowercase()), Tone::Assumed)
+                        Some(fact("everything else", format!("could not be read: {}", why.to_lowercase()), Tone::Assumed))
                     }
-                    _ => fact("everything else", "reading…".to_string(), Tone::Assumed),
+                    _ if waited.is_some_and(|waited| waited >= SLOW) => Some(fact("everything else", "reading…".to_string(), Tone::Assumed)),
+                    _ => {
+                        if let Some(waited) = waited {
+                            ui.ctx().request_repaint_after(Duration::from_secs_f64(SLOW - waited));
+                        }
+                        None
+                    }
                 };
-                listed = vec![listed_facts(card), vec![rest]];
-                &listed
+                std::iter::once(listed_facts(card)).chain(rest.map(|row| vec![row])).collect()
             }
         };
-        let bottom = rows(&painter, left, picture.bottom() + 10.0, width, groups);
+        let bottom = rows(&painter, left, picture.bottom() + 10.0, width, &groups);
         self.meta_height = bottom - top + 12.0;
     }
 
@@ -2460,8 +2475,9 @@ fn draw_card(painter: &Painter, area: Rect, thumb: f32, entry: &Entry, outline: 
     text(painter, area.left(), picture.bottom() + 6.0 + NAME + 6.0 + SPEC / 2.0, &spec, font(MONO, 10.5), if fault { AMBER } else { DIM }, area.width());
 }
 
-/// what a card says under its name, from the listing: for a sequence how many of its frames are there, then the
-/// size and when it was last written. true when frames are missing, which is a fault in the file.
+/// what a card says under its name, from the listing: its size and when it was last written, and for a sequence how
+/// many of its frames are there and its size, with no date, which would not fit beside them (it is in the metadata
+/// column). true when frames are missing, which is a fault in the file.
 fn spec(entry: &Entry) -> (String, bool) {
     let mut parts = Vec::new();
     let mut fault = false;
@@ -2471,7 +2487,7 @@ fn spec(entry: &Entry) -> (String, bool) {
         parts.push(if fault { format!("{} of {total}", total - missing.len() as u64) } else { format!("{total} frames") });
     }
     parts.extend(entry.size.map(short_size));
-    parts.extend(entry.modified.map(when));
+    parts.extend(entry.modified.filter(|_| !matches!(entry.kind, Kind::Sequence { .. })).map(|t| when(t, true)));
     (parts.join(" · "), fault)
 }
 
@@ -2596,22 +2612,25 @@ fn listed_facts(entry: &Entry) -> Vec<Row> {
         });
     }
     rows.extend(entry.size.map(|s| fact("size", short_size(s), Tone::Plain)));
-    rows.extend(entry.modified.map(|t| fact("modified", when(t), Tone::Plain)));
+    rows.extend(entry.modified.map(|t| fact("modified", when(t, false), Tone::Plain)));
     rows
 }
 
-/// a sequence's facts once its first file is read. its card stands for the whole sequence, so the first group is what
-/// the listing says of it, its size beside its name as a file's is, and the picture's facts say which file they were
-/// read from: the others may differ. not the reader's own rows on the sequence and its missing frames, which are about
-/// the one file and count frames from 0 where the listing names files
-fn sequence_facts(entry: &Entry, first: &Meta) -> Vec<Vec<Row>> {
-    let mut listed = listed_facts(entry);
-    if let Some(size) = listed.iter().position(|row| row.label == "size").map(|at| listed.remove(at)) {
-        listed[0].value = format!("{} · {}", listed[0].value, size.value);
+/// the metadata column's facts once the file is read. the listing's own come first and stand exactly as they did
+/// before the read (the owner, 2026-12-08: nothing in the column shifts or flashes as a file loads): of the file's
+/// place the read adds only what the listing does not say, its container, and its own groups go under them. a
+/// sequence's card stands for the whole sequence, so its picture's facts say which file they were read from, and the
+/// reader's own rows on the sequence and its missing frames, which are about that one file, are left out
+fn read_facts(entry: &Entry, read: &Meta) -> Vec<Vec<Row>> {
+    let sequence = matches!(entry.kind, Kind::Sequence { .. });
+    let mut groups = read.groups.iter();
+    let place = groups.next().into_iter().flatten().filter(|row| !["file", "modified", "path"].contains(&row.label)).cloned();
+    let listed = listed_facts(entry).into_iter().chain(place).collect();
+    let mut rest: Vec<Vec<Row>> = groups.map(|group| group.iter().filter(|row| !sequence || !["sequence", "missing"].contains(&row.label)).cloned().collect()).collect();
+    if let Some(picture) = rest.first_mut().filter(|_| sequence) {
+        picture.insert(0, fact("read from", browse::name_of(&entry.path), Tone::Plain));
     }
-    let from = fact("read from", format!("{} · the sequence's first file", browse::name_of(&entry.path)), Tone::Plain);
-    let picture = first.groups.iter().skip(1).flatten().filter(|row| !["sequence", "missing"].contains(&row.label)).cloned();
-    vec![listed, std::iter::once(from).chain(picture).collect()]
+    std::iter::once(listed).chain(rest).collect()
 }
 
 /// the metadata column's facts, each label beside its value, with a rule between groups. a value's first part is
@@ -2654,22 +2673,12 @@ fn rows(painter: &Painter, left: f32, mut y: f32, width: f32, groups: &[Vec<Row>
 }
 
 /// a size to three figures in decimal units, as a card gives it: "4.82 GB"
-pub(super) fn short_size(bytes: u64) -> String {
-    if bytes < 1000 {
-        return format!("{bytes} bytes");
-    }
-    let (mut v, mut unit) = (bytes as f64, 0);
-    while v >= 1000.0 && unit < 4 {
-        v /= 1000.0;
-        unit += 1;
-    }
-    let places = if v < 10.0 { 2 } else if v < 100.0 { 1 } else { 0 };
-    format!("{v:.places$} {}", ["", "KB", "MB", "GB", "TB"][unit])
-}
+pub(super) use crate::media::meta::size as short_size;
 
 /// a time from the listing to the minute, in utc: the time zone is not read (as in media/meta.rs, whose own date
-/// formatter is private to it).
-fn when(t: SystemTime) -> String {
+/// formatter is private to it). `short`, as a card has it, is the year's last two figures and no "utc", so the hour
+/// shows in a card's width beside the size (the owner, 2026-12-08): "26-12-09 01:55".
+fn when(t: SystemTime, short: bool) -> String {
     let secs = t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
     let (days, rest) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
     // days to a civil date (howard hinnant's algorithm), with years starting in march so leap days fall last
@@ -2681,6 +2690,9 @@ fn when(t: SystemTime) -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + (month <= 2) as i64;
+    if short {
+        return format!("{:02}-{month:02}-{day:02} {:02}:{:02}", year.rem_euclid(100), rest / 3600, rest / 60 % 60);
+    }
     format!("{year}-{month:02}-{day:02} {:02}:{:02} utc", rest / 3600, rest / 60 % 60)
 }
 
@@ -2719,13 +2731,26 @@ mod tests {
     #[test]
     fn a_card_says_what_the_listing_says() {
         let at = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
-        assert_eq!(when(at), "2023-11-14 22:13 utc");
-        assert_eq!(when(UNIX_EPOCH + Duration::from_secs(951_782_400)), "2000-02-29 00:00 utc");
-        assert_eq!((short_size(4_820_000_000), short_size(86_000_000), short_size(512)), ("4.82 GB".into(), "86.0 MB".into(), "512 bytes".into()));
+        assert_eq!((when(at, false), when(at, true)), ("2023-11-14 22:13 utc".to_string(), "23-11-14 22:13".to_string()));
+        assert_eq!(when(UNIX_EPOCH + Duration::from_secs(951_782_400), false), "2000-02-29 00:00 utc");
+        assert_eq!((short_size(4_820_000_000), short_size(86_000_000), short_size(512)), ("4.82 GB".into(), "86.0 MB".into(), "512 B".into()));
         let clip = Entry { name: "a.mov".into(), path: "a.mov".into(), kind: Kind::Clip, size: Some(4_820_000_000), modified: Some(at), created: None, added: None, away: false, link: false };
-        assert_eq!(spec(&clip), ("4.82 GB · 2023-11-14 22:13 utc".to_string(), false));
+        assert_eq!(spec(&clip), ("4.82 GB · 23-11-14 22:13".to_string(), false));
+        // the longest a file's own line gets, a size of three figures and a point or of three bytes, fits a card
+        // whole, so its hour and minute are read
+        let ctx = egui::Context::default();
+        ctx.set_fonts(super::super::fonts());
+        for bytes in [999, 86_000_000, 999_000_000_000_000] {
+            let line = spec(&Entry { name: "a.mov".into(), path: "a.mov".into(), kind: Kind::Clip, size: Some(bytes), modified: Some(at), created: None, added: None, away: false, link: false }).0;
+            let mut wide = 0.0;
+            let _ = ctx.run_ui(egui::RawInput::default(), |ui| wide = ui.painter().layout_no_wrap(line.clone(), font(MONO, 10.5), DIM).size().x);
+            assert!(wide <= CARD, "{line} is {wide} wide");
+        }
         let seq = Entry { name: "s.[0001-0240].exr".into(), path: "s.0001.exr".into(), kind: Kind::Sequence { first: 1, last: 240, missing: vec![7, 9], pad: 4 }, size: None, modified: None, created: None, added: None, away: false, link: false };
         assert_eq!(spec(&seq), ("238 of 240".to_string(), true));
+        // a sequence that has a size and a date says its frames and its size, and fits
+        let run = Entry { name: "s.[0001-0240].exr".into(), path: "s.0001.exr".into(), kind: Kind::Sequence { first: 1, last: 240, missing: vec![], pad: 4 }, size: Some(622_000_000), modified: Some(at), created: None, added: None, away: false, link: false };
+        assert_eq!(spec(&run), ("240 frames · 622 MB".to_string(), false));
         assert_eq!(listed_facts(&seq)[1].value, "238 of 240 · 2 missing: 0007, 0009");
         assert_eq!(holds(&[clip, seq]), "1 video · 1 sequence");
         // a sound file is a card of its own kind, counted apart from the videos
@@ -4253,17 +4278,33 @@ mod tests {
         std::fs::write(top.join("logo.svg"), r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="8" height="4" fill="red"/></svg>"#).unwrap();
         made.0.push((top.join("logo.svg"), false));
         let mut real = Real::new(&top, None);
+        let texts = |out: &egui::FullOutput| -> Vec<(String, Pos2)> { out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some((t.galley.text().to_string(), t.pos)) } else { None }).collect() };
         let mut read = |card: &str, file: &str| {
-            real.press(card, false, false);
+            let mut drew = real.press(card, false, false);
             let path = top.join(file);
             for _ in 0..2000 {
                 if real.browser.state().read.contains_key(&path) {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(5));
-                real.pass(Vec::new());
+                drew.push(real.pass(Vec::new()));
             }
             let out = real.pass(Vec::new());
+            // from the pass the card is selected in to the one its facts are in, the listing's rows stand where they
+            // are and as they are, and no word of the read comes and goes over them
+            let listed = |out: &egui::FullOutput| -> Vec<(String, Pos2)> {
+                let all = texts(out);
+                let column = all.iter().find(|(said, _)| said == "modified").map(|(_, at)| *at);
+                // placed from the row of the date: the column itself may still be sliding in
+                let top = all.iter().find(|(said, _)| said == "file").map_or(f32::MAX, |(_, at)| at.y);
+                column.map_or(Vec::new(), |modified| all.into_iter().filter(|(_, at)| at.x >= modified.x && at.y >= top && at.y <= modified.y).map(|(said, at)| (said, (at - modified).to_pos2())).collect())
+            };
+            let settled = listed(&out);
+            assert!(settled.iter().any(|(said, _)| said == card), "{card}: the column names it");
+            for (pass, earlier) in drew.iter().enumerate().filter(|(_, earlier)| listed(earlier).iter().any(|(said, _)| said == card)) {
+                assert_eq!(listed(earlier), settled, "{card}: the listing's rows moved in pass {pass}");
+                assert!(!texts(earlier).iter().any(|(said, _)| said == "everything else"), "{card}: a word of the read flashed in pass {pass}");
+            }
             assert!(real.browser.mini_on().is_none(), "{card} plays in the picture");
             assert!(drawn(&out, "everything else").is_empty(), "{card} is not read");
             let said = |label: &str| drawn(&out, label).first().and_then(|(at, _)| out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t) } else { None }).find(|t| t.pos.y == at.y && t.pos.x > at.x).map(|t| t.galley.text().to_string()));
@@ -4272,7 +4313,8 @@ mod tests {
         let some = |words: &str| Some(words.to_string());
         let [file, codec, size, depth, frames, ..] = read("plate.png", "plate.png");
         assert_eq!((codec, depth, frames), (some("png"), some("8-bit"), None));
-        assert!(file.is_some_and(|f| f.starts_with("plate.png · ")) && size.is_some());
+        assert_eq!(file, some("plate.png"));
+        assert!(size.is_some_and(|size| !size.contains("·")), "the size has a row of its own, and no count of bytes");
         let [_, codec, _, depth, ..] = read("plate.exr", "plate.exr");
         assert_eq!((codec, depth), (some("exr"), some("16-bit float")));
         let [_, codec, ..] = read("logo.svg", "logo.svg");
@@ -4281,8 +4323,8 @@ mod tests {
         // and no word of "this file"
         let [file, codec, _, depth, frames, from, missing, sequence] = read("s.[0001-0005].png", "s.0001.png");
         assert_eq!((codec, depth, sequence), (some("png"), some("8-bit"), None));
-        assert!(file.is_some_and(|f| f.starts_with("s.[0001-0005].png · ")));
-        assert_eq!((frames, from), (some("! 4 of 5 · 1 missing: 0003"), some("s.0001.png · the sequence's first file")));
+        assert_eq!(file, some("s.[0001-0005].png"));
+        assert_eq!((frames, from), (some("! 4 of 5 · 1 missing: 0003"), some("s.0001.png")));
         assert_eq!(missing, None);
     }
 
