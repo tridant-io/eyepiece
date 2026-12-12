@@ -1,6 +1,6 @@
 [package]
 name = "eyepiece"
-version = "0.3.25"
+version = "0.3.26"
 edition = "2021"
 publish = false
 description = "a video player for video professionals: extremely fast, lightweight, and only what you need"

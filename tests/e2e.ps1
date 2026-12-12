@@ -650,9 +650,10 @@ foreach ($clip in 'dnxhr_hqx_256.mov', 'dnxhr_lb_256.mxf') {
     Send-Key 0x46; Assert-Frame "$($clip): a step back" 1 3 'software'
     Stop-Player
 }
-foreach ($clip in 'dnxhr444_rgb_256.mov', 'dnxhr444_act_rgb_256.mov') {
+# one frame each: the title calls it a still
+foreach ($clip in 'dnxhr444_rgb_256.mov', 'dnxhr444_act_rgb_256.mov', 'dnxhr444_act_rgb_256.mxf') {
     Start-Player (Join-Path $media $clip)
-    Assert-Frame "$($clip): dnxhr 444 coded as rgb opens, decoded in software" 0 1 'software'
+    Assert-Title "$($clip): dnxhr 444 coded as rgb opens, decoded in software" "^$([regex]::Escape($clip)) . 0 / 1 . 256 . 144 . dnx, software . still$"
     Stop-Player
 }
 
