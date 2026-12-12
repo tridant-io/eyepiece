@@ -15,6 +15,14 @@ ffmpeg -v error -y -i (Out-Clip 'hap_64.mov') -frames:v 1 -f rawvideo -pix_fmt r
 ffmpeg -v error -y -f lavfi -i 'testsrc2=s=64x64:r=30' -frames:v 12 -c:v libx264 -g 4 -bf 2 -pix_fmt yuv420p -an (Out-Clip 'h264_64.mp4')
 ffmpeg -v error -y -f lavfi -i 'testsrc2=s=64x64:r=30' -frames:v 12 -c:v libx265 -x265-params 'keyint=4:min-keyint=4:bframes=2:log-level=error' -pix_fmt yuv420p10le -tag:v hvc1 -an (Out-Clip 'hevc10_64.mp4')
 ffmpeg -v error -y -f lavfi -i 'testsrc2=s=64x64:r=24' -frames:v 4 -c:v prores_ks -profile:v 3 -pix_fmt yuv422p10le -an (Out-Clip 'prores_64.mov')
+# avid dnx, at about the smallest its encoder takes (256x120): dnxhr hqx (10-bit 4:2:2) and 444 in mov, 444 stored
+# as rgb (no color transform), which does not play yet, and lb (8-bit) in mxf: op1a with a tone and a timecode, and
+# avid's op-atom (the picture alone). mxf lists no frames up front, so they are counted
+ffmpeg -v error -y -f lavfi -i 'testsrc2=s=256x144:r=24' -frames:v 3 -c:v dnxhd -profile:v dnxhr_hqx -pix_fmt yuv422p10le -an (Out-Clip 'dnxhr_hqx_256.mov')
+ffmpeg -v error -y -f lavfi -i 'testsrc2=s=256x144:r=24' -frames:v 1 -c:v dnxhd -profile:v dnxhr_444 -pix_fmt yuv444p10le -an (Out-Clip 'dnxhr444_256.mov')
+ffmpeg -v error -y -f lavfi -i 'testsrc2=s=256x144:r=24' -frames:v 1 -c:v dnxhd -profile:v dnxhr_444 -pix_fmt gbrp10le -an (Out-Clip 'dnxhr444_rgb_256.mov')
+ffmpeg -v error -y -f lavfi -i 'testsrc2=s=256x144:r=24' -f lavfi -i 'sine=f=440:r=48000:d=0.125' -frames:v 3 -c:v dnxhd -profile:v dnxhr_lb -pix_fmt yuv422p -c:a pcm_s24le -shortest -timecode '01:00:00:00' (Out-Clip 'dnxhr_lb_256.mxf')
+ffmpeg -v error -y -f lavfi -i 'testsrc2=s=256x144:r=24' -frames:v 3 -c:v dnxhd -profile:v dnxhr_lb -pix_fmt yuv422p -an -f mxf_opatom (Out-Clip 'dnxhr_lb_atom_256.mxf')
 # big enough for a gpu's decoder to take
 ffmpeg -v error -y -f lavfi -i 'testsrc2=s=320x180:r=30' -frames:v 24 -c:v libx264 -g 8 -bf 2 -pix_fmt yuv420p -an (Out-Clip 'h264_320.mp4')
 ffmpeg -v error -y -f lavfi -i 'testsrc2=s=320x180:r=30' -frames:v 24 -c:v libx265 -x265-params 'keyint=8:min-keyint=8:bframes=2:log-level=error' -pix_fmt yuv420p10le -tag:v hvc1 -an (Out-Clip 'hevc10_320.mp4')

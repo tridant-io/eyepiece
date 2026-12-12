@@ -279,6 +279,8 @@ pub(super) fn codec_name(video: &Video) -> Option<&'static str> {
         "h264" => Some("h.264"),
         "hevc" => Some("hevc"),
         "prores" => Some("prores"),
+        // avid's family: dnxhd and dnxhr, both read by ffmpeg's dnxhd decoder
+        "dnxhd" => Some("dnx"),
         "notchlc" => Some("notchlc"),
         "vp9" => Some("vp9"),
         _ => None,
@@ -287,14 +289,15 @@ pub(super) fn codec_name(video: &Video) -> Option<&'static str> {
 
 /// a clip's stored samples in the order they are read and, when the container's sample table cannot say them, the
 /// times its frames are shown. mov and mp4 list every sample in the moov, but a fragmented mp4 lists none or only its
-/// first there, and ffmpeg's table of the rest can stop short; mkv lists only key frames to seek to. those two, and a
+/// first there, and ffmpeg's table of the rest can stop short; mkv lists only key frames to seek to, and ffmpeg's mxf
+/// reader keeps its index to itself and lists none. those three, and a
 /// table whose decode times are not evenly spaced (with b-frames these do not say when frames are shown), are counted
 /// by the packet pass (`Input::count`), on a reader of its own. other containers without a table are not counted:
 /// their seeking is not by key frame.
 pub(super) fn stored(path: &str, input: &Input, video: &Video, count: &Count) -> Result<(Vec<Sample>, Option<Vec<i64>>), String> {
     let samples = input.samples(video.index);
     let format = input.format_name();
-    let (mov, mkv) = (format.starts_with("mov,"), format == "matroska,webm");
+    let (mov, mkv) = (format.starts_with("mov,"), matches!(format.as_str(), "matroska,webm" | "mxf"));
     let whole = !mkv && (!mov || input.listed(video.index) == samples.len() as i64);
     // hap frames stand alone, so a decode time is when the frame is shown; evenly spaced decode times are as evenly
     // spaced as the frames shown
@@ -398,7 +401,7 @@ impl Clip {
         let Some(video) = input.first_video() else { return Clip::open_sound(path, input, sequence_rate()) };
         let tag = ff::fourcc(video.tag);
         let name = file_name(path);
-        let codec = codec_name(&video).ok_or_else(|| format!("{path}: {} ({tag}) does not play yet. this build plays hap, notchlc, prores, h.264, hevc and vp9.", video.codec_name))?;
+        let codec = codec_name(&video).ok_or_else(|| format!("{path}: {} ({tag}) does not play yet. this build plays hap, notchlc, prores, dnx, h.264, hevc and vp9.", video.codec_name))?;
         let (samples, shown) = stored(path, &input, &video, count)?;
         let counted = shown.is_some();
         let (samples, timeline, step) = frames(&video, samples, shown);
@@ -419,7 +422,7 @@ impl Clip {
             // it waits for the device like the rest. 4444 stays in software there: with alpha the system's chroma
             // came back wrong
             let system_prores = cfg!(target_os = "macos") && !matches!(tag.as_str(), "ap4h" | "ap4x");
-            if codec == "notchlc" || (codec == "prores" && !system_prores) {
+            if matches!(codec, "notchlc" | "dnx") || (codec == "prores" && !system_prores) {
                 // these decode in software here, so they need not wait for the graphics device: the first frame is
                 // being decoded while the device is made, which takes longer than anything else in a start
                 Lane::Video(VideoLane::open(path, video.index, samples, times, size, None, true)?)
@@ -716,6 +719,19 @@ mod tests {
         assert_eq!((c.codec, c.timeline.frames(), c.rate_text().as_str()), ("h.264", 12, "30 fps"));
         let c = Clip::open(&media("prores_64.mov")).expect("open");
         assert_eq!((c.codec, c.timeline.frames()), ("prores", 4));
+        for name in ["dnxhr_hqx_256.mov", "dnxhr_lb_256.mxf", "dnxhr_lb_atom_256.mxf"] {
+            let c = Clip::open(&media(name)).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!((c.codec, c.timeline.frames(), c.rate_text().as_str(), c.width, c.height), ("dnx", 3, "24 fps", 256, 144), "{name}");
+            // decoded in software everywhere: no graphics device decodes dnx, so it need not wait for one
+            assert!(matches!(c.lane, Lane::Video(_)), "{name} waits for the device");
+        }
+    }
+
+    /// dnx stored as rgb (a 4:4:4 picture without its color transform) is refused in plain words, not drawn wrong
+    #[test]
+    fn dnx_stored_as_rgb_is_refused_plainly() {
+        let refused = Clip::open(&media("dnxhr444_rgb_256.mov")).err().expect("refused");
+        assert!(refused.contains("stored as rgb") && refused.ends_with("do not play yet"), "{refused}");
     }
 
     /// a file tagged to be turned is turned as ffmpeg's own player turns it, measured (2026-11-24) with its autorotate
@@ -808,7 +824,7 @@ mod tests {
     /// whole file, never runs for it
     #[test]
     fn a_table_in_the_moov_is_not_counted() {
-        let tables = ["hap_64.mov", "hapq_64.mov", "hapalpha_64.mov", "prores_64.mov", "prores4444_64.mov", "av_tc_64.mov", "tone48_stereo.mov", "tone44_mono.mov"];
+        let tables = ["hap_64.mov", "hapq_64.mov", "hapalpha_64.mov", "prores_64.mov", "prores4444_64.mov", "dnxhr_hqx_256.mov", "dnxhr444_256.mov", "av_tc_64.mov", "tone48_stereo.mov", "tone44_mono.mov"];
         let mp4s = ["h264_64.mp4", "h264_320.mp4", "h264_cut_320.mp4", "h264_422_64.mp4", "h264_709_64.mp4", "h264_720.mp4", "h264_vui709_64.mp4", "hevc10_64.mp4", "hevc10_320.mp4"];
         for name in tables.iter().chain(&mp4s) {
             let input = Input::open(&media(name)).unwrap();
@@ -822,7 +838,8 @@ mod tests {
     /// run knows its frames, whoever opens it next. (each kind is its own copy here, so no other test has counted it.)
     #[test]
     fn a_file_is_counted_once_and_only_to_play_it() {
-        for name in ["h264_64.mkv", "h264_frag_64.mp4", "h264_vfr_64.mp4", "vp9_64.webm"] {
+        // mxf: ffmpeg's reader keeps its index to itself, so it lists no frames
+        for (name, n) in [("h264_64.mkv", 12), ("h264_frag_64.mp4", 12), ("h264_vfr_64.mp4", 12), ("vp9_64.webm", 12), ("dnxhr_lb_256.mxf", 3), ("dnxhr_lb_atom_256.mxf", 3)] {
             let copy = std::env::temp_dir().join(format!("eyepiece-count-{}-{name}", std::process::id()));
             std::fs::copy(media(name), &copy).unwrap();
             let path = copy.to_str().unwrap();
@@ -830,12 +847,12 @@ mod tests {
             assert!(refused.ends_with(UNCOUNTED), "{refused}");
             let counted = AtomicUsize::new(0);
             let frames = Clip::open_counting(path, &counted, &AtomicBool::new(false)).expect("open").timeline.frames();
-            assert_eq!((frames, counted.load(std::sync::atomic::Ordering::Relaxed) >= 12), (12, true), "{name}");
+            assert_eq!((frames, counted.load(std::sync::atomic::Ordering::Relaxed) >= n), (n, true), "{name}");
             // known now: the same frames, with no second count
             let again = AtomicUsize::new(0);
-            assert_eq!(Clip::open_counting(path, &again, &AtomicBool::new(false)).expect("open again").timeline.frames(), 12);
+            assert_eq!(Clip::open_counting(path, &again, &AtomicBool::new(false)).expect("open again").timeline.frames(), n);
             assert_eq!(again.load(std::sync::atomic::Ordering::Relaxed), 0, "{name} was counted twice");
-            assert_eq!(Clip::open_known(path).expect("known").timeline.frames(), 12);
+            assert_eq!(Clip::open_known(path).expect("known").timeline.frames(), n);
             // written over, it is another file: not known
             std::fs::write(&copy, std::fs::read(media("h264_frag_64.mp4")).unwrap().iter().chain(&[0u8; 8]).copied().collect::<Vec<u8>>()).unwrap();
             assert!(Clip::open_known(path).is_err(), "{name}: a changed file was taken for the one counted");
@@ -848,7 +865,7 @@ mod tests {
     /// a folder's list says of a clip what opening it would, from its header alone
     #[test]
     fn a_clips_facts_are_its_headers() {
-        for name in ["hapq_64.mov", "h264_320.mp4", "h264_320_turn90.mp4", "prores_64.mov", "hevc10_64.mp4", "seq.0001.png", "still_8bit.png", "still_half.exr"] {
+        for name in ["hapq_64.mov", "h264_320.mp4", "h264_320_turn90.mp4", "prores_64.mov", "dnxhr_hqx_256.mov", "hevc10_64.mp4", "seq.0001.png", "still_8bit.png", "still_half.exr"] {
             let clip = Clip::open(&media(name)).unwrap_or_else(|e| panic!("{e}"));
             let found = facts(&media(name)).unwrap();
             assert_eq!(((found.width, found.height), found.frames, found.rate.clone()), (clip.upright(), Some(clip.timeline.frames()), Some(clip.rate_text())), "{name}");
@@ -903,7 +920,7 @@ mod tests {
     /// again in mkv and as a fragmented mp4, vp9 in webm and frames of two lengths are found by their counted packets.
     #[test]
     fn any_frame_in_any_order_is_the_frame_asked_for() {
-        for (name, count) in [("h264_64.mp4", 12), ("hevc10_64.mp4", 12), ("prores_64.mov", 4), ("h264_64.mkv", 12), ("h264_frag_64.mp4", 12), ("vp9_64.webm", 12), ("h264_vfr_64.mp4", 12)] {
+        for (name, count) in [("h264_64.mp4", 12), ("hevc10_64.mp4", 12), ("prores_64.mov", 4), ("dnxhr_hqx_256.mov", 3), ("dnxhr_lb_256.mxf", 3), ("dnxhr_lb_atom_256.mxf", 3), ("h264_64.mkv", 12), ("h264_frag_64.mp4", 12), ("vp9_64.webm", 12), ("h264_vfr_64.mp4", 12)] {
             let straight = frames(name, &(0..count).collect::<Vec<_>>());
             let mut distinct = straight.clone();
             distinct.sort();

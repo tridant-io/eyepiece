@@ -642,6 +642,15 @@ Send-Key 0x23; Assert-Frame 'prores: end goes to the last frame' 3 4 'software'
 Send-Key 0x46; Assert-Frame 'prores: a step back' 2 4 'software'
 Stop-Player
 
+# ---- dnx: software, every frame stands alone, in mov and in mxf (whose frames are counted on opening)
+foreach ($clip in 'dnxhr_hqx_256.mov', 'dnxhr_lb_256.mxf') {
+    Start-Player (Join-Path $media $clip)
+    Assert-Frame "$clip opens, decoded in software" 0 3 'software'
+    Send-Key 0x23; Assert-Frame "$($clip): end goes to the last frame" 2 3 'software'
+    Send-Key 0x46; Assert-Frame "$($clip): a step back" 1 3 'software'
+    Stop-Player
+}
+
 # ---- stills: a numbered run is one clip, opened on the frame of the file given; a frame with no file says so
 Start-Player (Join-Path $media 'seq.0004.png')
 Assert-Title 'one file of a numbered run opens the whole run, on its own frame' '^seq\.\[0001-0005\]\.png . 3 / 5 . 16 . 16 . png . 24 fps assumed$'

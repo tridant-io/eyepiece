@@ -240,6 +240,10 @@ impl Source {
         // a table's times count from the first frame, which is placed by when it is shown: among the first packets,
         // after what an edit list hides, frames being stored at most 16 places from where they are shown
         let hidden = samples.iter().filter(|s| s.hidden).count();
+        // ffmpeg's mxf writer wants the pixels' format, which its reader leaves to a probe
+        if input.format_name() == "mxf" {
+            input.probe()?;
+        }
         let first = first_shown(&mut input, video.index, hidden + 16)?;
         let times = timeline.times.iter().map(|t| t - timeline.times[0] + first).collect();
         Ok(Source { input, video: video.index, time_base: video.time_base, samples, times, timeline })
@@ -898,10 +902,10 @@ pub(crate) mod tests {
     }
 
     /// every kind of clip the player plays copies, frame for frame: hap's three (its blocks as stored), vp9 in webm,
-    /// frames of two lengths, 10-bit hevc, and clips with sound in mov and mkv
+    /// frames of two lengths, 10-bit hevc, clips with sound in mov and mkv, and dnx in mov and both kinds of mxf
     #[test]
     fn every_kind_the_player_plays_is_copied() {
-        let kinds = [("hap_64.mov", (1, 2)), ("hapq_64.mov", (0, 1)), ("hapalpha_64.mov", (1, 1)), ("vp9_64.webm", (5, 9)), ("h264_vfr_64.mp4", (5, 9)), ("hevc10_320.mp4", (10, 14)), ("tone48_stereo.mov", (6, 17)), ("tone48_stereo.mkv", (6, 17)), ("tone44_mono.mov", (6, 17))];
+        let kinds = [("hap_64.mov", (1, 2)), ("hapq_64.mov", (0, 1)), ("hapalpha_64.mov", (1, 1)), ("vp9_64.webm", (5, 9)), ("h264_vfr_64.mp4", (5, 9)), ("hevc10_320.mp4", (10, 14)), ("tone48_stereo.mov", (6, 17)), ("tone48_stereo.mkv", (6, 17)), ("tone44_mono.mov", (6, 17)), ("dnxhr_hqx_256.mov", (1, 2)), ("dnxhr_lb_256.mxf", (1, 2)), ("dnxhr_lb_atom_256.mxf", (0, 1))];
         let dir = scratch("kinds", &kinds.map(|(name, _)| name));
         for (name, asked) in kinds {
             let to = format!("trim_{name}");

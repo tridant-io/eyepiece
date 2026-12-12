@@ -6,9 +6,9 @@ up to date with eyepiece 0.3.22.
 
 ## installing
 
-**Windows:** download `eyepiece-<version>-windows-setup.exe` and run it. it installs for the current user only, with no admin prompt, into `%LOCALAPPDATA%\Programs\eyepiece`, and adds a Start menu entry. uninstall it from Windows Settings > Apps. it adds eyepiece to Explorer's **Open with** for mov, mp4, m4v, mkv and webm files and for sound files (see [sound files](#sound-files)), and makes it the default for none of them: to do that, settings > general > **make eyepiece the default for videos** opens eyepiece's page in Windows' Default apps, where you choose. it updates itself: a newer release shows an **update** button, which says what changed and installs it. it needs 64-bit Windows 11 and a GPU with Direct3D 11.
+**Windows:** download `eyepiece-<version>-windows-setup.exe` and run it. it installs for the current user only, with no admin prompt, into `%LOCALAPPDATA%\Programs\eyepiece`, and adds a Start menu entry. uninstall it from Windows Settings > Apps. it adds eyepiece to Explorer's **Open with** for mov, mp4, m4v, mkv, webm and mxf files and for sound files (see [sound files](#sound-files)), and makes it the default for none of them: to do that, settings > general > **make eyepiece the default for videos** opens eyepiece's page in Windows' Default apps, where you choose. it updates itself: a newer release shows an **update** button, which says what changed and installs it. it needs 64-bit Windows 11 and a GPU with Direct3D 11.
 
-**macOS:** download `eyepiece-<version>-macos.dmg`, open it and drag eyepiece to Applications. it is signed with an Apple Developer ID and notarized by Apple, and needs a Mac with Apple silicon and macOS 13 or later. Finder lists it under **Open With** for mov, mp4, m4v, mkv and webm files and for sound files, and leaves the default as it is: to make eyepiece the default for a kind of video, select one in Finder, choose **Get Info**, pick eyepiece under **Open with** and press **Change All**. it does not update itself yet: a newer release shows a **download** button, which opens it.
+**macOS:** download `eyepiece-<version>-macos.dmg`, open it and drag eyepiece to Applications. it is signed with an Apple Developer ID and notarized by Apple, and needs a Mac with Apple silicon and macOS 13 or later. Finder lists it under **Open With** for mov, mp4, m4v, mkv, webm and mxf files and for sound files, and leaves the default as it is: to make eyepiece the default for a kind of video, select one in Finder, choose **Get Info**, pick eyepiece under **Open with** and press **Change All**. it does not update itself yet: a newer release shows a **download** button, which opens it.
 
 eyepiece uses code of [FFmpeg](https://ffmpeg.org) licensed under the [LGPLv2.1](https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html), and its source can be downloaded from each release: `eyepiece-ffmpeg-<commit>-source.tar.xz`, with the source of everything built into it.
 
@@ -64,7 +64,7 @@ click or drag to go to a frame: while playing, play goes on from where you let g
 ### saving a trim
 
 - with a trim set, a **trim** button stands on the bar, left of the loop. its menu says what the trim keeps, saves it and clears it.
-- a copy moves the file's own frames and sound into a new file of the same kind: nothing is re-encoded. where every frame is a key frame (prores, hap, notchlc) it is exactly the trim, and the menu says nothing more. with long groups (h.264, hevc) it starts at the key frame at or before the in point, and where frames are stored out of order it can end a frame or two past the out point; the menu names the frame it starts on and how many frames it keeps. an exact cut of those is a re-encode, which **export…** makes (see [exporting](#exporting)). image sequences are not saved yet.
+- a copy moves the file's own frames and sound into a new file of the same kind: nothing is re-encoded. where every frame is a key frame (prores, dnx, hap, notchlc) it is exactly the trim, and the menu says nothing more. with long groups (h.264, hevc) it starts at the key frame at or before the in point, and where frames are stored out of order it can end a frame or two past the out point; the menu names the frame it starts on and how many frames it keeps. an exact cut of those is a re-encode, which **export…** makes (see [exporting](#exporting)). image sequences are not saved yet.
 - **save new file** writes `<name>_trim.mov` beside the clip, never over a file: then `<name>_trim 2.mov`, and so on. **keep sound** off leaves the sound out: `<name>_trim_nosound.mov`.
 - **replace original…** asks first. the copy is written and checked, then the original goes to the recycle bin (the trash on macOS) and the copy takes its name, and the tab shows it. the original is never deleted: replace is not offered where it could not go to a bin (a network volume, which has none; a bin that is off, or smaller than the file; a drive whose bin Windows keeps no setting for), and Windows is stopped at anything it would delete rather than recycle. if the original cannot go, both are kept and the note says why.
 - **include notes** (on at first, and kept between runs) gives the copy the clip's groups of marks on the frames it holds as notes of its own, in the folder's `eyepiece.yaml` (see [notes](#notes)): counted from the copy's first frame and cut to its length, a group wholly outside it left out. a copy cannot change the picture, so the marks are not drawn into it. off, the copy has no notes. in the clip's place, the new file's notes are those groups or none, as its frames changed; the groups the clip had are kept in `eyepiece.yaml.previous`, and the original is in the recycle bin. the right-click menu's **exclude notes from a copy** (or **include notes in a copy**) is the same switch.
@@ -207,7 +207,7 @@ a folder's clips, played in name order in one tab. press **open folder** in the 
 - **right-click** a folder, a video or the empty area for what can be done with it: open in this tab or a new one, play, reveal, copy path, read metadata on a network volume, and more.
 - **network folders are look-only:** names, sizes and dates, until you open a file, play it in the metadata column, or press **make previews**.
 - previews are cached in the system's cache folder, never near your media.
-- a file that does not list its frames up front (an mkv, a fragmented mp4) has to be read through once before its card can have a picture. on this machine's own disks that is done for files up to 1 GB; a larger one, and one on a removable or network volume, keeps a plain card with its type until it is opened.
+- a file that does not list its frames up front (an mkv, an mxf, a fragmented mp4) has to be read through once before its card can have a picture. on this machine's own disks that is done for files up to 1 GB; a larger one, and one on a removable or network volume, keeps a plain card with its type until it is opened.
 - the cards' pictures are made two files at a time, behind everything else, and never while a clip plays: a card whose picture was on its way when a clip began gets it when the clip stops. a few seconds after the last one is made, eyepiece lets go of the memory it made them with.
 
 ---
@@ -386,14 +386,14 @@ in the browser, letters select names instead of running commands:
 
 | | |
 |---|---|
-| **video** | hap (hap, hap alpha, hap q, hap q alpha, hap alpha-only, hap r, hap hdr), notchlc, prores (422 proxy to 4444 xq), h.264, hevc (8 and 10-bit), vp9 |
-| **containers** | mov, mp4 (fragmented too), m4v, mkv, webm |
+| **video** | hap (hap, hap alpha, hap q, hap q alpha, hap alpha-only, hap r, hap hdr), notchlc, prores (422 proxy to 4444 xq), avid dnxhd and dnxhr (lb to hqx, and 444 stored as y'cbcr; 444 stored as rgb does not play yet), h.264, hevc (8 and 10-bit), vp9 |
+| **containers** | mov, mp4 (fragmented too), m4v, mkv, webm, mxf (op1a and avid's op-atom, whose sound is in files of its own and is not heard) |
 | **stills** | png, jpeg, tiff, tga, dpx, exr: one file, or a numbered sequence as one clip. svg, drawn at the size it states with its longer side brought up to 2048 pixels or down to 4096, and smaller, or not at all, when it asks for more drawing than one picture may take; the title says "drawn". a numbered run of svgs is a set of drawings, each its own, not a sequence. an image inside an svg is drawn up to 4096 × 4096, an svg inside it not at all, and nothing it names outside itself is read |
 | **sound** | a clip's sound track, and wav, w64, aif, aiff, caf, mp3, flac, m4a, aac, ogg, opus, wma, ac3, eac3 and dts files (see [sound files](#sound-files)) |
-| **decoding** | hap on the GPU. h.264, hevc and vp9 on the GPU where it can, else in software. prores and notchlc in software. on macOS, h.264, hevc and prores 422 use the system's decoder |
+| **decoding** | hap on the GPU. h.264, hevc and vp9 on the GPU where it can, else in software. prores, dnx and notchlc in software. on macOS, h.264, hevc and prores 422 use the system's decoder |
 | **export** | copies of any of these. h.264 and hevc from the GPU's or the system's own encoder, prores, hap and png sequences. sound as aac from the system, or as pcm |
 | **untested** | hap q alpha and hap alpha-only on real files. exr compressions other than none, rle and zip |
-| **not yet** | mxf, mpeg-ts and other containers that do not list their frames up front |
+| **not yet** | mpeg-ts and other containers that do not list their frames up front, avi |
 
 ## privacy
 

@@ -68,9 +68,9 @@ build)
     [ $size = 512 ] || run "icon$size@2x" sips -z $((size * 2)) $((size * 2)) assets/icon/eyepiece.png --out "$set/icon_${size}x${size}@2x.png"
   done
   run iconutil iconutil -c icns "$set" -o "$r/eyepiece.icns"
-  # finder's open with lists it for the videos it plays (src/browse's clips, less mxf and avi, which do not play yet)
+  # finder's open with lists it for the videos it plays (src/browse's clips, less avi, which does not play yet)
   # and the sound files (src/browse's sounds), an alternate that never takes the default from quicktime or music: get
-  # info > open with > change all does that. macos 13 may not declare mkv, webm, flac, ogg, opus, w64 and dts itself,
+  # info > open with > change all does that. macos 13 may not declare mkv, webm, mxf, flac, ogg, opus, w64 and dts itself,
   # so they are imported, which gives way to a declaration of the system's
   cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -98,6 +98,7 @@ build)
       <string>com.apple.m4v-video</string>
       <string>org.matroska.mkv</string>
       <string>org.webmproject.webm</string>
+      <string>org.smpte.mxf</string>
     </array>
   </dict><dict>
     <key>CFBundleTypeName</key><string>sound</string>
@@ -138,6 +139,15 @@ build)
       <key>UTTypeTagSpecification</key><dict>
         <key>public.filename-extension</key><array><string>webm</string></array>
         <key>public.mime-type</key><array><string>video/webm</string></array>
+      </dict>
+    </dict>
+    <dict>
+      <key>UTTypeIdentifier</key><string>org.smpte.mxf</string>
+      <key>UTTypeDescription</key><string>MXF video</string>
+      <key>UTTypeConformsTo</key><array><string>public.movie</string></array>
+      <key>UTTypeTagSpecification</key><dict>
+        <key>public.filename-extension</key><array><string>mxf</string></array>
+        <key>public.mime-type</key><array><string>application/mxf</string></array>
       </dict>
     </dict>
     <dict>

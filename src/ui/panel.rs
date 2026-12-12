@@ -30,7 +30,7 @@ const GUIDE: &str = "https://github.com/tridant-io/eyepiece/blob/main/docs/guide
 const LICENSE: &str = "https://spdx.org/licenses/CPAL-1.0.html";
 /// what eyepiece is, in the owner's words (2026-11-24)
 const WHAT: &str = "a video player for video professionals: extremely fast, lightweight, and only what you need.";
-const LEGAL: &str = "eyepiece uses libraries from the FFmpeg project under the LGPLv2.1. Apple ProRes and ProRes are trademarks of Apple Inc.";
+const LEGAL: &str = "eyepiece uses libraries from the FFmpeg project under the LGPLv2.1. Apple ProRes and ProRes are trademarks of Apple Inc. Avid, DNxHD and DNxHR are trademarks of Avid Technology, Inc.";
 
 /// the program's icon on about: twice the design's 64 (the owner's word, 2026-11-24)
 const ICON: f32 = 128.0;
@@ -690,7 +690,7 @@ fn keys_page(ui: &mut egui::Ui) {
 // (the owner, 2026-12-06); scripts\release.ps1 refuses a release until it names it
 fn what(ui: &mut egui::Ui, actions: &mut Vec<Action>) {
     const FEATURES: [(&str, &str); 10] = [
-        ("opens what review needs", "hap, notchlc, prores, h.264, hevc and vp9, numbered stills as one clip, and svg"),
+        ("opens what review needs", "hap, notchlc, prores, dnxhd and dnxhr, h.264, hevc and vp9, in mov, mp4, mkv, webm and mxf, numbered stills as one clip, and svg"),
         ("one true frame at a time", "steps, a timebar with pictures, frames or the file's own timecode"),
         ("true pixels", "1:1 and up drawn square, with the pixel and its values under the pointer"),
         ("what the file is", "a metadata panel read from the file; what it cannot say is labeled"),

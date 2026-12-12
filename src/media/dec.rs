@@ -102,6 +102,7 @@ impl Picture {
                 F::AV_PIX_FMT_P410LE | F::AV_PIX_FMT_YUV444P10LE | F::AV_PIX_FMT_YUVA444P10LE => (10, (0, 0)),
                 F::AV_PIX_FMT_YUV422P12LE => (12, (1, 0)),
                 F::AV_PIX_FMT_YUV444P12LE | F::AV_PIX_FMT_YUVA444P12LE => (12, (0, 0)),
+                F::AV_PIX_FMT_GBRP10LE | F::AV_PIX_FMT_GBRP12LE => return Err(format!("pictures stored as rgb planes ({}) do not play yet", name())),
                 _ => return Err(format!("pictures stored as {} do not play yet", name())),
             };
             let full_range = f.color_range == ffi::AVColorRange::AVCOL_RANGE_JPEG || matches!(samples, F::AV_PIX_FMT_YUVJ420P | F::AV_PIX_FMT_YUVJ422P | F::AV_PIX_FMT_YUVJ444P);

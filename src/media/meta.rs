@@ -122,6 +122,27 @@ impl Meta {
                 _ => container[i],
             });
             (codec, depth, alpha, vec![color_row(tags, video.height), row("range", "not stated in file. shown as video range", Tone::Assumed)])
+        } else if video.codec_name == "dnxhd" {
+            let header = first(KLV_MAX + DNX_HEADER).and_then(|raw| dnx_header(klv_value(&raw)));
+            let name = header.as_ref().map_or_else(|_| "dnx".to_string(), |h| dnx_profile(h.cid));
+            // mxf names a codec by a label of its own, not a four-letter tag
+            let codec = row("codec", if video.tag == 0 { name } else { format!("{name} · {tag}") }, Tone::Plain);
+            let (depth, alpha, matrix) = match &header {
+                Ok(h) => (
+                    row("bit depth", format!("{}-bit · {}", h.bits, if !h.full_chroma { "4:2:2" } else if h.rgb { "rgb" } else { "4:4:4" }), Tone::Plain),
+                    if h.alpha { row("alpha", "in the file, not decoded yet. shown as opaque", Tone::Assumed) } else { row("alpha", "none", Tone::Plain) },
+                    h.matrix,
+                ),
+                Err(why) => (row("bit depth", why.clone(), Tone::Fault), row("alpha", why.clone(), Tone::Fault), 2),
+            };
+            // the decoder takes the matrix from the frame header alone; primaries, transfer and range are the
+            // container's (mov's aclr and colr, mxf's descriptor)
+            let range = match container[3] {
+                1 => row("range", "video", Tone::Plain),
+                2 => row("range", "full", Tone::Plain),
+                _ => row("range", "not stated in file. shown as video range", Tone::Assumed),
+            };
+            (codec, depth, alpha, vec![color_row([container[0], container[1], matrix], video.height), range])
         } else {
             let probed = match video.codec_name.as_str() {
                 "h264" | "hevc" => input.probe(),
@@ -462,6 +483,68 @@ fn prores_profile(tag: &str) -> Option<(&'static str, u32, &'static str)> {
 
 /// the bytes of a prores frame that hold what `prores_header` reads.
 const PRORES_HEADER: usize = 28;
+
+/// the bytes of a dnx frame that hold what `dnx_header` reads.
+const DNX_HEADER: usize = 0x2d;
+
+/// the most bytes of key and length an mxf element (klv) puts before its value: a 16-byte key and a 9-byte length.
+const KLV_MAX: usize = 25;
+
+/// the value of an mxf element, where a frame's place in an mxf file is its element's, else the bytes as they are.
+fn klv_value(raw: &[u8]) -> &[u8] {
+    if !raw.starts_with(&[0x06, 0x0e, 0x2b, 0x34]) || raw.len() < 17 {
+        return raw;
+    }
+    // a length under 128 is its own byte; else the byte says how many bytes hold it
+    let start = 17 + if raw[16] < 0x80 { 0 } else { (raw[16] & 0x7f) as usize };
+    raw.get(start..).unwrap_or(raw)
+}
+
+/// what a dnx frame header states, laid out as ffmpeg's dnxhddec.c reads it.
+struct DnxHeader {
+    /// the compression id, which names the profile
+    cid: u32,
+    bits: u32,
+    /// 4:4:4, else 4:2:2
+    full_chroma: bool,
+    /// a 4:4:4 picture stored as rgb (no color transform)
+    rgb: bool,
+    alpha: bool,
+    /// the matrix as an iso/iec 23091-2 code, as the decoder takes it: 0 for rgb, 2 where the header does not say
+    matrix: i32,
+}
+
+fn dnx_header(raw: &[u8]) -> Result<DnxHeader, String> {
+    let offset = raw.get(2..4).map(|b| u16::from_be_bytes([b[0], b[1]]));
+    // dnxhd's two header kinds, or dnxhr's, which names where its data starts
+    let known = |o: u16, kind: u8| o == 0x280 && matches!(kind, 1 | 2) || kind == 3 && (0x280..=0x2170).contains(&o) && o % 4 == 0;
+    match offset {
+        Some(o) if raw.len() >= DNX_HEADER && raw[..2] == [0, 0] && known(o, raw[4]) => {}
+        _ => return Err("no dnx frame header in the first frame".into()),
+    }
+    let bits = match raw[0x21] >> 5 {
+        1 => 8,
+        2 => 10,
+        3 => 12,
+        other => return Err(format!("unknown depth {other} in the frame header")),
+    };
+    let (full_chroma, transformed) = ((raw[0x2c] >> 6) & 1 == 1, raw[0x2c] & 1 == 1);
+    let rgb = full_chroma && !transformed;
+    let matrix = if rgb { 0 } else { [1, 9, 10, 2][((raw[0x2c] >> 1) & 3) as usize] };
+    Ok(DnxHeader { cid: u32::from_be_bytes([raw[0x28], raw[0x29], raw[0x2a], raw[0x2b]]), bits, full_chroma, rgb, alpha: raw[7] & 1 == 1, matrix })
+}
+
+/// a dnx profile by its compression id, as dnxhddec.c names them. dnxhd's many ids are its bit rates at each size.
+fn dnx_profile(cid: u32) -> String {
+    match cid {
+        1270 => "dnxhr 444".into(),
+        1271 => "dnxhr hqx".into(),
+        1272 => "dnxhr hq".into(),
+        1273 => "dnxhr sq".into(),
+        1274 => "dnxhr lb".into(),
+        _ => format!("dnxhd · cid {cid}"),
+    }
+}
 
 /// a prores frame header's color tags (primaries, transfer, matrix) and its alpha type (0 none, 1 8-bit, 2 16-bit).
 /// the frame starts with its size and "icpf"; the header follows, laid out as ffmpeg's proresdec.c reads it.
@@ -853,6 +936,31 @@ mod tests {
         assert_eq!(get(&m, "container"), ("mpeg-4 · .mp4", Tone::Plain));
         // nothing reads alpha from h.264 yet, and it says so
         assert_eq!(get(&m, "alpha").1, Tone::Assumed);
+    }
+
+    /// dnx states its profile (by compression id), depth, chroma, alpha and matrix in each frame's header, as
+    /// dnxhddec.c reads them. the range is the container's (mov's aclr, mxf's descriptor)
+    #[test]
+    fn dnx_says_what_its_frame_header_says() {
+        assert_eq!([1235, 1237, 1256, 1270, 1271, 1272, 1273, 1274].map(dnx_profile), ["dnxhd · cid 1235", "dnxhd · cid 1237", "dnxhd · cid 1256", "dnxhr 444", "dnxhr hqx", "dnxhr hq", "dnxhr sq", "dnxhr lb"]);
+        assert!(dnx_header(&[0u8; 20]).is_err());
+
+        let m = read("dnxhr_hqx_256.mov");
+        assert_eq!(get(&m, "codec"), ("dnxhr hqx · AVdh", Tone::Plain));
+        assert_eq!(get(&m, "bit depth"), ("10-bit · 4:2:2", Tone::Plain));
+        assert_eq!(get(&m, "alpha"), ("none", Tone::Plain));
+        assert_eq!(get(&m, "range"), ("video", Tone::Plain));
+        assert!(get(&m, "color").0.starts_with("matrix bt.709 · "), "{}", get(&m, "color").0);
+
+        let m = read("dnxhr444_256.mov");
+        assert_eq!((get(&m, "codec").0, get(&m, "bit depth").0), ("dnxhr 444 · AVdh", "10-bit · 4:4:4"));
+        assert_eq!(get(&read("dnxhr444_rgb_256.mov"), "bit depth").0, "10-bit · rgb");
+
+        // mxf names no four-letter tag
+        let m = read("dnxhr_lb_256.mxf");
+        assert_eq!((get(&m, "codec").0, get(&m, "bit depth").0, get(&m, "range").0), ("dnxhr lb", "8-bit · 4:2:2", "video"));
+        assert!(get(&m, "frames").0.starts_with("3 · numbered 0 to 2"), "{}", get(&m, "frames").0);
+        assert!(get(&m, "timecode").0.starts_with("01:00:00:00"), "{}", get(&m, "timecode").0);
     }
 
     #[test]

@@ -773,7 +773,7 @@ mod tests {
     /// or what the preset asks. every export is logged beside its clip
     #[test]
     fn exports_read_back_as_asked() {
-        let dir = scratch("export-kinds", &["h264_709_64.mp4", "prores_64.mov", "tone48_stereo.mov", "av_tc_64.mov"]);
+        let dir = scratch("export-kinds", &["h264_709_64.mp4", "prores_64.mov", "tone48_stereo.mov", "av_tc_64.mov", "dnxhr_hqx_256.mov", "dnxhr_lb_256.mxf"]);
         let at = |name: &str| dir.join(name);
         let mut exports = list();
         let jobs: Vec<(Spec, &str)> = vec![
@@ -789,6 +789,8 @@ mod tests {
             exports.add(spec, at(clip), Shown::default(), beside());
         }
         exports.add(&spec(Preset::HapQ), at("prores_64.mov"), Shown::default(), beside());
+        exports.add(&spec(Preset::ProRes), at("dnxhr_hqx_256.mov"), Shown::default(), beside());
+        exports.add(&spec(Preset::ProRes), at("dnxhr_lb_256.mxf"), Shown::default(), beside());
         let said = finish(&mut exports);
         let rows = exports.rows();
         for row in &rows {
@@ -828,6 +830,10 @@ mod tests {
         assert_eq!(facts(&part, &["frames", "timecode"]), ["4 · numbered 0 to 3 · all key frames", "01:00:00;05 · drop-frame"]);
         assert_eq!(crate::media::copy::tests::pictures(&part.to_string_lossy()).len(), 4);
         assert_eq!(facts(&at("prores_64_hapq.mov"), &picture), ["4 · numbered 0 to 3 · all key frames", "24", "64 × 64"]);
+        // dnx in mov and in mxf (with its sound) re-encoded
+        assert_eq!(facts(&at("dnxhr_hqx_256_prores.mov"), &picture), ["3 · numbered 0 to 2 · all key frames", "24", "256 × 144"]);
+        assert_eq!(facts(&at("dnxhr_lb_256_prores.mov"), &picture), ["3 · numbered 0 to 2 · all key frames", "24", "256 × 144"]);
+        assert!(fact(&at("dnxhr_lb_256_prores.mov"), "audio").starts_with("pcm_s24le · 48 kHz · 1 ch"), "{}", fact(&at("dnxhr_lb_256_prores.mov"), "audio"));
         // the log beside the clips: each export, how, and an encode's command
         let log = std::fs::read_to_string(at(notes::FILE)).unwrap();
         assert!(log.contains("file: av_tc_64_trim.mov, frames: [4, 7], how: copy }") && log.contains("file: tone48_stereo_sound.wav, frames: [0, 23], how: \"sound alone, wav\" }"), "{log}");
@@ -1113,6 +1119,8 @@ mod tests {
         let read = |name: &str| read(&crate::media::copy::tests::media(name), None, &stop).unwrap();
         let prores = read("prores_64.mov");
         assert_eq!((prores.width, prores.height, prores.rate, prores.frames, prores.codec.as_str(), prores.bit_depth, prores.sound, prores.sequence, prores.hdr), (64, 64, Some((24, 1)), 4, "prores", 10, false, false, false));
+        let dnx = read("dnxhr_lb_256.mxf");
+        assert_eq!((dnx.width, dnx.height, dnx.rate, dnx.frames, dnx.codec.as_str(), dnx.bit_depth, dnx.sound), (256, 144, Some((24, 1)), 3, "dnx", 8, true));
         let turned = read("h264_320_turn90.mp4");
         assert_eq!((turned.width, turned.height, turned.frames), (180, 320, 24));
         assert_eq!(read("h264_64.mkv").rate, Some((30, 1)));

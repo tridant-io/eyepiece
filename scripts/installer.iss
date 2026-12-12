@@ -67,9 +67,9 @@ Root: HKCU; Subkey: "Software\Tridant\eyepiece\Capabilities"; ValueType: string;
 Root: HKCU; Subkey: "Software\Tridant\eyepiece\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "a video player for video professionals"
 Root: HKCU; Subkey: "Software\Tridant\eyepiece\Capabilities"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\eyepiece.exe,0"
 Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "eyepiece"; ValueData: "Software\Tridant\eyepiece\Capabilities"; Flags: uninsdeletevalue
-; each video it plays: src\browse's clips, less mxf and avi, which do not play yet; then each sound file, src\browse's
+; each video it plays: src\browse's clips, less avi, which does not play yet; then each sound file, src\browse's
 ; sounds
-#dim Videos[5] {".mov", ".mp4", ".m4v", ".mkv", ".webm"}
+#dim Videos[6] {".mov", ".mp4", ".m4v", ".mkv", ".webm", ".mxf"}
 #dim Sounds[15] {".wav", ".w64", ".aif", ".aiff", ".caf", ".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wma", ".ac3", ".eac3", ".dts"}
 #define I
 #define Ext
