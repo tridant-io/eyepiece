@@ -13,6 +13,8 @@ pub(crate) struct Input<'a> {
     pub(crate) timecode: Option<String>,
     /// the matrix the player assumes for a source that states none, by ffmpeg's name for it
     pub(crate) matrix: Option<&'static str>,
+    /// the depth of a dnx source coded as rgb, whose planes ffmpeg hands over in avid's order (`media::dnx`)
+    pub(crate) rgb: Option<u32>,
 }
 
 fn ratio((n, d): (i64, i64)) -> String {
@@ -72,6 +74,11 @@ pub(crate) fn args(r: &Recipe, input: &Input, to: &Path) -> Vec<String> {
 
     let (w, h) = r.size;
     let mut filters = Vec::new();
+    // dnx's red, green and blue planes, as ffmpeg's own rgb: green, blue, red. its conversion to y'cbcr, if any, by
+    // bt.709, which the file it writes then states
+    if let Some(bits) = input.rgb {
+        filters.push(format!("mergeplanes=map0p=1:map1p=2:map2p=0:format=gbrp{bits}le,setparams=colorspace=bt709"));
+    }
     if let Some(rate) = r.rate.filter(|rate| Some(*rate) != r.rate_in) {
         filters.push(format!("fps={}", ratio(rate)));
     }
@@ -179,7 +186,7 @@ mod tests {
     fn of(spec: &Spec) -> Vec<String> {
         let (r, refused) = recipe(spec, &uhd(), &pc());
         assert_eq!(refused, None);
-        args(&r, &Input { path: "D:/shots/wall.mov", run: None, timecode: None, matrix: None }, Path::new("D:/shots/wall_x.partial.mp4"))
+        args(&r, &Input { path: "D:/shots/wall.mov", run: None, timecode: None, matrix: None, rgb: None }, Path::new("D:/shots/wall_x.partial.mp4"))
     }
 
     fn joined(spec: &Spec) -> String {
@@ -216,7 +223,7 @@ mod tests {
         assert!(joined(&Spec { quality: Stop::Highest, ..spec(Preset::ProRes) }).contains("-c:v prores_ks -profile:v 5 -pix_fmt yuv444p10le"));
         assert!(joined(&spec(Preset::HapQ)).contains("-c:v hap -format hap_q -c:a pcm_s24le"));
         let (r, _) = recipe(&Spec { trim: Some((10, 19)), ..spec(Preset::ImageSequence) }, &uhd(), &pc());
-        let png = args(&r, &Input { path: "D:/shots/wall.mov", run: None, timecode: None, matrix: None }, Path::new("D:/shots/wall_png.partial/wall.%04d.png")).join(" ");
+        let png = args(&r, &Input { path: "D:/shots/wall.mov", run: None, timecode: None, matrix: None, rgb: None }, Path::new("D:/shots/wall_png.partial/wall.%04d.png")).join(" ");
         assert!(png.ends_with("-ss 0.399000 -i D:/shots/wall.mov -map 0:v:0 -frames:v 10 -c:v png -pix_fmt rgb48be -an -start_number 10 -f image2 D:/shots/wall_png.partial/wall.%04d.png"), "{png}");
         assert_eq!(numbered("wall", 9), "wall.%04d.png");
         assert_eq!(numbered("100%", 123_456), "100%%.%06d.png");
@@ -228,7 +235,7 @@ mod tests {
     fn a_sequence_is_read_by_its_pattern() {
         let seq = super::super::Source { path: PathBuf::from("D:/shots/plate.1001.exr"), sequence: true, sound: false, rate: Some((24, 1)), frames: 48, ..uhd() };
         let (r, _) = recipe(&Spec { trim: Some((2, 5)), ..spec(Preset::ProRes) }, &seq, &pc());
-        let a = args(&r, &Input { path: "D:/shots/plate.%04d.exr", run: Some(1001), timecode: None, matrix: None }, Path::new("D:/o.mov")).join(" ");
+        let a = args(&r, &Input { path: "D:/shots/plate.%04d.exr", run: Some(1001), timecode: None, matrix: None, rgb: None }, Path::new("D:/o.mov")).join(" ");
         assert!(a.starts_with(&format!("{HEAD} -framerate 24/1 -start_number 1003 -i D:/shots/plate.%04d.exr -map 0:v:0 -frames:v 4 ")), "{a}");
     }
 
@@ -237,7 +244,7 @@ mod tests {
     fn advanced_mode_changes_the_preset() {
         let asked = Spec { advanced: Advanced { codec: Some(super::super::Codec::Hevc), rate: Some((50, 1)), bit_rate: Some(20_000_000), all_key_frames: Some(true), ..Advanced::default() }, ..spec(Preset::Review) };
         let (r, _) = recipe(&asked, &uhd(), &pc());
-        let a = args(&r, &Input { path: "D:/shots/wall.mov", run: None, timecode: Some("01:00:00:00".into()), matrix: None }, Path::new("D:/o.mp4")).join(" ");
+        let a = args(&r, &Input { path: "D:/shots/wall.mov", run: None, timecode: Some("01:00:00:00".into()), matrix: None, rgb: None }, Path::new("D:/o.mp4")).join(" ");
         assert!(a.contains("-frames:v 1200 -t 24.000000 -vf fps=50/1,scale=1920:1080:flags=lanczos,setsar=1 -c:v hevc_nvenc -rc vbr -b:v 20000000 -maxrate 30000000 -bufsize 40000000 -pix_fmt p010le -profile:v main10 -g 0 "), "{a}");
         assert!(a.contains(" -timecode 01:00:00:00 -movflags +faststart"), "{a}");
     }

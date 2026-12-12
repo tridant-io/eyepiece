@@ -635,6 +635,9 @@ pub struct ForExport {
     pub rate: Option<(i64, i64)>,
     /// the matrix the player assumes for a picture of y'cbcr that states none, which its conversion to rgb takes too
     pub assumed: Option<super::color::Matrix>,
+    /// a dnx picture coded as rgb, which ffmpeg hands over in avid's order, red, green, blue, labeled as its own
+    /// order or as y'cbcr (`dnx`)
+    pub rgb: bool,
     pub codec: String,
     pub bits: u32,
     pub sound: bool,
@@ -663,11 +666,12 @@ pub fn for_export(path: &str, stop: &AtomicBool) -> Result<ForExport, String> {
         let bits = if image.samples == still::Samples::U8 { 8 } else { 16 };
         let rate = (frames > 1).then(|| image.rate.unwrap_or_else(sequence_rate));
         let name = run.as_ref().map_or_else(|| file_name(path), |run| run.name.clone());
-        return Ok(ForExport { name, width: image.width, height: image.height, frames, rate, assumed: None, codec: image.codec.to_string(), bits, sound: false, hdr: false, clock: None, run: run.map(|run| (run.pattern, run.first, run.missing)) });
+        return Ok(ForExport { name, width: image.width, height: image.height, frames, rate, assumed: None, rgb: false, codec: image.codec.to_string(), bits, sound: false, hdr: false, clock: None, run: run.map(|run| (run.pattern, run.first, run.missing)) });
     }
     let mut input = Input::open(path)?;
     let video = input.first_video().ok_or_else(|| format!("{path}: {NO_PICTURE}"))?;
     let (samples, shown) = stored(path, &input, &video, &Count::Read { counted: &AtomicUsize::new(0), stop })?;
+    let rgb = video.codec_name == "dnxhd" && samples.first().map(|s| super::dnx::read(path, s)).transpose()?.is_some_and(|h| h.rgb);
     let (_, timeline, _) = frames(&video, samples, shown);
     let clock = own_clock(&timeline, meta::timecode_tag(&input, video.index).map(|text| (text, input.timecode_base())));
     let (width, height) = turn(&input, &video).shown((video.width, video.height));
@@ -680,11 +684,11 @@ pub fn for_export(path: &str, stop: &AtomicBool) -> Result<ForExport, String> {
             input.probe()?;
             let tags = input.color(video.index);
             let stated = matches!(tags[2], 1 | 5 | 6 | 9);
-            (input.depth(video.index).map_or(8, |(bits, _)| bits), matches!(tags[1], 16 | 18), (!stated).then(|| super::color::Matrix::assumed(video.height)))
+            (input.depth(video.index).map_or(8, |(bits, _)| bits), matches!(tags[1], 16 | 18), (!stated && !rgb).then(|| super::color::Matrix::assumed(video.height)))
         }
     };
     let rate = timeline.rate().or_else(|| timeline.derived().and_then(|fps| typed_rate(&meta::decimal(fps, 3)).ok()));
-    Ok(ForExport { name: file_name(path), width, height, frames: timeline.frames(), rate, assumed, codec, bits, sound, hdr, clock, run: None })
+    Ok(ForExport { name: file_name(path), width, height, frames: timeline.frames(), rate, assumed, rgb, codec, bits, sound, hdr, clock, run: None })
 }
 
 #[cfg(test)]
@@ -702,7 +706,7 @@ mod tests {
         assert_eq!(none.clock, Some(Timecode::counted(none.timeline.fps().round() as u32)));
         assert_eq!(Input::open(&media("hap_64.mov")).unwrap().timecode_base(), None);
     }
-    use crate::media::dec::Picture;
+    use crate::media::dec::{Picture, Rgb};
     use crate::media::source::{Frame, Source};
     use crate::media::still::Samples;
     use crate::play::Transport;
@@ -741,13 +745,17 @@ mod tests {
         assert_eq!(Clip::open(&media("prores_64.mxf")).expect("prores in mxf").timeline.frames(), 4);
     }
 
-    /// dnx stored as rgb (a 4:4:4 picture without its color transform) plays, every frame
+    /// dnx coded as rgb plays, its planes in avid's order (red, green, blue), whichever way the header puts it; dnx
+    /// 4:4:4 coded as y'cbcr is not rgb
     #[test]
     fn dnx_stored_as_rgb_plays() {
-        let c = Clip::open(&media("dnxhr444_rgb_256.mov")).unwrap_or_else(|e| panic!("{e}"));
-        assert_eq!((c.codec, c.timeline.frames(), c.width, c.height), ("dnx", 1, 256, 144));
-        let Lane::Video(video) = &c.lane else { panic!("not the video lane") };
-        assert!(video.layout.rgb);
+        for (name, rgb) in [("dnxhr444_rgb_256.mov", Some(Rgb::RedGreenBlue)), ("dnxhr444_act_rgb_256.mov", Some(Rgb::RedGreenBlue)), ("dnxhr444_256.mov", None)] {
+            let mut c = Clip::open(&media(name)).unwrap_or_else(|e| panic!("{e}"));
+            assert_eq!((c.codec, c.timeline.frames(), c.width, c.height), ("dnx", 1, 256, 144), "{name}");
+            c.start(None).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let Lane::Video(video) = &c.lane else { panic!("not the video lane") };
+            assert_eq!(video.layout.rgb, rgb, "{name}");
+        }
     }
 
     /// a file tagged to be turned is turned as ffmpeg's own player turns it, measured (2026-11-24) with its autorotate
@@ -782,7 +790,7 @@ mod tests {
 
     /// a number that changes when a picture's luma changes.
     fn luma(picture: &Picture, width: usize) -> u64 {
-        let layout = picture.layout().expect("layout");
+        let layout = picture.layout(None).expect("layout");
         let (data, stride, rows) = picture.plane(0, layout.chroma_shift);
         let row_bytes = width * (layout.stored.texel_bits as usize / 8);
         (0..rows).flat_map(|r| &data[r * stride..r * stride + row_bytes]).fold(0xcbf29ce484222325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x100000001b3))

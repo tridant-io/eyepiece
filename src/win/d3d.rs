@@ -488,7 +488,7 @@ mod tests {
 
     /// a picture's luma as sample values, whichever side decoded it: a surface is copied out of the gpu to be read.
     fn luma(picture: &Picture, device: &ID3D11Device, ctx: &ID3D11DeviceContext, w: usize, h: usize) -> Vec<u16> {
-        let layout = picture.layout().expect("layout");
+        let layout = picture.layout(None).expect("layout");
         let deep = layout.stored.texel_bits > 8;
         let sample = |row: &[u8], x: usize| if deep { u16::from_le_bytes([row[x * 2], row[x * 2 + 1]]) >> if layout.stored.top_aligned { 16 - layout.stored.bits } else { 0 } } else { row[x] as u16 };
         if !layout.hardware {

@@ -16,12 +16,21 @@ ffmpeg -v error -y -f lavfi -i 'testsrc2=s=64x64:r=30' -frames:v 12 -c:v libx264
 ffmpeg -v error -y -f lavfi -i 'testsrc2=s=64x64:r=30' -frames:v 12 -c:v libx265 -x265-params 'keyint=4:min-keyint=4:bframes=2:log-level=error' -pix_fmt yuv420p10le -tag:v hvc1 -an (Out-Clip 'hevc10_64.mp4')
 ffmpeg -v error -y -f lavfi -i 'testsrc2=s=64x64:r=24' -frames:v 4 -c:v prores_ks -profile:v 3 -pix_fmt yuv422p10le -an (Out-Clip 'prores_64.mov')
 # avid dnx, at about the smallest its encoder takes (256x120): dnxhr hqx (10-bit 4:2:2) and 444 in mov, 444 stored
-# as rgb (no color transform, full range), and lb (8-bit) in mxf: op1a with a tone and a timecode, and
+# as rgb (full range), and lb (8-bit) in mxf: op1a with a tone and a timecode, and
 # avid's op-atom (the picture alone), 120 lines high, which mxf states as 128 stored. mxf lists no frames up front, so
 # they are counted
 ffmpeg -v error -y -f lavfi -i 'testsrc2=s=256x144:r=24' -frames:v 3 -c:v dnxhd -profile:v dnxhr_hqx -pix_fmt yuv422p10le -an (Out-Clip 'dnxhr_hqx_256.mov')
 ffmpeg -v error -y -f lavfi -i 'testsrc2=s=256x144:r=24' -frames:v 1 -c:v dnxhd -profile:v dnxhr_444 -pix_fmt yuv444p10le -an (Out-Clip 'dnxhr444_256.mov')
-ffmpeg -v error -y -f lavfi -i 'testsrc2=s=256x144:r=24' -frames:v 1 -c:v dnxhd -profile:v dnxhr_444 -pix_fmt gbrp10le -an (Out-Clip 'dnxhr444_rgb_256.mov')
+# rgb as avid lays it out (red, green, blue: ffmpeg's encoder writes its own green, blue, red, so the planes go in
+# shuffled) in four bars, red, green, blue and gray. then the same with the header allowing the color transform that no
+# block uses, as adobe media encoder's "rgb 444" writes it
+$bars = 'color=red:s=64x144[a];color=0x00ff00:s=64x144[b];color=blue:s=64x144[c];color=0x808080:s=64x144[d];[a][b][c][d]hstack=inputs=4[out0]'
+ffmpeg -v error -y -f lavfi -i $bars -frames:v 1 -vf 'format=gbrp10le,shuffleplanes=2:0:1' -c:v dnxhd -profile:v dnxhr_444 -pix_fmt gbrp10le -an (Out-Clip 'dnxhr444_rgb_256.mov')
+$b = [IO.File]::ReadAllBytes((Out-Clip 'dnxhr444_rgb_256.mov'))
+$at = @(0..($b.Length - 0x2d) | Where-Object { $b[$_] -eq 0 -and $b[$_ + 1] -eq 0 -and $b[$_ + 2] -eq 2 -and $b[$_ + 3] -eq 0x80 -and $b[$_ + 4] -eq 3 })
+if ($at.Count -ne 1) { throw "dnxhr444_rgb_256.mov: $($at.Count) frame headers found, not 1" }
+$b[$at[0] + 0x2c] = $b[$at[0] + 0x2c] -bor 1
+[IO.File]::WriteAllBytes((Out-Clip 'dnxhr444_act_rgb_256.mov'), $b)
 ffmpeg -v error -y -f lavfi -i 'testsrc2=s=256x144:r=24' -f lavfi -i 'sine=f=440:r=48000:d=0.125' -frames:v 3 -c:v dnxhd -profile:v dnxhr_lb -pix_fmt yuv422p -c:a pcm_s24le -shortest -timecode '01:00:00:00' (Out-Clip 'dnxhr_lb_256.mxf')
 ffmpeg -v error -y -f lavfi -i 'testsrc2=s=256x120:r=24' -frames:v 3 -c:v dnxhd -profile:v dnxhr_lb -pix_fmt yuv422p -an -f mxf_opatom (Out-Clip 'dnxhr_lb_atom_256.mxf')
 # other codecs in mxf: h.264 with b-frames and key frames 8 apart, and prores

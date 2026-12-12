@@ -4,6 +4,7 @@ pub mod clip;
 pub mod color;
 pub mod copy;
 pub mod dec;
+pub mod dnx;
 pub mod ff;
 pub mod hap;
 pub mod hap_source;

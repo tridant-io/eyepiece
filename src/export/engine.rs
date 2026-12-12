@@ -531,7 +531,8 @@ impl Work {
             Matrix::Bt709 => "bt709",
             Matrix::Bt2020 => "bt2020",
         });
-        let args = command::args(&r, &Input { path: &path, run, timecode, matrix }, &out);
+        let rgb = read.rgb.then_some(read.bits);
+        let args = command::args(&r, &Input { path: &path, run, timecode, matrix, rgb }, &out);
         let mut child = probe::spawn(probe::spawnable(&program).args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())).map_err(|e| format!("ffmpeg's program did not start: {e}") + &discard(&passing, frames.as_deref()))?;
         let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
         *control.child.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
@@ -1034,6 +1035,39 @@ mod tests {
         assert_eq!(facts(&dir.join("h264_320_turn90_prores.mov"), &["size", "rotation"]), ["180 × 320", "no rotation"]);
         assert_eq!(facts(&dir.join("h264_320_prores.mov"), &["frames", "frame rate"]), ["12 · numbered 0 to 11 · all key frames", "15"]);
         assert_eq!(facts(&dir.join("h264_320_prores 2.mov"), &["frames", "frame rate"]), ["48 · numbered 0 to 47 · all key frames", "60"]);
+        tidy(&dir);
+    }
+
+    /// dnx coded as rgb exports in its own colors, to prores and to stills: ffmpeg hands its planes over in avid's
+    /// order, red, green, blue, which the export puts in ffmpeg's. its bars of red, green, blue and gray read back so
+    /// from a header without the color transform and from one that allows it (`media::dnx`)
+    #[test]
+    fn dnx_rgb_exports_in_its_own_colors() {
+        let clips = ["dnxhr444_rgb_256.mov", "dnxhr444_act_rgb_256.mov"];
+        let dir = scratch("export-dnx-rgb", &clips);
+        let mut exports = list();
+        for clip in clips {
+            exports.add(&spec(Preset::ProRes), dir.join(clip), Shown::default(), beside());
+            exports.add(&spec(Preset::ImageSequence), dir.join(clip), Shown::default(), beside());
+        }
+        let said = finish(&mut exports);
+        for row in exports.rows() {
+            assert!(matches!(row.state, State::Done { .. }), "{row:?}: {said:?}");
+        }
+        // the bars' middles as ffmpeg reads them back, by the tags the export wrote
+        let bars = |path: &Path| {
+            let out = std::process::Command::new(probe::program().unwrap()).args(["-hide_banner", "-loglevel", "error", "-i"]).arg(path).args(["-frames:v", "1", "-vf", "scale=out_range=pc,format=rgb24", "-f", "rawvideo", "pipe:1"]).output().unwrap();
+            [32, 96, 160, 224].map(|x| { let at = (72 * 256 + x) * 3; [out.stdout[at], out.stdout[at + 1], out.stdout[at + 2]] })
+        };
+        for clip in clips {
+            let stem = clip.trim_end_matches(".mov");
+            for made in [dir.join(format!("{stem}_prores.mov")), dir.join(format!("{stem}_png")).join(format!("{stem}.0000.png"))] {
+                let got = bars(&made);
+                let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 3);
+                assert!(near(got[0], [255, 0, 0]) && near(got[1], [0, 255, 0]) && near(got[2], [0, 0, 255]) && near(got[3], [128, 128, 128]), "{}: {got:?}", made.display());
+            }
+            tidy_frames(&dir.join(format!("{stem}_png")));
+        }
         tidy(&dir);
     }
 

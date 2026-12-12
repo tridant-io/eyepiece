@@ -393,7 +393,7 @@ in the browser, letters select names instead of running commands:
 | **decoding** | hap on the GPU. h.264, hevc and vp9 on the GPU where it can, else in software. prores, dnx and notchlc in software. on macOS, h.264, hevc and prores 422 use the system's decoder |
 | **export** | copies of any of these. h.264 and hevc from the GPU's or the system's own encoder, prores, hap and png sequences. sound as aac from the system, or as pcm |
 | **untested** | hap q alpha and hap alpha-only on real files. exr compressions other than none, rle and zip |
-| **not yet** | mpeg-ts and other containers that do not list their frames up front, avi, codecs with long groups (h.264, hevc) in mxf |
+| **not yet** | mpeg-ts and other containers that do not list their frames up front, avi, codecs with long groups (h.264, hevc) in mxf, dnx 4:4:4 frames coded partly as rgb and partly as y'cbcr |
 
 ## privacy
 
