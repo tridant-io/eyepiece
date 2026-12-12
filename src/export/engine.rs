@@ -1038,12 +1038,13 @@ mod tests {
         tidy(&dir);
     }
 
-    /// dnx coded as rgb exports in its own colors, to prores and to stills: ffmpeg hands its planes over in avid's
-    /// order, red, green, blue, which the export puts in ffmpeg's. its bars of red, green, blue and gray read back so
-    /// from a header without the color transform and from one that allows it (`media::dnx`)
+    /// dnx coded as rgb exports in its own colors, to prores and to stills: ffmpeg hands the planes of a frame coded as
+    /// rgb throughout over in avid's order, red, green, blue, which the export puts in ffmpeg's, and our ffmpeg turns the
+    /// rgb blocks of a frame that allows the color transform into y'cbcr (`media::dnx`). its bars of red, green, blue
+    /// and gray read back so from each, and from both rows of a frame that mixes the two
     #[test]
     fn dnx_rgb_exports_in_its_own_colors() {
-        let clips = ["dnxhr444_rgb_256.mov", "dnxhr444_act_rgb_256.mov", "dnxhr444_act_rgb_256.mxf"];
+        let clips = ["dnxhr444_rgb_256.mov", "dnxhr444_act_rgb_256.mov", "dnxhr444_act_rgb_256.mxf", "dnxhr444_mixed_256.mov"];
         let dir = scratch("export-dnx-rgb", &clips);
         let mut exports = list();
         for clip in clips {
@@ -1054,18 +1055,22 @@ mod tests {
         for row in exports.rows() {
             assert!(matches!(row.state, State::Done { .. }), "{row:?}: {said:?}");
         }
-        // the bars' middles as ffmpeg reads them back, by the tags the export wrote
+        // the bars' middles as ffmpeg reads them back, by the tags the export wrote, in the mixed clip's first row of
+        // blocks (rgb), its second (y'cbcr) and its middle
         let bars = |path: &Path| {
             let out = std::process::Command::new(probe::program().unwrap()).args(["-hide_banner", "-loglevel", "error", "-i"]).arg(path).args(["-frames:v", "1", "-vf", "scale=out_range=pc,format=rgb24", "-f", "rawvideo", "pipe:1"]).output().unwrap();
-            [32, 96, 160, 224].map(|x| { let at = (72 * 256 + x) * 3; [out.stdout[at], out.stdout[at + 1], out.stdout[at + 2]] })
+            [8, 24, 72].map(|y| [32, 96, 160, 224].map(|x| { let at = (y * 256 + x) * 3; [out.stdout[at], out.stdout[at + 1], out.stdout[at + 2]] }))
         };
         for row in exports.rows() {
             // a still sequence is a folder of one frame here
             let folder = row.to.is_dir();
             let made = if folder { std::fs::read_dir(&row.to).unwrap().flatten().next().unwrap().path() } else { row.to.clone() };
-            let got = bars(&made);
-            let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 3);
-            assert!(near(got[0], [255, 0, 0]) && near(got[1], [0, 255, 0]) && near(got[2], [0, 0, 255]) && near(got[3], [128, 128, 128]), "{}: {got:?}", made.display());
+            // within 6: the mixed clip's y'cbcr rows are lossy twice (their encode, then the export's) and ffmpeg's read
+            // back to 8-bit rounds coarsely (prores y 500, video range, reads as gray 125, not 127). a fault is far off
+            let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 6);
+            for got in bars(&made) {
+                assert!(near(got[0], [255, 0, 0]) && near(got[1], [0, 255, 0]) && near(got[2], [0, 0, 255]) && near(got[3], [128, 128, 128]), "{}: {got:?}", made.display());
+            }
             if folder {
                 tidy_frames(&row.to);
             }

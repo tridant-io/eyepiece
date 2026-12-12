@@ -88,9 +88,9 @@ impl Picture {
         unsafe { std::mem::transmute::<i32, ffi::AVPixelFormat>((*self.0).format) }
     }
 
-    /// the layout, or why this picture cannot be drawn yet. `rgb` takes a 4:4:4 picture's planes as red, green and
-    /// blue, whatever ffmpeg labels them; without it, ffmpeg's own rgb does not play yet.
-    pub fn layout(&self, rgb: bool) -> Result<Layout, String> {
+    /// the layout, or why this picture cannot be drawn yet. `dnx` takes rgb planes as red, green and blue, as avid's
+    /// dnx has them, whatever ffmpeg labels them; other rgb pictures do not play yet.
+    pub fn layout(&self, dnx: bool) -> Result<Layout, String> {
         use ffi::AVPixelFormat as F;
         unsafe {
             let f = &*self.0;
@@ -110,10 +110,8 @@ impl Picture {
                 F::AV_PIX_FMT_GBRP12LE => (12, (0, 0)),
                 _ => return Err(format!("pictures stored as {} do not play yet", name())),
             };
-            if rgb && (chroma_shift != (0, 0) || matches!(samples, F::AV_PIX_FMT_YUVA444P10LE | F::AV_PIX_FMT_YUVA444P12LE)) {
-                return Err(format!("pictures stored as {} are not rgb", name()));
-            }
-            if !rgb && matches!(samples, F::AV_PIX_FMT_GBRP10LE | F::AV_PIX_FMT_GBRP12LE) {
+            let rgb = matches!(samples, F::AV_PIX_FMT_GBRP10LE | F::AV_PIX_FMT_GBRP12LE);
+            if rgb && !dnx {
                 return Err(format!("pictures stored as rgb planes ({}) do not play yet", name()));
             }
             // rgb is full range unless the file says video range

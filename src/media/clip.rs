@@ -745,11 +745,11 @@ mod tests {
         assert_eq!(Clip::open(&media("prores_64.mxf")).expect("prores in mxf").timeline.frames(), 4);
     }
 
-    /// dnx coded as rgb plays, its planes in avid's order (red, green, blue), whichever way the header puts it; dnx
-    /// 4:4:4 coded as y'cbcr is not rgb
+    /// dnx coded as rgb throughout plays, its planes in avid's order (red, green, blue); dnx 4:4:4 whose header allows
+    /// the color transform plays as y'cbcr, whatever its blocks are coded as
     #[test]
-    fn dnx_stored_as_rgb_plays() {
-        for (name, rgb) in [("dnxhr444_rgb_256.mov", true), ("dnxhr444_act_rgb_256.mov", true), ("dnxhr444_act_rgb_256.mxf", true), ("dnxhr444_256.mov", false)] {
+    fn dnx_444_plays_as_rgb_or_as_ycbcr() {
+        for (name, rgb) in [("dnxhr444_rgb_256.mov", true), ("dnxhr444_act_rgb_256.mov", false), ("dnxhr444_act_rgb_256.mxf", false), ("dnxhr444_mixed_256.mov", false), ("dnxhr444_256.mov", false)] {
             let mut c = Clip::open(&media(name)).unwrap_or_else(|e| panic!("{e}"));
             assert_eq!((c.codec, c.timeline.frames(), c.width, c.height), ("dnx", 1, 256, 144), "{name}");
             c.start(None).unwrap_or_else(|e| panic!("{name}: {e}"));

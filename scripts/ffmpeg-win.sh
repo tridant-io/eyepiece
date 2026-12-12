@@ -30,9 +30,17 @@ fetch() { # name url ref
     [ -d "$src/$1" ] && return
     git init --quiet "$src/$1"
     git -C "$src/$1" fetch --quiet --depth 1 "$2" "$3"
-    git -C "$src/$1" -c advice.detachedHead=false checkout --quiet FETCH_HEAD
+    # as upstream has it, so eyepiece's patches apply
+    git -C "$src/$1" -c advice.detachedHead=false -c core.autocrlf=false checkout --quiet FETCH_HEAD
 }
 fetch ffmpeg https://github.com/FFmpeg/FFmpeg.git $ffmpeg
+# eyepiece's patches to ffmpeg (adr 0005), each applied once. the build is named for the commit and how many there are
+patches=0
+for p in "$here"/scripts/ffmpeg-patches/*.patch; do
+    if git -C "$src/ffmpeg" apply --check "$p" 2>/dev/null; then git -C "$src/ffmpeg" apply "$p"
+    else git -C "$src/ffmpeg" apply --reverse --check "$p" || { echo "$p does not apply" >&2; exit 1; }; fi
+    patches=$((patches + 1))
+done
 fetch zlib https://github.com/madler/zlib.git refs/tags/$zlib
 fetch snappy https://github.com/google/snappy.git refs/tags/$snappy
 fetch nv-codec-headers https://github.com/FFmpeg/nv-codec-headers.git refs/tags/$nvenc
@@ -91,7 +99,7 @@ for f in "$out"/bin/*.dll "$out"/bin/*.exe; do
 done
 
 # what the notices say it was built from (scripts/notices.ps1), as the mac's: "<part> source <commit> <day> <ref>"
-git log -1 --format="ffmpeg source %h %cs release/9.0" > "$out/source.txt"
+git log -1 --format="ffmpeg source %h-$patches %cs release/9.0" > "$out/source.txt"
 cp COPYING.LGPLv2.1 "$out/LICENSE.txt"
 part() { # name ref license-file
     git -C "$src/$1" log -1 --format="$1 source %h %cs $2" > "$out/$1-source.txt"
@@ -108,7 +116,8 @@ cp /ucrt64/share/licenses/winpthreads/COPYING "$out/winpthreads-LICENSE.txt"
 pacman -Q mingw-w64-ucrt-x86_64-crt mingw-w64-ucrt-x86_64-winpthreads mingw-w64-ucrt-x86_64-gcc > "$out/toolchain.txt"
 
 # the source of everything built in, with the scripts that built it, for each release
-short=$(git log -1 --format=%h)
+short=$(git log -1 --format=%h)-$patches
 cp "$here/scripts/ffmpeg-win.sh" "$here/spike/mac/setup.sh" "$src/"
+cp -r "$here/scripts/ffmpeg-patches" "$src/"
 tar -C "$src" --exclude=.git -cJf "$work/eyepiece-ffmpeg-$short-source.tar.xz" .
 ls -l "$out/bin" "$work/eyepiece-ffmpeg-$short-source.tar.xz"

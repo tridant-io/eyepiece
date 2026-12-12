@@ -33,6 +33,38 @@ $b[$at[0] + 0x2c] = $b[$at[0] + 0x2c] -bor 1
 [IO.File]::WriteAllBytes((Out-Clip 'dnxhr444_act_rgb_256.mov'), $b)
 # the same frame in mxf, as adobe writes it
 ffmpeg -v error -y -i (Out-Clip 'dnxhr444_act_rgb_256.mov') -c copy (Out-Clip 'dnxhr444_act_rgb_256.mxf')
+# and a frame that mixes both, as davinci resolve and nuke write dnxhr 444: the bars' rows of blocks coded as rgb (the
+# frame above) and as y'cbcr (bt.709, video range), in turn. a dnx row starts afresh, so rows splice: the y'cbcr frame
+# takes every other row of the rgb one, and its row table says where each now starts
+function Find-DnxFrame([byte[]]$f, [string]$name) {
+    $at = @(0..($f.Length - 0x2d) | Where-Object { $f[$_] -eq 0 -and $f[$_ + 1] -eq 0 -and $f[$_ + 2] -eq 2 -and $f[$_ + 3] -eq 0x80 -and $f[$_ + 4] -eq 3 })
+    if ($at.Count -ne 1) { throw "$($name): $($at.Count) frame headers found, not 1" }
+    $at[0]
+}
+function Get-DnxRows([byte[]]$f, [int]$at) {
+    $n = $f[$at + 0x16c] * 256 + $f[$at + 0x16d]
+    @(0..($n - 1) | ForEach-Object { $o = $at + 0x170 + 4 * $_; (($f[$o] * 256 + $f[$o + 1]) * 256 + $f[$o + 2]) * 256 + $f[$o + 3] })
+}
+$mixed = Out-Clip 'dnxhr444_mixed_256.mov'
+ffmpeg -v error -y -f lavfi -i $bars -frames:v 1 -vf 'scale=out_color_matrix=bt709:out_range=tv,format=yuv444p10le' -c:v dnxhd -profile:v dnxhr_444 -an $mixed
+$y = [IO.File]::ReadAllBytes($mixed)
+$yAt = Find-DnxFrame $y 'dnxhr444_mixed_256.mov'
+$rgbAt = Find-DnxFrame $b 'dnxhr444_act_rgb_256.mov'
+$yRows = Get-DnxRows $y $yAt
+$rgbRows = Get-DnxRows $b $rgbAt
+$data = New-Object System.Collections.Generic.List[byte]
+for ($r = 0; $r -lt $yRows.Count; $r++) {
+    $f, $at, $rows = if ($r % 2 -eq 0) { $b, $rgbAt, $rgbRows } else { $y, $yAt, $yRows }
+    # flat bars code every row alike
+    $length = $rows[1] - $rows[0]
+    $o = $yAt + 0x170 + 4 * $r
+    $y[$o], $y[$o + 1], $y[$o + 2], $y[$o + 3] = [byte](($data.Count -shr 24) -band 255), [byte](($data.Count -shr 16) -band 255), [byte](($data.Count -shr 8) -band 255), [byte]($data.Count -band 255)
+    $data.AddRange([byte[]]$f[($at + 0x280 + $rows[$r])..($at + 0x280 + $rows[$r] + $length - 1)])
+}
+# the rgb frame, the same size, held more
+if ($data.Count -gt $rgbRows[-1] + $rgbRows[1]) { throw "dnxhr444_mixed_256.mov: the rows do not fit the frame" }
+$data.ToArray().CopyTo($y, $yAt + 0x280)
+[IO.File]::WriteAllBytes($mixed, $y)
 ffmpeg -v error -y -f lavfi -i 'testsrc2=s=256x144:r=24' -f lavfi -i 'sine=f=440:r=48000:d=0.125' -frames:v 3 -c:v dnxhd -profile:v dnxhr_lb -pix_fmt yuv422p -c:a pcm_s24le -shortest -timecode '01:00:00:00' (Out-Clip 'dnxhr_lb_256.mxf')
 ffmpeg -v error -y -f lavfi -i 'testsrc2=s=256x120:r=24' -frames:v 3 -c:v dnxhd -profile:v dnxhr_lb -pix_fmt yuv422p -an -f mxf_opatom (Out-Clip 'dnxhr_lb_atom_256.mxf')
 # other codecs in mxf: h.264 with b-frames and key frames 8 apart, and prores

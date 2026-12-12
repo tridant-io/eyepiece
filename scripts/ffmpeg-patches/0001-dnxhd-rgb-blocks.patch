@@ -1,0 +1,181 @@
+dnxhd: decode dnxhr 444 frames that mix rgb and y'cbcr blocks
+
+a dnxhr 444 frame whose header allows the adaptive color transform codes each
+macroblock as y'cbcr or as rgb (planes red, green, blue). davinci resolve and
+nuke switch single blocks to rgb where color is saturated; adobe media encoder's
+"rgb 444" codes every block as rgb. the decoder labeled all of it y'cbcr and
+left the rgb blocks as they were, so they came out in the wrong colors
+(trac #7342, #8157).
+
+each rgb block is now turned into y'cbcr as it is decoded, with the frame's
+matrix (else the decoder's bt.709) and range, so the frame is y'cbcr throughout.
+the per-row format tracking and its "variable ACT flag" warning go.
+
+eyepiece's patch to ffmpeg 4d831360c9 (release/9.0), applied by
+scripts/ffmpeg-win.sh and spike/mac/setup.sh.
+
+--- a/libavcodec/dnxhddec.c
++++ b/libavcodec/dnxhddec.c
+@@ -24,6 +24,7 @@
+  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
+  */
+ 
++#include "libavutil/csp.h"
+ #include "libavutil/mem.h"
+ #include "libavutil/mem_internal.h"
+ #include "libavutil/pixdesc.h"
+@@ -47,8 +48,6 @@
+     int last_dc[3];
+     int last_qscale;
+     int errors;
+-    /** -1:not set yet  0:off=RGB  1:on=YUV  2:variable */
+-    int format;
+ } RowContext;
+ 
+ typedef struct DNXHDContext {
+@@ -74,6 +73,9 @@
+     int lla;
+     int mbaff;
+     int act;
++    /** where the color transform is adaptive, a block coded as rgb is turned into the frame's y'cbcr with these:
++     *  for y, cb and cr, the weights of r, g and b and then the offset, all in 1/65536 */
++    int64_t rgb_to_yuv[3][4];
+     int (*decode_dct_block)(const struct DNXHDContext *ctx,
+                             RowContext *row, int n);
+ } DNXHDContext;
+@@ -92,6 +94,46 @@
+ static int dnxhd_decode_dct_block_12_444(const DNXHDContext *ctx,
+                                          RowContext *row, int n);
+ 
++/* a frame that allows the adaptive color transform holds blocks coded as y'cbcr and blocks coded as rgb, whose planes
++ * are red, green and blue (dnxhr 444 as davinci resolve and nuke write it, and adobe media encoder's rgb 444). the rgb
++ * blocks are turned into y'cbcr as the frame states it: its matrix, else the decoder's own bt.709, and its range */
++static void dnxhd_init_rgb_to_yuv(DNXHDContext *ctx, const AVFrame *frame)
++{
++    enum AVColorSpace csp = frame->colorspace != AVCOL_SPC_UNSPECIFIED ? frame->colorspace : ctx->avctx->colorspace;
++    const AVLumaCoefficients *k = av_csp_luma_coeffs_from_avcsp(csp);
++    double kr = k ? av_q2d(k->cr) : 0.2126, kb = k ? av_q2d(k->cb) : 0.0722, kg = 1 - kr - kb;
++    int full = ctx->avctx->color_range == AVCOL_RANGE_JPEG, max = (1 << ctx->bit_depth) - 1;
++    double steps = 1 << (ctx->bit_depth - 8);
++    double ys = full ? 1 : 219 * steps / max, cs = full ? 1 : 224 * steps / max;
++    double m[3][4] = {
++        { kr * ys,                   kg * ys,                   kb * ys,                   full ? 0 : 16 * steps },
++        { -kr / (2 * (1 - kb)) * cs, -kg / (2 * (1 - kb)) * cs, cs / 2,                    128 * steps },
++        { cs / 2,                    -kg / (2 * (1 - kr)) * cs, -kb / (2 * (1 - kr)) * cs, 128 * steps },
++    };
++    for (int i = 0; i < 3; i++)
++        for (int j = 0; j < 4; j++)
++            ctx->rgb_to_yuv[i][j] = llrint(m[i][j] * 65536) + (j == 3 ? 32768 : 0);
++}
++
++static void dnxhd_rgb_block_to_yuv(const DNXHDContext *ctx, const AVFrame *frame,
++                                   uint8_t *dest_y, uint8_t *dest_u, uint8_t *dest_v)
++{
++    int field = !!(frame->flags & AV_FRAME_FLAG_INTERLACED);
++    const int64_t (*m)[4] = ctx->rgb_to_yuv;
++
++    for (int j = 0; j < 16; j++) {
++        uint16_t *r = (uint16_t *)(dest_y + j * (frame->linesize[0] << field));
++        uint16_t *g = (uint16_t *)(dest_u + j * (frame->linesize[1] << field));
++        uint16_t *b = (uint16_t *)(dest_v + j * (frame->linesize[2] << field));
++        for (int i = 0; i < 16; i++) {
++            int64_t R = r[i], G = g[i], B = b[i];
++            r[i] = av_clip_uintp2((m[0][0] * R + m[0][1] * G + m[0][2] * B + m[0][3]) >> 16, ctx->bit_depth);
++            g[i] = av_clip_uintp2((m[1][0] * R + m[1][1] * G + m[1][2] * B + m[1][3]) >> 16, ctx->bit_depth);
++            b[i] = av_clip_uintp2((m[2][0] * R + m[2][1] * G + m[2][2] * B + m[2][3]) >> 16, ctx->bit_depth);
++        }
++    }
++}
++
+ static av_cold int dnxhd_decode_init(AVCodecContext *avctx)
+ {
+     DNXHDContext *ctx = avctx->priv_data;
+@@ -275,6 +317,8 @@
+     }
+ 
+     ctx->avctx->bits_per_raw_sample = ctx->bit_depth = bitdepth;
++    if (ctx->is_444 && ctx->act)
++        dnxhd_init_rgb_to_yuv(ctx, frame);
+     if (ctx->bit_depth != old_bit_depth) {
+         ff_blockdsp_init(&ctx->bdsp);
+         ff_idctdsp_init(&ctx->idsp, ctx->avctx);
+@@ -503,18 +547,12 @@
+         qscale = get_bits(&row->gb, 11);
+     }
+     act = get_bits1(&row->gb);
+-    if (act) {
+-        if (!ctx->act) {
+-            static int act_warned;
+-            if (!act_warned) {
+-                act_warned = 1;
+-                av_log(ctx->avctx, AV_LOG_ERROR,
+-                       "ACT flag set, in violation of frame header.\n");
+-            }
+-        } else if (row->format == -1) {
+-            row->format = act;
+-        } else if (row->format != act) {
+-            row->format = 2; // Variable
++    if (act && !ctx->act) {
++        static int act_warned;
++        if (!act_warned) {
++            act_warned = 1;
++            av_log(ctx->avctx, AV_LOG_ERROR,
++                   "ACT flag set, in violation of frame header.\n");
+         }
+     }
+ 
+@@ -581,6 +619,8 @@
+             ctx->idsp.idct_put(dest_v + dct_x_offset,                dct_linesize_chroma, row->blocks[5]);
+             ctx->idsp.idct_put(dest_v + dct_y_offset,                dct_linesize_chroma, row->blocks[10]);
+             ctx->idsp.idct_put(dest_v + dct_y_offset + dct_x_offset, dct_linesize_chroma, row->blocks[11]);
++            if (ctx->act && !act)
++                dnxhd_rgb_block_to_yuv(ctx, frame, dest_y, dest_u, dest_v);
+         }
+     }
+ 
+@@ -625,9 +665,6 @@
+ 
+     ff_dlog(avctx, "frame size %d\n", buf_size);
+ 
+-    for (i = 0; i < avctx->thread_count; i++)
+-        ctx->rows[i].format = -1;
+-
+ decode_coding_unit:
+     if ((ret = dnxhd_decode_header(ctx, picture, buf, buf_size, first_field)) < 0)
+         return ret;
+@@ -671,35 +708,6 @@
+         ctx->rows[i].errors = 0;
+     }
+ 
+-    if (ctx->act) {
+-        static int act_warned;
+-        int format = ctx->rows[0].format;
+-        for (i = 1; i < avctx->thread_count; i++) {
+-            if (ctx->rows[i].format != format &&
+-                ctx->rows[i].format != -1 /* not run */) {
+-                format = 2;
+-                break;
+-            }
+-        }
+-        switch (format) {
+-        case -1:
+-        case 2:
+-            if (!act_warned) {
+-                act_warned = 1;
+-                av_log(ctx->avctx, AV_LOG_ERROR,
+-                       "Unsupported: variable ACT flag.\n");
+-            }
+-            break;
+-        case 0:
+-            ctx->pix_fmt = ctx->bit_depth==10
+-                         ? AV_PIX_FMT_GBRP10 : AV_PIX_FMT_GBRP12;
+-            break;
+-        case 1:
+-            ctx->pix_fmt = ctx->bit_depth==10
+-                         ? AV_PIX_FMT_YUV444P10 : AV_PIX_FMT_YUV444P12;
+-            break;
+-        }
+-    }
+     avctx->pix_fmt = ctx->pix_fmt;
+     if (ret) {
+         av_log(ctx->avctx, AV_LOG_ERROR, "%d lines with errors\n", ret);

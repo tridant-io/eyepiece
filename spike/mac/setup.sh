@@ -33,6 +33,13 @@ if [ ! -d "$src" ]; then
 fi
 cd "$src"
 [ "$(git rev-parse HEAD)" = "$commit" ] || { echo "$src is not at $commit: move it aside" >&2; exit 1; }
+# eyepiece's patches to ffmpeg (adr 0005), each applied once. the build is named for the commit and how many there are
+patches=0
+for p in "$here"/../scripts/ffmpeg-patches/*.patch; do
+  if git apply --check "$p" 2>/dev/null; then git apply "$p"
+  else git apply --reverse --check "$p" || { echo "$p does not apply" >&2; exit 1; }; fi
+  patches=$((patches + 1))
+done
 git log -1 --format='ffmpeg source %h %cs'
 # snappy is c++, whose runtime on a mac is libc++: ffmpeg's check asks for libstdc++, which apple no longer ships
 sed -i '' 's/-lsnappy -lstdc++/-lsnappy -lc++/' configure
@@ -48,7 +55,7 @@ grep -E '^License' configure.out
 nice -n 10 make -j4 > make.out 2>&1
 make install > install.out 2>&1
 # what the notices say it was built from (scripts/notices.ps1 -Target aarch64-apple-darwin)
-git log -1 --format="ffmpeg source %h %cs $branch" > "$prefix/source.txt"
+git log -1 --format="ffmpeg source %h-$patches %cs $branch" > "$prefix/source.txt"
 cp COPYING.LGPLv2.1 "$prefix/LICENSE.txt"
 git -C "$snappy_src" log -1 --format="snappy source %h %cs $snappy" > "$prefix/snappy-source.txt"
 cp "$snappy_src/COPYING" "$prefix/snappy-LICENSE.txt"

@@ -3668,23 +3668,27 @@ mod tests {
     }
 
     /// dnx coded as rgb is drawn in its own colors: bars of red, green, blue and gray come out red, green, blue and
-    /// gray, from a header without the color transform and from one that allows it while no block uses it (adobe
-    /// media encoder's "rgb 444", which ffmpeg labels y'cbcr). ffmpeg's encoder takes its planes as green, blue, red;
-    /// avid's are red, green, blue, so the clips were made with their planes shuffled
+    /// gray, from a header without the color transform, from one that allows it while no block uses it (adobe media
+    /// encoder's "rgb 444"), and from rows of blocks coded as rgb and as y'cbcr by turns (as davinci resolve and nuke
+    /// mix them), whose rgb blocks our ffmpeg turns into y'cbcr (scripts/ffmpeg-patches). ffmpeg's encoder takes its
+    /// planes as green, blue, red; avid's are red, green, blue, so the clips were made with their planes shuffled
     #[test]
     fn dnx_rgb_is_drawn_in_its_own_colors() {
         let mut gpu = Gpu::offscreen().expect("a graphics device");
         (gpu.w, gpu.h) = (256, 144);
-        for name in ["dnxhr444_rgb_256.mov", "dnxhr444_act_rgb_256.mov", "dnxhr444_act_rgb_256.mxf"] {
+        for name in ["dnxhr444_rgb_256.mov", "dnxhr444_act_rgb_256.mov", "dnxhr444_act_rgb_256.mxf", "dnxhr444_mixed_256.mov"] {
             let mut clip = Clip::open(&format!("{}/tests/media/{name}", env!("CARGO_MANIFEST_DIR"))).expect("open");
             clip.start(None).expect("start");
             let mut view = View::new(&gpu, clip, 60.0).expect("view");
             assert!(view.load(&gpu, Duration::from_secs(20)), "{name}: the first frame arrived");
             let read = view.read(&gpu, 256, 144).expect("the frame");
-            for (x, wanted) in [(32, [1.0, 0.0, 0.0]), (96, [0.0, 1.0, 0.0]), (160, [0.0, 0.0, 1.0]), (224, [0.5, 0.5, 0.5])] {
-                let at = (72 * 256 + x) * 4;
-                let got: [f32; 3] = std::array::from_fn(|c| read[at + c] as f32 / 65535.0);
-                assert!(got.iter().zip(wanted).all(|(g, w)| (g - w).abs() < 3.0 / 255.0), "{name}, the bar at {x}: {got:?}, not {wanted:?}");
+            // the mixed clip's first row of blocks is coded as rgb, its second as y'cbcr
+            for y in [8, 24, 72] {
+                for (x, wanted) in [(32, [1.0, 0.0, 0.0]), (96, [0.0, 1.0, 0.0]), (160, [0.0, 0.0, 1.0]), (224, [0.5, 0.5, 0.5])] {
+                    let at = (y * 256 + x) * 4;
+                    let got: [f32; 3] = std::array::from_fn(|c| read[at + c] as f32 / 65535.0);
+                    assert!(got.iter().zip(wanted).all(|(g, w)| (g - w).abs() < 3.0 / 255.0), "{name}, the bar at {x}, {y}: {got:?}, not {wanted:?}");
+                }
             }
         }
     }

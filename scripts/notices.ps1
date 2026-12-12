@@ -190,8 +190,10 @@ if (@($avutil).Count -ne 1) { throw "want one avutil library in $Ffmpeg`: run sc
 $sourceTxt = Join-Path $Ffmpeg 'source.txt'
 if (-not (Test-Path -LiteralPath $sourceTxt)) { throw "no source.txt in $Ffmpeg`: this ffmpeg is not one of our builds (adr 0005)" }
 $source = (Get-Content -LiteralPath $sourceTxt -TotalCount 1) -split ' '
-$ffVersion = "$($source[4]) at commit $($source[2]) ($($source[3]))"
-$revision = "commit $($source[2])"
+# the build is named for its commit and how many of eyepiece's patches it carries: 4d83136-2
+$commit, $patches = $source[2] -split '-'
+$ffVersion = "$($source[4]) at commit $commit ($($source[3]))" + $(if ($patches) { ", with eyepiece's $patches patches to it (scripts/ffmpeg-patches, in the source)" })
+$revision = "commit $commit"
 $release = $source[4] -replace '^release/', ''
 $copyright = "Copyright (c) 2000-$($source[3].Substring(0, 4)) the FFmpeg developers"
 # the archive every release carries (scripts\release.ps1): the source of ffmpeg and of all that is built into it

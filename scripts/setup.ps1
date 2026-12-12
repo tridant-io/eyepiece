@@ -6,12 +6,13 @@ $ProgressPreference = 'SilentlyContinue'
 $root = Join-Path (Split-Path $PSScriptRoot -Parent) 'third_party'
 New-Item -ItemType Directory -Force $root | Out-Null
 
-# ffmpeg: our lgpl build, shared libraries, one pinned commit (adr 0005). scripts\ffmpeg-win.sh made it; it and its
-# source, which every release carries (scripts\release.ps1), are kept on the github release ffmpeg-<commit>
-$ffCommit = '4d83136'
+# ffmpeg: our lgpl build, shared libraries, one pinned commit with eyepiece's patches (adr 0005), named for both.
+# scripts\ffmpeg-win.sh made it; it and its source, which every release carries (scripts\release.ps1), are kept on the
+# github release ffmpeg-<build>
+$ffCommit = '4d83136-2'
 $ffAssets = @(
-    @{ Name = "eyepiece-ffmpeg-$ffCommit-win64.zip"; Sha256 = '49BA9516CC73113E2EFC3494E1E9CF76AD6763954B5DD44E38062E53B97BBD8B' },
-    @{ Name = "eyepiece-ffmpeg-$ffCommit-source.tar.xz"; Sha256 = 'FC800736749EDA21619A1ADF627158BEC744B4E1C01620C0577D05FEB63F540B' })
+    @{ Name = "eyepiece-ffmpeg-$ffCommit-win64.zip"; Sha256 = 'BDEC80AECD54072EFF82BA8691A68C4922C7381AD258AD1367F4C336FFCC22F2' },
+    @{ Name = "eyepiece-ffmpeg-$ffCommit-source.tar.xz"; Sha256 = '99FB527253103175F83B70EE856F05BF8E173CEF4DDEF2214FC1E48C3E0AC20D' })
 foreach ($a in $ffAssets) {
     $file = Join-Path $root $a.Name
     if (-not (Test-Path -LiteralPath $file)) {
