@@ -402,6 +402,11 @@ impl Clip {
         let tag = ff::fourcc(video.tag);
         let name = file_name(path);
         let codec = codec_name(&video).ok_or_else(|| format!("{path}: {} ({tag}) does not play yet. this build plays hap, notchlc, prores, dnx, h.264, hevc and vp9.", video.codec_name))?;
+        // long groups in mxf are not found frame for frame yet (h.264's second frame read as missing): only frames that
+        // stand alone play
+        if input.format_name() == "mxf" && !matches!(codec, "dnx" | "prores") {
+            return Err(format!("{path}: {codec} in mxf does not play yet. dnx and prores in mxf do."));
+        }
         let (samples, shown) = stored(path, &input, &video, count)?;
         let counted = shown.is_some();
         let (samples, timeline, step) = frames(&video, samples, shown);
@@ -728,6 +733,14 @@ mod tests {
         }
     }
 
+    /// in mxf only codecs whose frames all stand alone play: its long groups (h.264 here) are not found frame for frame
+    #[test]
+    fn mxf_plays_only_frames_that_stand_alone() {
+        let refused = Clip::open(&media("h264_320.mxf")).err().expect("refused");
+        assert!(refused.ends_with("h.264 in mxf does not play yet. dnx and prores in mxf do."), "{refused}");
+        assert_eq!(Clip::open(&media("prores_64.mxf")).expect("prores in mxf").timeline.frames(), 4);
+    }
+
     /// dnx stored as rgb (a 4:4:4 picture without its color transform) is refused in plain words, not drawn wrong
     #[test]
     fn dnx_stored_as_rgb_is_refused_plainly() {
@@ -840,7 +853,7 @@ mod tests {
     #[test]
     fn a_file_is_counted_once_and_only_to_play_it() {
         // mxf: ffmpeg's reader keeps its index to itself, so it lists no frames
-        for (name, n) in [("h264_64.mkv", 12), ("h264_frag_64.mp4", 12), ("h264_vfr_64.mp4", 12), ("vp9_64.webm", 12), ("dnxhr_lb_256.mxf", 3), ("dnxhr_lb_atom_256.mxf", 3)] {
+        for (name, n) in [("h264_64.mkv", 12), ("h264_frag_64.mp4", 12), ("h264_vfr_64.mp4", 12), ("vp9_64.webm", 12), ("dnxhr_lb_256.mxf", 3), ("dnxhr_lb_atom_256.mxf", 3), ("prores_64.mxf", 4)] {
             let copy = std::env::temp_dir().join(format!("eyepiece-count-{}-{name}", std::process::id()));
             std::fs::copy(media(name), &copy).unwrap();
             let path = copy.to_str().unwrap();
@@ -921,7 +934,7 @@ mod tests {
     /// again in mkv and as a fragmented mp4, vp9 in webm and frames of two lengths are found by their counted packets.
     #[test]
     fn any_frame_in_any_order_is_the_frame_asked_for() {
-        for (name, count) in [("h264_64.mp4", 12), ("hevc10_64.mp4", 12), ("prores_64.mov", 4), ("dnxhr_hqx_256.mov", 3), ("dnxhr_lb_256.mxf", 3), ("dnxhr_lb_atom_256.mxf", 3), ("h264_64.mkv", 12), ("h264_frag_64.mp4", 12), ("vp9_64.webm", 12), ("h264_vfr_64.mp4", 12)] {
+        for (name, count) in [("h264_64.mp4", 12), ("hevc10_64.mp4", 12), ("prores_64.mov", 4), ("dnxhr_hqx_256.mov", 3), ("dnxhr_lb_256.mxf", 3), ("dnxhr_lb_atom_256.mxf", 3), ("prores_64.mxf", 4), ("h264_64.mkv", 12), ("h264_frag_64.mp4", 12), ("vp9_64.webm", 12), ("h264_vfr_64.mp4", 12)] {
             let straight = frames(name, &(0..count).collect::<Vec<_>>());
             let mut distinct = straight.clone();
             distinct.sort();

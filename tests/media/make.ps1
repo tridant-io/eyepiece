@@ -24,6 +24,9 @@ ffmpeg -v error -y -f lavfi -i 'testsrc2=s=256x144:r=24' -frames:v 1 -c:v dnxhd 
 ffmpeg -v error -y -f lavfi -i 'testsrc2=s=256x144:r=24' -frames:v 1 -c:v dnxhd -profile:v dnxhr_444 -pix_fmt gbrp10le -an (Out-Clip 'dnxhr444_rgb_256.mov')
 ffmpeg -v error -y -f lavfi -i 'testsrc2=s=256x144:r=24' -f lavfi -i 'sine=f=440:r=48000:d=0.125' -frames:v 3 -c:v dnxhd -profile:v dnxhr_lb -pix_fmt yuv422p -c:a pcm_s24le -shortest -timecode '01:00:00:00' (Out-Clip 'dnxhr_lb_256.mxf')
 ffmpeg -v error -y -f lavfi -i 'testsrc2=s=256x120:r=24' -frames:v 3 -c:v dnxhd -profile:v dnxhr_lb -pix_fmt yuv422p -an -f mxf_opatom (Out-Clip 'dnxhr_lb_atom_256.mxf')
+# other codecs in mxf: h.264 with b-frames and key frames 8 apart, and prores
+ffmpeg -v error -y -f lavfi -i 'testsrc2=s=320x180:r=30' -frames:v 24 -c:v libx264 -g 8 -bf 2 -pix_fmt yuv420p -an (Out-Clip 'h264_320.mxf')
+ffmpeg -v error -y -i (Out-Clip 'prores_64.mov') -c copy -an (Out-Clip 'prores_64.mxf')
 # big enough for a gpu's decoder to take
 ffmpeg -v error -y -f lavfi -i 'testsrc2=s=320x180:r=30' -frames:v 24 -c:v libx264 -g 8 -bf 2 -pix_fmt yuv420p -an (Out-Clip 'h264_320.mp4')
 ffmpeg -v error -y -f lavfi -i 'testsrc2=s=320x180:r=30' -frames:v 24 -c:v libx265 -x265-params 'keyint=8:min-keyint=8:bframes=2:log-level=error' -pix_fmt yuv420p10le -tag:v hvc1 -an (Out-Clip 'hevc10_320.mp4')

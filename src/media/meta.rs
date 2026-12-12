@@ -963,6 +963,12 @@ mod tests {
         assert!(get(&m, "timecode").0.starts_with("01:00:00:00"), "{}", get(&m, "timecode").0);
         // 120 lines, stored in the mxf as 128
         assert_eq!(get(&read("dnxhr_lb_atom_256.mxf"), "size").0, "256 × 120");
+        // mxf is probed on opening: what is read after that is still the file's
+        let m = read("dnxhr_lb_256.mxf");
+        assert_eq!((get(&m, "aspect").0, get(&m, "audio").0), ("16:9 · square pixels", "pcm_s24le · 48 kHz · 1 ch"));
+        // op-atom: the frame header read past each frame's klv key, and no sound in the picture's file
+        let m = read("dnxhr_lb_atom_256.mxf");
+        assert_eq!((get(&m, "codec").0, get(&m, "bit depth").0, get(&m, "audio").0), ("dnxhr lb", "8-bit · 4:2:2", "none"));
     }
 
     #[test]
