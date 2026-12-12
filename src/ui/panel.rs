@@ -686,7 +686,7 @@ fn keys_page(ui: &mut egui::Ui) {
 }
 
 /// help's "what eyepiece does" (fig. 40): what it is, its features in eight lines, the links, the license
-// help checked against eyepiece 0.3.22. every release checks this page against every feature and changes this line
+// help checked against eyepiece 0.3.29. every release checks this page against every feature and changes this line
 // (the owner, 2026-12-06); scripts\release.ps1 refuses a release until it names it
 fn what(ui: &mut egui::Ui, actions: &mut Vec<Action>) {
     const FEATURES: [(&str, &str); 10] = [
