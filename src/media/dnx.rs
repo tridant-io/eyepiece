@@ -88,8 +88,9 @@ pub fn read(path: &str, sample: &Sample) -> Result<Header, String> {
         return Ok(h);
     }
     let offset = data_offset(frame).ok_or("no dnx frame header in the first frame")?;
-    let rows = u16::from_be_bytes([frame[0x16c], frame[0x16d]]) as usize;
-    let table = frame.get(ROWS_AT..ROWS_AT + 4 * rows).filter(|_| rows <= ROWS_MAX).ok_or("the frame header's row table is cut short")?;
+    let short = "the frame header's row table is cut short";
+    let rows = frame.get(0x16c..0x16e).map(|b| u16::from_be_bytes([b[0], b[1]]) as usize).ok_or(short)?;
+    let table = frame.get(ROWS_AT..ROWS_AT + 4 * rows).filter(|_| rows <= ROWS_MAX).ok_or(short)?;
     let mut coded = Vec::with_capacity(rows);
     for row in table.chunks(4) {
         // a block starts with 11 bits of quantizer (or 1 of interlace and 10), then its transform bit
@@ -152,6 +153,14 @@ mod tests {
             header(&raw).unwrap().rgb
         };
         assert_eq!((header_of("dnxhr444_rgb_256.mov"), header_of("dnxhr444_act_rgb_256.mov")), (true, false));
+    }
+
+    /// a first frame too short for its row table is refused, not read past
+    #[test]
+    fn a_frame_cut_short_is_refused() {
+        let path = media("dnxhr444_act_rgb_256.mov").to_string_lossy().into_owned();
+        let s = Sample { size: 0x100, ..first(&path) };
+        assert_eq!(read(&path, &s).err().as_deref(), Some("the frame header's row table is cut short"));
     }
 
     /// a frame whose rows are coded some as rgb and some as y'cbcr is refused in plain words, not drawn wrong

@@ -904,7 +904,7 @@ mod tests {
         let m = read("dnxhr444_256.mov");
         assert_eq!((get(&m, "codec").0, get(&m, "bit depth").0), ("dnxhr 444 · AVdh", "10-bit · 4:4:4"));
         // rgb from the header, and from the blocks of a header that allows the color transform (`dnx::read`)
-        for name in ["dnxhr444_rgb_256.mov", "dnxhr444_act_rgb_256.mov"] {
+        for name in ["dnxhr444_rgb_256.mov", "dnxhr444_act_rgb_256.mov", "dnxhr444_act_rgb_256.mxf"] {
             let m = read(name);
             assert_eq!(get(&m, "bit depth").0, "10-bit · rgb", "{name}");
             assert_eq!(get(&m, "color"), ("rgb · primaries not stated · transfer not stated", Tone::Plain), "{name}");

@@ -2,7 +2,7 @@
 //! stream, software otherwise. a frame between key frames cannot be reached directly: the loader goes back to the key
 //! frame before it and decodes forward, keeping what it passes.
 
-use super::dec::{Decoder, Hardware, Layout, Picture, Rgb};
+use super::dec::{Decoder, Hardware, Layout, Picture};
 use super::dnx;
 use super::ff::{Input, Sample};
 use super::source::{self, Loader, Source};
@@ -111,7 +111,7 @@ impl VideoLane {
         }
         // a dnx 4:4:4 picture says from its blocks whether it is rgb, which ffmpeg does not pass on (`media::dnx`)
         let dnx = input.first_video().filter(|v| v.index == stream && v.codec_name == "dnxhd").map(|_| samples.first().ok_or("no frames listed").map_err(str::to_string).and_then(|s| dnx::read(path, s))).transpose()?;
-        let layout = first.layout(dnx.filter(|h| h.rgb).map(|_| Rgb::RedGreenBlue))?;
+        let layout = first.layout(dnx.is_some_and(|h| h.rgb))?;
         let hidden = samples.iter().filter(|s| s.hidden).count();
         // frame n is at about place n + hidden, as `load` takes it
         let keys = if alone { Vec::new() } else { (hidden..samples.len()).filter(|&at| samples[at].key).map(|at| at - hidden).collect() };

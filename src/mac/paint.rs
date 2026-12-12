@@ -3,7 +3,7 @@
 use super::metal::{Constants, Gpu, Shader, Texture, CONSTANTS_MSL};
 use crate::media::clip::{Clip, Lane};
 use crate::media::color;
-use crate::media::dec::{Layout, Picture, Rgb};
+use crate::media::dec::{Layout, Picture};
 use crate::media::hap::Tex;
 use crate::media::source::Frame;
 use crate::media::still::Samples;
@@ -103,11 +103,9 @@ static inline float4 texel(PLANES, constant Constants& k, int2 p) {
         stored = mix(top, bottom, w.y);
     }
     float2 c = stored * k.scale_offset.z + k.scale_offset.w;
-#if defined(RED_FIRST)
+#ifdef RGB
+    // the planes are red, green and blue
     return float4(y, c.x, c.y, ALPHA_AT(p));
-#elif defined(RGB)
-    // the planes are green, blue and red
-    return float4(c.y, y, c.x, ALPHA_AT(p));
 #else
     return float4(y + k.matrix_.x * c.y, y + k.matrix_.y * c.x + k.matrix_.z * c.y, y + k.matrix_.w * c.x, ALPHA_AT(p));
 #endif
@@ -156,7 +154,7 @@ impl Paint {
             }
             Lane::Video(video) => {
                 let layout = video.layout;
-                let c = if layout.rgb.is_some() { color::rgb_planes(layout.stored) } else { color::conversion(layout.stored, layout.matrix) };
+                let c = if layout.rgb { color::rgb_planes(layout.stored) } else { color::conversion(layout.stored, layout.matrix) };
                 let constants = Constants {
                     chroma_per_luma: [1.0 / (1 << layout.chroma_shift.0) as f32, 1.0 / (1 << layout.chroma_shift.1) as f32],
                     scale_offset: [c.y_scale, c.y_offset, c.c_scale, c.c_offset],
@@ -175,11 +173,7 @@ impl Paint {
                     let sizes = [(clip.width, clip.height), chroma, chroma, (clip.width, clip.height)];
                     let planes = sizes[..if layout.alpha { 4 } else { 3 }].iter().map(|&(w, h)| gpu.dynamic_texture(w as u32, h as u32, format)).collect::<Result<Vec<_>, _>>()?;
                     let alpha = if layout.alpha { "#define ALPHA\n" } else { "" };
-                    let rgb = match layout.rgb {
-                        Some(Rgb::RedGreenBlue) => "#define RED_FIRST\n",
-                        Some(Rgb::GreenBlueRed) => "#define RGB\n",
-                        None => "",
-                    };
+                    let rgb = if layout.rgb { "#define RGB\n" } else { "" };
                     (format!("{alpha}{rgb}{CONSTANTS_MSL}\n{YCBCR}\n{MAIN}"), Painter::Planes { planes, layout }, constants)
                 }
             }

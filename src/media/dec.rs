@@ -51,17 +51,9 @@ pub struct Layout {
     pub siting_assumed: bool,
     /// true when the picture has a plane of alpha, as big as luma (prores 4444)
     pub alpha: bool,
-    /// planes of rgb, drawn with no matrix: `matrix` and `chroma_shift` say nothing then
-    pub rgb: Option<Rgb>,
-}
-
-/// the order of a picture's rgb planes.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Rgb {
-    /// ffmpeg's own order
-    GreenBlueRed,
-    /// avid dnx's, which ffmpeg hands over as it is (`media::dnx`)
-    RedGreenBlue,
+    /// planes of red, green and blue (avid dnx's, which ffmpeg hands over in that order, labeled otherwise:
+    /// `media::dnx`), drawn with no matrix: `matrix` and `chroma_shift` say nothing then
+    pub rgb: bool,
 }
 
 /// one decoded frame, owned. software: its planes live in ffmpeg's buffers. hardware: it holds a decoder surface, which
@@ -96,9 +88,9 @@ impl Picture {
         unsafe { std::mem::transmute::<i32, ffi::AVPixelFormat>((*self.0).format) }
     }
 
-    /// the layout, or why this picture cannot be drawn yet. `rgb` takes a 4:4:4 picture's planes as rgb in that order,
-    /// whatever ffmpeg labels them.
-    pub fn layout(&self, rgb: Option<Rgb>) -> Result<Layout, String> {
+    /// the layout, or why this picture cannot be drawn yet. `rgb` takes a 4:4:4 picture's planes as red, green and
+    /// blue, whatever ffmpeg labels them; without it, ffmpeg's own rgb does not play yet.
+    pub fn layout(&self, rgb: bool) -> Result<Layout, String> {
         use ffi::AVPixelFormat as F;
         unsafe {
             let f = &*self.0;
@@ -118,13 +110,14 @@ impl Picture {
                 F::AV_PIX_FMT_GBRP12LE => (12, (0, 0)),
                 _ => return Err(format!("pictures stored as {} do not play yet", name())),
             };
-            let rgb = match rgb {
-                Some(_) if chroma_shift != (0, 0) || matches!(samples, F::AV_PIX_FMT_YUVA444P10LE | F::AV_PIX_FMT_YUVA444P12LE) => return Err(format!("pictures stored as {} are not rgb", name())),
-                Some(order) => Some(order),
-                None => matches!(samples, F::AV_PIX_FMT_GBRP10LE | F::AV_PIX_FMT_GBRP12LE).then_some(Rgb::GreenBlueRed),
-            };
+            if rgb && (chroma_shift != (0, 0) || matches!(samples, F::AV_PIX_FMT_YUVA444P10LE | F::AV_PIX_FMT_YUVA444P12LE)) {
+                return Err(format!("pictures stored as {} are not rgb", name()));
+            }
+            if !rgb && matches!(samples, F::AV_PIX_FMT_GBRP10LE | F::AV_PIX_FMT_GBRP12LE) {
+                return Err(format!("pictures stored as rgb planes ({}) do not play yet", name()));
+            }
             // rgb is full range unless the file says video range
-            let full_range = f.color_range == ffi::AVColorRange::AVCOL_RANGE_JPEG || matches!(samples, F::AV_PIX_FMT_YUVJ420P | F::AV_PIX_FMT_YUVJ422P | F::AV_PIX_FMT_YUVJ444P) || (rgb.is_some() && f.color_range != ffi::AVColorRange::AVCOL_RANGE_MPEG);
+            let full_range = f.color_range == ffi::AVColorRange::AVCOL_RANGE_JPEG || matches!(samples, F::AV_PIX_FMT_YUVJ420P | F::AV_PIX_FMT_YUVJ422P | F::AV_PIX_FMT_YUVJ444P) || (rgb && f.color_range != ffi::AVColorRange::AVCOL_RANGE_MPEG);
             let (matrix, matrix_assumed) = match f.colorspace {
                 ffi::AVColorSpace::AVCOL_SPC_BT709 => (Matrix::Bt709, false),
                 ffi::AVColorSpace::AVCOL_SPC_BT470BG | ffi::AVColorSpace::AVCOL_SPC_SMPTE170M => (Matrix::Bt601, false),

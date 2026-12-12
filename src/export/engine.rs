@@ -1043,7 +1043,7 @@ mod tests {
     /// from a header without the color transform and from one that allows it (`media::dnx`)
     #[test]
     fn dnx_rgb_exports_in_its_own_colors() {
-        let clips = ["dnxhr444_rgb_256.mov", "dnxhr444_act_rgb_256.mov"];
+        let clips = ["dnxhr444_rgb_256.mov", "dnxhr444_act_rgb_256.mov", "dnxhr444_act_rgb_256.mxf"];
         let dir = scratch("export-dnx-rgb", &clips);
         let mut exports = list();
         for clip in clips {
@@ -1059,14 +1059,16 @@ mod tests {
             let out = std::process::Command::new(probe::program().unwrap()).args(["-hide_banner", "-loglevel", "error", "-i"]).arg(path).args(["-frames:v", "1", "-vf", "scale=out_range=pc,format=rgb24", "-f", "rawvideo", "pipe:1"]).output().unwrap();
             [32, 96, 160, 224].map(|x| { let at = (72 * 256 + x) * 3; [out.stdout[at], out.stdout[at + 1], out.stdout[at + 2]] })
         };
-        for clip in clips {
-            let stem = clip.trim_end_matches(".mov");
-            for made in [dir.join(format!("{stem}_prores.mov")), dir.join(format!("{stem}_png")).join(format!("{stem}.0000.png"))] {
-                let got = bars(&made);
-                let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 3);
-                assert!(near(got[0], [255, 0, 0]) && near(got[1], [0, 255, 0]) && near(got[2], [0, 0, 255]) && near(got[3], [128, 128, 128]), "{}: {got:?}", made.display());
+        for row in exports.rows() {
+            // a still sequence is a folder of one frame here
+            let folder = row.to.is_dir();
+            let made = if folder { std::fs::read_dir(&row.to).unwrap().flatten().next().unwrap().path() } else { row.to.clone() };
+            let got = bars(&made);
+            let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 3);
+            assert!(near(got[0], [255, 0, 0]) && near(got[1], [0, 255, 0]) && near(got[2], [0, 0, 255]) && near(got[3], [128, 128, 128]), "{}: {got:?}", made.display());
+            if folder {
+                tidy_frames(&row.to);
             }
-            tidy_frames(&dir.join(format!("{stem}_png")));
         }
         tidy(&dir);
     }

@@ -706,7 +706,7 @@ mod tests {
         assert_eq!(none.clock, Some(Timecode::counted(none.timeline.fps().round() as u32)));
         assert_eq!(Input::open(&media("hap_64.mov")).unwrap().timecode_base(), None);
     }
-    use crate::media::dec::{Picture, Rgb};
+    use crate::media::dec::Picture;
     use crate::media::source::{Frame, Source};
     use crate::media::still::Samples;
     use crate::play::Transport;
@@ -749,7 +749,7 @@ mod tests {
     /// 4:4:4 coded as y'cbcr is not rgb
     #[test]
     fn dnx_stored_as_rgb_plays() {
-        for (name, rgb) in [("dnxhr444_rgb_256.mov", Some(Rgb::RedGreenBlue)), ("dnxhr444_act_rgb_256.mov", Some(Rgb::RedGreenBlue)), ("dnxhr444_256.mov", None)] {
+        for (name, rgb) in [("dnxhr444_rgb_256.mov", true), ("dnxhr444_act_rgb_256.mov", true), ("dnxhr444_act_rgb_256.mxf", true), ("dnxhr444_256.mov", false)] {
             let mut c = Clip::open(&media(name)).unwrap_or_else(|e| panic!("{e}"));
             assert_eq!((c.codec, c.timeline.frames(), c.width, c.height), ("dnx", 1, 256, 144), "{name}");
             c.start(None).unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -790,7 +790,7 @@ mod tests {
 
     /// a number that changes when a picture's luma changes.
     fn luma(picture: &Picture, width: usize) -> u64 {
-        let layout = picture.layout(None).expect("layout");
+        let layout = picture.layout(false).expect("layout");
         let (data, stride, rows) = picture.plane(0, layout.chroma_shift);
         let row_bytes = width * (layout.stored.texel_bits as usize / 8);
         (0..rows).flat_map(|r| &data[r * stride..r * stride + row_bytes]).fold(0xcbf29ce484222325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x100000001b3))

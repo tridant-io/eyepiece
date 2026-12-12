@@ -3675,7 +3675,7 @@ mod tests {
     fn dnx_rgb_is_drawn_in_its_own_colors() {
         let mut gpu = Gpu::offscreen().expect("a graphics device");
         (gpu.w, gpu.h) = (256, 144);
-        for name in ["dnxhr444_rgb_256.mov", "dnxhr444_act_rgb_256.mov"] {
+        for name in ["dnxhr444_rgb_256.mov", "dnxhr444_act_rgb_256.mov", "dnxhr444_act_rgb_256.mxf"] {
             let mut clip = Clip::open(&format!("{}/tests/media/{name}", env!("CARGO_MANIFEST_DIR"))).expect("open");
             clip.start(None).expect("start");
             let mut view = View::new(&gpu, clip, 60.0).expect("view");

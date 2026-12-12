@@ -31,6 +31,8 @@ $at = @(0..($b.Length - 0x2d) | Where-Object { $b[$_] -eq 0 -and $b[$_ + 1] -eq 
 if ($at.Count -ne 1) { throw "dnxhr444_rgb_256.mov: $($at.Count) frame headers found, not 1" }
 $b[$at[0] + 0x2c] = $b[$at[0] + 0x2c] -bor 1
 [IO.File]::WriteAllBytes((Out-Clip 'dnxhr444_act_rgb_256.mov'), $b)
+# the same frame in mxf, as adobe writes it
+ffmpeg -v error -y -i (Out-Clip 'dnxhr444_act_rgb_256.mov') -c copy (Out-Clip 'dnxhr444_act_rgb_256.mxf')
 ffmpeg -v error -y -f lavfi -i 'testsrc2=s=256x144:r=24' -f lavfi -i 'sine=f=440:r=48000:d=0.125' -frames:v 3 -c:v dnxhd -profile:v dnxhr_lb -pix_fmt yuv422p -c:a pcm_s24le -shortest -timecode '01:00:00:00' (Out-Clip 'dnxhr_lb_256.mxf')
 ffmpeg -v error -y -f lavfi -i 'testsrc2=s=256x120:r=24' -frames:v 3 -c:v dnxhd -profile:v dnxhr_lb -pix_fmt yuv422p -an -f mxf_opatom (Out-Clip 'dnxhr_lb_atom_256.mxf')
 # other codecs in mxf: h.264 with b-frames and key frames 8 apart, and prores

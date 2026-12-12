@@ -722,7 +722,7 @@ pub(crate) mod tests {
 
     /// a number that changes when a picture's luma changes.
     fn luma(picture: &Picture, width: usize) -> u64 {
-        let layout = picture.layout(None).expect("layout");
+        let layout = picture.layout(false).expect("layout");
         let (data, stride, rows) = picture.plane(0, layout.chroma_shift);
         let row_bytes = width * (layout.stored.texel_bits as usize / 8);
         (0..rows).flat_map(|r| &data[r * stride..r * stride + row_bytes]).fold(0xcbf29ce484222325u64, |h, &b| (h ^ b as u64).wrapping_mul(0x100000001b3))
