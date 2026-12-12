@@ -51,6 +51,9 @@ pub struct Layout {
     pub siting_assumed: bool,
     /// true when the picture has a plane of alpha, as big as luma (prores 4444)
     pub alpha: bool,
+    /// true when the three planes are green, blue and red (dnxhr 444 without its color transform), drawn with no
+    /// matrix: `matrix` and `chroma_shift` say nothing then
+    pub rgb: bool,
 }
 
 /// one decoded frame, owned. software: its planes live in ffmpeg's buffers. hardware: it holds a decoder surface, which
@@ -102,10 +105,13 @@ impl Picture {
                 F::AV_PIX_FMT_P410LE | F::AV_PIX_FMT_YUV444P10LE | F::AV_PIX_FMT_YUVA444P10LE => (10, (0, 0)),
                 F::AV_PIX_FMT_YUV422P12LE => (12, (1, 0)),
                 F::AV_PIX_FMT_YUV444P12LE | F::AV_PIX_FMT_YUVA444P12LE => (12, (0, 0)),
-                F::AV_PIX_FMT_GBRP10LE | F::AV_PIX_FMT_GBRP12LE => return Err(format!("pictures stored as rgb planes ({}) do not play yet", name())),
+                F::AV_PIX_FMT_GBRP10LE => (10, (0, 0)),
+                F::AV_PIX_FMT_GBRP12LE => (12, (0, 0)),
                 _ => return Err(format!("pictures stored as {} do not play yet", name())),
             };
-            let full_range = f.color_range == ffi::AVColorRange::AVCOL_RANGE_JPEG || matches!(samples, F::AV_PIX_FMT_YUVJ420P | F::AV_PIX_FMT_YUVJ422P | F::AV_PIX_FMT_YUVJ444P);
+            let rgb = matches!(samples, F::AV_PIX_FMT_GBRP10LE | F::AV_PIX_FMT_GBRP12LE);
+            // rgb is full range unless the file says video range
+            let full_range = f.color_range == ffi::AVColorRange::AVCOL_RANGE_JPEG || matches!(samples, F::AV_PIX_FMT_YUVJ420P | F::AV_PIX_FMT_YUVJ422P | F::AV_PIX_FMT_YUVJ444P) || (rgb && f.color_range != ffi::AVColorRange::AVCOL_RANGE_MPEG);
             let (matrix, matrix_assumed) = match f.colorspace {
                 ffi::AVColorSpace::AVCOL_SPC_BT709 => (Matrix::Bt709, false),
                 ffi::AVColorSpace::AVCOL_SPC_BT470BG | ffi::AVColorSpace::AVCOL_SPC_SMPTE170M => (Matrix::Bt601, false),
@@ -127,7 +133,7 @@ impl Picture {
                 _ => (0.0, 0.5, true),
             };
             let siting = (if chroma_shift.0 > 0 { across } else { 0.0 }, if chroma_shift.1 > 0 { down } else { 0.0 });
-            Ok(Layout { hardware, stored, chroma_shift, matrix, matrix_assumed, siting, siting_assumed: siting_assumed && chroma_shift != (0, 0), alpha: matches!(samples, F::AV_PIX_FMT_YUVA444P10LE | F::AV_PIX_FMT_YUVA444P12LE) })
+            Ok(Layout { hardware, stored, chroma_shift, matrix, matrix_assumed, siting, siting_assumed: siting_assumed && chroma_shift != (0, 0), alpha: matches!(samples, F::AV_PIX_FMT_YUVA444P10LE | F::AV_PIX_FMT_YUVA444P12LE), rgb })
         }
     }
 

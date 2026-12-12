@@ -78,6 +78,13 @@ pub fn conversion(stored: Stored, matrix: Matrix) -> Conversion {
     }
 }
 
+/// for planes of red, green and blue: each is brought to 0..1 as luma is, with no matrix. the shader takes them as they
+/// come out (its `RGB`), so the matrix terms are unused
+pub fn rgb_planes(stored: Stored) -> Conversion {
+    let c = conversion(stored, Matrix::Bt709);
+    Conversion { c_scale: c.y_scale, c_offset: c.y_offset, ..c }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

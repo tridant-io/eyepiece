@@ -142,7 +142,8 @@ impl Meta {
                 2 => row("range", "full", Tone::Plain),
                 _ => row("range", "not stated in file. shown as video range", Tone::Assumed),
             };
-            (codec, depth, alpha, vec![color_row([container[0], container[1], matrix], video.height), range])
+            let rgb = header.as_ref().is_ok_and(|h| h.rgb);
+            (codec, depth, alpha, vec![color_row_of([container[0], container[1], matrix], video.height, rgb), range])
         } else {
             let probed = match video.codec_name.as_str() {
                 "h264" | "hevc" => input.probe(),
@@ -585,6 +586,11 @@ fn matrix_name(m: Matrix) -> &'static str {
 
 /// the color row from h.273 codes: primaries, transfer, matrix.
 fn color_row([primaries, transfer, matrix]: [i32; 3], height: usize) -> Row {
+    color_row_of([primaries, transfer, matrix], height, false)
+}
+
+/// `rgb`: the picture is planes of rgb, drawn with no matrix
+fn color_row_of([primaries, transfer, matrix]: [i32; 3], height: usize, rgb: bool) -> Row {
     let named = |code: i32, names: &[(i32, &str)]| match names.iter().find(|n| n.0 == code) {
         Some(n) => n.1.to_string(),
         None if matches!(code, 2 | 3) => "not stated".to_string(),
@@ -596,6 +602,9 @@ fn color_row([primaries, transfer, matrix]: [i32; 3], height: usize) -> Row {
         named(transfer, &[(0, "not stated"), (1, "bt.709"), (6, "smpte 170m"), (8, "linear"), (13, "srgb"), (14, "bt.2020 10-bit"), (15, "bt.2020 12-bit"), (16, "pq"), (18, "hlg")]),
     );
     let assumed = matrix_name(Matrix::assumed(height));
+    if rgb {
+        return row("color", format!("rgb · {rest}"), Tone::Plain);
+    }
     match converts_with(matrix) {
         Some(_) => row("color", format!("matrix {} · {rest}", named(matrix, &[(1, "bt.709"), (5, "bt.470bg"), (6, "smpte 170m"), (9, "bt.2020 nc")])), Tone::Plain),
         None if matches!(matrix, 2 | 3) => row("color", format!("matrix not stated in file. shown as {assumed} · {rest}"), Tone::Assumed),
@@ -954,7 +963,9 @@ mod tests {
 
         let m = read("dnxhr444_256.mov");
         assert_eq!((get(&m, "codec").0, get(&m, "bit depth").0), ("dnxhr 444 · AVdh", "10-bit · 4:4:4"));
-        assert_eq!(get(&read("dnxhr444_rgb_256.mov"), "bit depth").0, "10-bit · rgb");
+        let m = read("dnxhr444_rgb_256.mov");
+        assert_eq!(get(&m, "bit depth").0, "10-bit · rgb");
+        assert_eq!(get(&m, "color"), ("rgb · primaries not stated · transfer not stated", Tone::Plain));
 
         // mxf names no four-letter tag
         let m = read("dnxhr_lb_256.mxf");

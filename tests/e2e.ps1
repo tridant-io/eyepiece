@@ -650,6 +650,9 @@ foreach ($clip in 'dnxhr_hqx_256.mov', 'dnxhr_lb_256.mxf') {
     Send-Key 0x46; Assert-Frame "$($clip): a step back" 1 3 'software'
     Stop-Player
 }
+Start-Player (Join-Path $media 'dnxhr444_rgb_256.mov')
+Assert-Frame 'dnxhr 444 stored as rgb opens, decoded in software' 0 1 'software'
+Stop-Player
 
 # ---- stills: a numbered run is one clip, opened on the frame of the file given; a frame with no file says so
 Start-Player (Join-Path $media 'seq.0004.png')

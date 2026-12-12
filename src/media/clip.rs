@@ -741,11 +741,13 @@ mod tests {
         assert_eq!(Clip::open(&media("prores_64.mxf")).expect("prores in mxf").timeline.frames(), 4);
     }
 
-    /// dnx stored as rgb (a 4:4:4 picture without its color transform) is refused in plain words, not drawn wrong
+    /// dnx stored as rgb (a 4:4:4 picture without its color transform) plays, every frame
     #[test]
-    fn dnx_stored_as_rgb_is_refused_plainly() {
-        let refused = Clip::open(&media("dnxhr444_rgb_256.mov")).err().expect("refused");
-        assert!(refused.contains("stored as rgb") && refused.ends_with("do not play yet"), "{refused}");
+    fn dnx_stored_as_rgb_plays() {
+        let c = Clip::open(&media("dnxhr444_rgb_256.mov")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((c.codec, c.timeline.frames(), c.width, c.height), ("dnx", 1, 256, 144));
+        let Lane::Video(video) = &c.lane else { panic!("not the video lane") };
+        assert!(video.layout.rgb);
     }
 
     /// a file tagged to be turned is turned as ffmpeg's own player turns it, measured (2026-11-24) with its autorotate

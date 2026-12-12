@@ -3667,6 +3667,33 @@ mod tests {
         }
     }
 
+    /// a picture stored as planes of rgb (dnxhr 444 without its color transform: green, blue, red, as ffmpeg puts them)
+    /// is drawn as those values, with no matrix: every pixel is checked against the decoder's own planes. this one says
+    /// full range
+    #[test]
+    fn rgb_planes_are_drawn_as_they_are() {
+        let mut gpu = Gpu::offscreen().expect("a graphics device");
+        (gpu.w, gpu.h) = (256, 144);
+        let mut clip = Clip::open(&format!("{}/tests/media/dnxhr444_rgb_256.mov", env!("CARGO_MANIFEST_DIR"))).expect("open");
+        clip.start(None).expect("start");
+        let mut view = View::new(&gpu, clip, 60.0).expect("view");
+        assert!(view.load(&gpu, Duration::from_secs(20)), "the first frame arrived");
+        let Lane::Video(video) = &view.clip.lane else { panic!("a clip ffmpeg decodes") };
+        let layout = video.layout;
+        assert!(layout.rgb && layout.stored.full_range && layout.chroma_shift == (0, 0));
+        let Frame::Ready(picture) = video.source.get(0, Duration::from_secs(20)) else { panic!("the first frame") };
+        let sample = |plane: usize, x: usize, y: usize| {
+            let (data, stride, _) = picture.plane(plane, (0, 0));
+            u16::from_le_bytes([data[y * stride + x * 2], data[y * stride + x * 2 + 1]]) as f32 / 1023.0
+        };
+        let read = view.read(&gpu, 256, 144).expect("the frame");
+        let worst = (0..256 * 144)
+            .flat_map(|i| [(i, 0, 2), (i, 1, 0), (i, 2, 1)])
+            .map(|(i, channel, plane)| (read[i * 4 + channel] as f32 / 65535.0 - sample(plane, i % 256, i / 256)).abs())
+            .fold(0.0, f32::max);
+        assert!(worst < 1.0 / 1023.0, "the worst sample is {:.2} code values of 10 bits off", worst * 1023.0);
+    }
+
     /// a sound file in a view (the owner, 2026-12-04): no painter and nothing to draw or read back, its frame shown
     /// as soon as it is asked for, so play is never held for one. the keys that look at a picture do nothing, a new
     /// rate counts its frames again, its exact length corrects the count, and the title says its sound
