@@ -130,7 +130,7 @@ impl Meta {
             let codec = row("codec", if video.tag == 0 { name } else { format!("{name} · {tag}") }, Tone::Plain);
             let (depth, alpha, matrix) = match &header {
                 Ok(h) => (
-                    row("bit depth", format!("{}-bit · {}", h.bits, if !h.full_chroma { "4:2:2" } else if h.rgb { "rgb" } else { "4:4:4" }), Tone::Plain),
+                    row("bit depth", format!("{}-bit · {}", h.bits, if !h.full_chroma { "4:2:2" } else if h.rgb { "rgb" } else { "4:4:4 · y'cbcr or rgb by block" }), Tone::Plain),
                     if h.alpha { row("alpha", "in the file, not decoded yet. shown as opaque", Tone::Assumed) } else { row("alpha", "none", Tone::Plain) },
                     h.matrix,
                 ),
@@ -902,7 +902,7 @@ mod tests {
         assert!(get(&m, "color").0.starts_with("matrix bt.709 · "), "{}", get(&m, "color").0);
 
         let m = read("dnxhr444_256.mov");
-        assert_eq!((get(&m, "codec").0, get(&m, "bit depth").0), ("dnxhr 444 · AVdh", "10-bit · 4:4:4"));
+        assert_eq!((get(&m, "codec").0, get(&m, "bit depth").0), ("dnxhr 444 · AVdh", "10-bit · 4:4:4 · y'cbcr or rgb by block"));
         // rgb from the header
         let m = read("dnxhr444_rgb_256.mov");
         assert_eq!(get(&m, "bit depth").0, "10-bit · rgb");
@@ -911,7 +911,7 @@ mod tests {
         // range the file states or the one assumed: these state full, nothing and video
         for (name, range) in [("dnxhr444_act_rgb_256.mov", ("full", Tone::Plain)), ("dnxhr444_act_rgb_256.mxf", ("not stated in file. shown as video range", Tone::Assumed)), ("dnxhr444_mixed_256.mov", ("video", Tone::Plain))] {
             let m = read(name);
-            assert_eq!(get(&m, "bit depth").0, "10-bit · 4:4:4", "{name}");
+            assert_eq!(get(&m, "bit depth").0, "10-bit · 4:4:4 · y'cbcr or rgb by block", "{name}");
             assert!(get(&m, "color").0.starts_with("matrix bt.709 · "), "{name}: {}", get(&m, "color").0);
             assert_eq!(get(&m, "range"), range, "{name}");
         }
