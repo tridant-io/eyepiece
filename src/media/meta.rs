@@ -961,6 +961,8 @@ mod tests {
         assert_eq!((get(&m, "codec").0, get(&m, "bit depth").0, get(&m, "range").0), ("dnxhr lb", "8-bit · 4:2:2", "video"));
         assert!(get(&m, "frames").0.starts_with("3 · numbered 0 to 2"), "{}", get(&m, "frames").0);
         assert!(get(&m, "timecode").0.starts_with("01:00:00:00"), "{}", get(&m, "timecode").0);
+        // 120 lines, stored in the mxf as 128
+        assert_eq!(get(&read("dnxhr_lb_atom_256.mxf"), "size").0, "256 × 120");
     }
 
     #[test]

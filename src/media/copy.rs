@@ -240,10 +240,6 @@ impl Source {
         // a table's times count from the first frame, which is placed by when it is shown: among the first packets,
         // after what an edit list hides, frames being stored at most 16 places from where they are shown
         let hidden = samples.iter().filter(|s| s.hidden).count();
-        // ffmpeg's mxf writer wants the pixels' format, which its reader leaves to a probe
-        if input.format_name() == "mxf" {
-            input.probe()?;
-        }
         let first = first_shown(&mut input, video.index, hidden + 16)?;
         let times = timeline.times.iter().map(|t| t - timeline.times[0] + first).collect();
         Ok(Source { input, video: video.index, time_base: video.time_base, samples, times, timeline })

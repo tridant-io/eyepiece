@@ -719,9 +719,10 @@ mod tests {
         assert_eq!((c.codec, c.timeline.frames(), c.rate_text().as_str()), ("h.264", 12, "30 fps"));
         let c = Clip::open(&media("prores_64.mov")).expect("open");
         assert_eq!((c.codec, c.timeline.frames()), ("prores", 4));
-        for name in ["dnxhr_hqx_256.mov", "dnxhr_lb_256.mxf", "dnxhr_lb_atom_256.mxf"] {
+        // the op-atom clip is 120 lines, which mxf states as 128 stored: the picture is the 120 the stream holds
+        for (name, height) in [("dnxhr_hqx_256.mov", 144), ("dnxhr_lb_256.mxf", 144), ("dnxhr_lb_atom_256.mxf", 120)] {
             let c = Clip::open(&media(name)).unwrap_or_else(|e| panic!("{e}"));
-            assert_eq!((c.codec, c.timeline.frames(), c.rate_text().as_str(), c.width, c.height), ("dnx", 3, "24 fps", 256, 144), "{name}");
+            assert_eq!((c.codec, c.timeline.frames(), c.rate_text().as_str(), c.width, c.height), ("dnx", 3, "24 fps", 256, height), "{name}");
             // decoded in software everywhere: no graphics device decodes dnx, so it need not wait for one
             assert!(matches!(c.lane, Lane::Video(_)), "{name} waits for the device");
         }

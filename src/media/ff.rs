@@ -125,6 +125,8 @@ pub struct Input {
     pub ctx: *mut ffi::AVFormatContext,
     pb: *mut ffi::AVIOContext,
     io: *mut Io,
+    /// a second probe of an mxf crashes ffmpeg's reader, so a file is probed once
+    probed: bool,
 }
 
 // the context is only ever used by the thread that holds the Input
@@ -149,7 +151,13 @@ impl Input {
                 drop(Box::from_raw(io));
                 return Err(format!("{path}: {}", err(r)));
             }
-            Ok(Input { ctx, pb, io })
+            let mut input = Input { ctx, pb, io, probed: false };
+            // mxf's reader gives the picture's stored height (1088 for 1080 lines) and no pixel format (which a copy
+            // into mxf needs), which only a probe of the stream puts right
+            if input.format_name() == "mxf" {
+                input.probe().map_err(|e| format!("{path}: {e}"))?;
+            }
+            Ok(input)
         }
     }
 
@@ -405,9 +413,15 @@ impl Input {
     /// reads and decodes the first packets until every stream's parameters are filled in. what it fills mixes the
     /// file's own values with the decoder's defaults (adr 0003), so callers take only what they can tell apart.
     pub fn probe(&mut self) -> Result<(), String> {
+        if self.probed {
+            return Ok(());
+        }
         match unsafe { ffi::avformat_find_stream_info(self.ctx, ptr::null_mut()) } {
             r if r < 0 => Err(err(r)),
-            _ => Ok(()),
+            _ => {
+                self.probed = true;
+                Ok(())
+            }
         }
     }
 
