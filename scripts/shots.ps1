@@ -43,8 +43,8 @@ $null = Shot 'guides' $Guides @('pin_controls = on') 'key:44;wait:200;key:43;wai
 $null = Shot 'metadata' $Meta @() 'key:49;wait:1500'
 # loop analysis, and the loop menu open
 $null = Shot 'loop-analysis' $Loop @('pin_controls = on') 'key:41;wait:2500;click:955,693;wait:700'
-# a played folder with its list open from its tab's clip name
-$null = Shot 'played-folder' $Folder @('pin_controls = on') 'wait:2500;key:20;wait:300;move:230,16;click:230,16;wait:900'
+# a folder opens in the browser. shift + enter plays it, so the shot shows the clip list and keeps pinned folders out.
+$null = Shot 'played-folder' $Folder @('pin_controls = on') 'wait:2500;key:0D:1;wait:2000;key:20;wait:500;move:107,16;click:107,16;wait:900'
 # the browser on the renders, list and gallery, the first card picked, wide enough for every column of the path. the
 # sidebar names this pc's pinned folders: it is cut off
 if (Shot 'browser' '' @("browser_folder = $Renders", 'browser_view = both', 'browser_main_width = 380') 'wait:2500;key:28;wait:300;key:27;wait:1800' @{ W = 1440 }) {
