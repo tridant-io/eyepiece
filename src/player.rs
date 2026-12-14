@@ -3713,11 +3713,27 @@ mod tests {
                 clips.push(format!("MOV_export/DNx{profile}_{depth}bit.mov"));
             }
             for name in clips {
-                let mut clip = Clip::open(&folder.join(&name).to_string_lossy()).unwrap_or_else(|e| panic!("{name}: {e}"));
+                let path = folder.join(&name);
+                let path = path.to_string_lossy();
+                let meta = Meta::read(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
+                let depth = &meta.groups.iter().flatten().find(|r| r.label == "bit depth").unwrap().value;
+                let decoded = match profile {
+                    "HQX" | "444" if name.starts_with("MXF_Op") => 10,
+                    "HQX" | "444" => 12,
+                    _ => 8,
+                };
+                let expected = if name.ends_with("_10bit.mov") {
+                    format!("10-bit avid · {decoded}-bit decoded · ")
+                } else {
+                    format!("{decoded}-bit · ")
+                };
+                assert!(depth.starts_with(&expected), "{name}: {depth}");
+                let mut clip = Clip::open(&path).unwrap_or_else(|e| panic!("{name}: {e}"));
                 assert_eq!((clip.codec, clip.width, clip.height, clip.timeline.frames(), clip.rate_text().as_str()), ("dnx", 1920, 1080, 120, "24 fps"), "{name}");
                 assert_eq!(clip.clock.unwrap().at(0), "01:00:00:00", "{name}");
                 clip.start(None).expect("start");
                 let mut view = View::new(&gpu, clip, 60.0).expect("view");
+                assert_eq!(view.depth(), decoded, "{name}");
                 for frame in (0..120).chain([8, 119, 0, 60, 59]) {
                     view.transport.go(frame as i64);
                     view.load(&gpu, Duration::from_secs(20));

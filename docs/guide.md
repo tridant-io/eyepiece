@@ -135,7 +135,9 @@ click or drag to go to a frame: while playing, play goes on from where you let g
 
 rest the pointer on the metadata button to read it. click it or press **I** to pin it. drag it by its header to put it anywhere in the window, and it stays there, the next time too; dragging it while it is up on rest pins it. double-click its header to put it back at the top right. it covers the file, its path, container and date, the codec with its profile and level, size and aspect, frames, rate, bit rate, bit depth, chroma, color and range, alpha, rotation, audio, timecode, key frames and how it is decoded; a sound file's are under [sound files](#sound-files). an svg is a drawing with no pixels of its own: its size is the one it was drawn at, dim, beside the size it states, and it has no bit depth. a value the file does not state is dim, with the assumption in use. faults, such as missing frames or a variable rate, are amber.
 
-for avid dnx, the bit depth comes from the first frame. it can differ from the depth in the file name. for media composer dnx 4:4:4, eyepiece reads the range from the mov track or the mxf picture descriptor. playback and export use those levels, and a trim keeps them. when converting to rgb for png or hap, eyepiece uses the color matrix the dnx frame states.
+for avid dnx, the first frame gives the depth eyepiece decodes. when a media composer mov gives a different export depth, the panel shows both. a 10-bit dnxhr lb mov can read “10-bit avid · 8-bit decoded · 4:2:2”. the file name plays no part.
+
+for media composer dnx 4:4:4, eyepiece reads the range from the mov track or the mxf picture descriptor. playback and export use those levels, and a trim keeps them. when converting to rgb for png or hap, eyepiece uses the color matrix the dnx frame states.
 
 a value's text can be selected: drag across it, down several values too, double-click a word or triple-click a whole value. **ctrl+C** then copies the text, unless marks are selected in markup mode, and a click anywhere else or **esc** lets go of it. **copy all**, at the panel's top, copies every row.
 

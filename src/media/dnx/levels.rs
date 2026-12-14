@@ -1,4 +1,4 @@
-//! range carried outside the dnx frame, in places our ffmpeg does not read. the rgb levels describe the picture
+//! range and depth carried outside the dnx frame, in places our ffmpeg does not read. the rgb levels describe the picture
 //! before the adaptive color transform, so even the blocks coded as y'cbcr have to come back to these levels.
 
 use super::ff;
@@ -132,9 +132,15 @@ fn atom(file: &File, mut within: Range<u64>, kind: &[u8; 4]) -> Option<Range<u64
     None
 }
 
-/// media composer's AVdh entries without ACLR carry its two range codes in the last word of ADHR version 0002.
-/// the requested depth in ADHR can differ from the coded depth, which we always read from the frame.
-pub fn mov(file: &File, track: u32) -> Option<(Levels, bool)> {
+/// media composer's export depth can differ from the frame header even within a single profile.
+pub struct Adhr {
+    pub cid: u32,
+    pub bits: Option<u32>,
+    pub levels: Option<Levels>,
+}
+
+/// ADHR version 0002 on a media composer AVdh track. range and export depth are independent.
+pub fn mov(file: &File, track: u32) -> Option<Adhr> {
     let mut movie = atom(file, 0..file.metadata().ok()?.len(), b"moov")?;
     for _ in 0..64 {
         let tr = atom(file, movie.clone(), b"trak")?;
@@ -163,16 +169,22 @@ pub fn mov(file: &File, track: u32) -> Option<(Levels, bool)> {
         if &data[..4] != b"0002" {
             return None;
         }
-        let rgb = match u32::from_be_bytes(data[4..8].try_into().ok()?) {
-            1270 => true,
-            1271..=1274 => false,
-            _ => return None,
-        };
-        return match u32::from_be_bytes(data[24..].try_into().ok()?) {
-            1 => Some((Levels::Video, rgb)),
-            2 => Some((Levels::Full, rgb)),
+        let cid = u32::from_be_bytes(data[4..8].try_into().ok()?);
+        if !(1270..=1274).contains(&cid) {
+            return None;
+        }
+        let bits = match u32::from_be_bytes(data[12..16].try_into().ok()?) {
+            1 => Some(8),
+            2 => Some(10),
+            3 => Some(12),
             _ => None,
         };
+        let levels = match u32::from_be_bytes(data[24..].try_into().ok()?) {
+            1 => Some(Levels::Video),
+            2 => Some(Levels::Full),
+            _ => None,
+        };
+        return Some(Adhr { cid, bits, levels });
     }
     None
 }
@@ -198,7 +210,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_selected_tracks_version_two_adhr_gives_a_range() {
+    fn only_the_selected_tracks_version_two_adhr_gives_depth_and_range() {
         // replace the 24-byte ACLR and 32-byte ADHR with a 20-byte free atom and a 36-byte ADHR.
         let name = "dnxhr444_act_rgb_256.mov";
         let mut data = std::fs::read(media(name)).unwrap();
@@ -209,12 +221,29 @@ mod tests {
         atoms[23] = 36;
         atoms[31] = b'2';
         let dir = scratch("adhr", &[]);
-        let path = dir.join(name);
-        for (code, expected) in [(1, Some(Levels::Video)), (2, Some(Levels::Full)), (3, None)] {
+        let path = dir.join("no-depth-in-name.mov");
+        for (code, expected, depth, bits) in [
+            (1, Some(Levels::Video), 1, Some(8)),
+            (2, Some(Levels::Full), 2, Some(10)),
+            (3, None, 3, Some(12)),
+            (2, Some(Levels::Full), 4, None),
+        ] {
+            data[start + 40..start + 44].copy_from_slice(&u32::to_be_bytes(depth));
             data[start + 52..start + 56].copy_from_slice(&u32::to_be_bytes(code));
             std::fs::write(&path, &data).unwrap();
             let input = ff::Input::open(path.to_str().unwrap()).unwrap();
             assert_eq!(input.dnx_rgb(0), expected);
+            assert_eq!(input.avid_depth(0, 1270), bits);
+            assert_eq!(input.avid_depth(1, 1270), None);
+            assert_eq!(input.avid_depth(0, 1271), None);
+            let meta = crate::media::meta::Meta::read(path.to_str().unwrap()).unwrap();
+            let value = &meta.groups.iter().flatten().find(|r| r.label == "bit depth").unwrap().value;
+            let expected = match bits {
+                Some(8) => "8-bit avid · 10-bit decoded · ",
+                Some(12) => "12-bit avid · 10-bit decoded · ",
+                _ => "10-bit · ",
+            };
+            assert!(value.starts_with(expected), "{value}");
             assert!(mov(&File::open(&path).unwrap(), 2).is_none());
         }
         data[start + 31] = b'1';

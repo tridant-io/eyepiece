@@ -129,11 +129,15 @@ impl Meta {
             // mxf names a codec by a label of its own, not a four-letter tag
             let codec = row("codec", if video.tag == 0 { name } else { format!("{name} · {tag}") }, Tone::Plain);
             let (depth, alpha, matrix) = match &header {
-                Ok(h) => (
-                    row("bit depth", format!("{}-bit · {}", h.bits, if !h.full_chroma { "4:2:2" } else if h.rgb { "rgb" } else { "4:4:4 · y'cbcr or rgb by block" }), Tone::Plain),
-                    if h.alpha { row("alpha", "in the file, not decoded yet. shown as opaque", Tone::Assumed) } else { row("alpha", "none", Tone::Plain) },
-                    h.matrix,
-                ),
+                Ok(h) => {
+                    let chroma = if !h.full_chroma { "4:2:2" } else if h.rgb { "rgb" } else { "4:4:4 · y'cbcr or rgb by block" };
+                    let depth = match input.avid_depth(video.index, h.cid) {
+                        Some(bits) if bits != h.bits => format!("{bits}-bit avid · {}-bit decoded · {chroma}", h.bits),
+                        _ => format!("{}-bit · {chroma}", h.bits),
+                    };
+                    let alpha = if h.alpha { row("alpha", "in the file, not decoded yet. shown as opaque", Tone::Assumed) } else { row("alpha", "none", Tone::Plain) };
+                    (row("bit depth", depth, Tone::Plain), alpha, h.matrix)
+                }
                 Err(why) => (row("bit depth", why.clone(), Tone::Fault), row("alpha", why.clone(), Tone::Fault), 2),
             };
             // the decoder takes the matrix from the frame header alone; primaries, transfer and range are the

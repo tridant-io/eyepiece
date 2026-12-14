@@ -130,6 +130,8 @@ pub struct Input {
     probed: bool,
     /// the picture stream and its rgb levels, where the dnx container gives them
     dnx_rgb: Option<(usize, Levels)>,
+    /// media composer's export settings, for the metadata panel only
+    adhr: Option<(usize, levels::Adhr)>,
 }
 
 // the context is only ever used by the thread that holds the Input
@@ -154,21 +156,21 @@ impl Input {
                 drop(Box::from_raw(io));
                 return Err(format!("{path}: {}", err(r)));
             }
-            let mut input = Input { ctx, pb, io, probed: false, dnx_rgb: None };
+            let mut input = Input { ctx, pb, io, probed: false, dnx_rgb: None, adhr: None };
             // mxf's reader gives the picture's stored height (1088 for 1080 lines) and no pixel format (which a copy
             // into mxf needs), which only a probe of the stream puts right
             let mxf = input.format_name() == "mxf";
             if mxf {
                 input.probe().map_err(|e| format!("{path}: {e}"))?;
             }
-            input.dnx_rgb = input.read_dnx_levels(mxf);
+            input.dnx_rgb = input.read_dnx_tags(mxf);
             Ok(input)
         }
     }
 
     /// fill in the range tags the demuxers skip. codecpar feeds metadata and the muxer of a trim as well as
     /// decoding. a quicktime track has its own id. in mxf only take the descriptor of a lone picture stream.
-    fn read_dnx_levels(&mut self, mxf: bool) -> Option<(usize, Levels)> {
+    fn read_dnx_tags(&mut self, mxf: bool) -> Option<(usize, Levels)> {
         use ffi::AVColorRange::*;
         unsafe {
             let stream = |i| *(*self.ctx).streams.add(i);
@@ -176,16 +178,21 @@ impl Input {
             let i = pictures.next()?;
             let st = stream(i);
             let par = (*st).codecpar;
-            if (*par).codec_id != ffi::AVCodecID::AV_CODEC_ID_DNXHD || (*par).color_range != AVCOL_RANGE_UNSPECIFIED {
+            if (*par).codec_id != ffi::AVCodecID::AV_CODEC_ID_DNXHD {
                 return None;
             }
             let file = &(*self.io).file;
+            if (*par).codec_tag == u32::from_le_bytes(*b"AVdh") {
+                self.adhr = levels::mov(file, (*st).id as u32).map(|tags| (i, tags));
+            }
+            if (*par).color_range != AVCOL_RANGE_UNSPECIFIED {
+                return None;
+            }
             let (range, rgb) = if mxf && pictures.next().is_none() {
                 (levels::mxf(file)?.levels, true)
-            } else if (*par).codec_tag == u32::from_le_bytes(*b"AVdh") {
-                levels::mov(file, (*st).id as u32)?
             } else {
-                return None;
+                let (_, tags) = self.adhr.as_ref()?;
+                (tags.levels?, tags.cid == 1270)
             };
             (*par).color_range = match range { Levels::Video => AVCOL_RANGE_MPEG, Levels::Full => AVCOL_RANGE_JPEG };
             rgb.then_some((i, range))
@@ -194,6 +201,11 @@ impl Input {
 
     pub fn dnx_rgb(&self, stream: usize) -> Option<Levels> {
         self.dnx_rgb.filter(|&(i, _)| i == stream).map(|(_, range)| range)
+    }
+
+    pub fn avid_depth(&self, stream: usize, cid: u32) -> Option<u32> {
+        let (i, tags) = self.adhr.as_ref()?;
+        if *i == stream && tags.cid == cid { tags.bits } else { None }
     }
 
     /// the first picture stream. an attached picture (an mp3's or m4a's cover art) is no picture of the clip's: a file
