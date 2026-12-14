@@ -137,7 +137,7 @@ impl Meta {
                 Err(why) => (row("bit depth", why.clone(), Tone::Fault), row("alpha", why.clone(), Tone::Fault), 2),
             };
             // the decoder takes the matrix from the frame header alone; primaries, transfer and range are the
-            // container's (mov's aclr and colr, mxf's descriptor)
+            // container's (mov's aclr, adhr and colr, mxf's descriptor)
             let rgb = header.as_ref().is_ok_and(|h| h.rgb);
             let range = match container[3] {
                 1 => row("range", "video", Tone::Plain),
@@ -908,8 +908,8 @@ mod tests {
         assert_eq!(get(&m, "bit depth").0, "10-bit · rgb");
         assert_eq!(get(&m, "color"), ("rgb · primaries not stated · transfer not stated", Tone::Plain));
         // a header that allows the color transform is y'cbcr, its rgb blocks turned into it as they are decoded, at the
-        // range the file states or the one assumed: these state full, nothing and video
-        for (name, range) in [("dnxhr444_act_rgb_256.mov", ("full", Tone::Plain)), ("dnxhr444_act_rgb_256.mxf", ("not stated in file. shown as video range", Tone::Assumed)), ("dnxhr444_mixed_256.mov", ("video", Tone::Plain))] {
+        // range the file states: aclr in mov, component minimum and maximum in mxf
+        for (name, range) in [("dnxhr444_act_rgb_256.mov", ("full", Tone::Plain)), ("dnxhr444_act_rgb_256.mxf", ("full", Tone::Plain)), ("dnxhr444_video_256.mxf", ("video", Tone::Plain)), ("dnxhr444_mixed_256.mov", ("video", Tone::Plain))] {
             let m = read(name);
             assert_eq!(get(&m, "bit depth").0, "10-bit · 4:4:4 · y'cbcr or rgb by block", "{name}");
             assert!(get(&m, "color").0.starts_with("matrix bt.709 · "), "{name}: {}", get(&m, "color").0);

@@ -109,7 +109,11 @@ impl VideoLane {
             first = decoder.next(&input)?.ok_or("no picture in this file")?;
         }
         // dnx's rgb planes are red, green, blue, which ffmpeg labels as its own order (`media::dnx`)
-        let layout = first.layout(input.first_video().is_some_and(|v| v.index == stream && v.codec_name == "dnxhd"))?;
+        let mut layout = first.layout(input.first_video().is_some_and(|v| v.index == stream && v.codec_name == "dnxhd"))?;
+        if input.dnx_rgb(stream) == Some(super::dnx::levels::Levels::Video) {
+            layout.stored.full_range = false;
+            layout.video_rgb = true;
+        }
         let hidden = samples.iter().filter(|s| s.hidden).count();
         // frame n is at about place n + hidden, as `load` takes it
         let keys = if alone { Vec::new() } else { (hidden..samples.len()).filter(|&at| samples[at].key).map(|at| at - hidden).collect() };

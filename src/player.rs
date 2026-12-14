@@ -3676,7 +3676,7 @@ mod tests {
     fn dnx_rgb_is_drawn_in_its_own_colors() {
         let mut gpu = Gpu::offscreen().expect("a graphics device");
         (gpu.w, gpu.h) = (256, 144);
-        for name in ["dnxhr444_rgb_256.mov", "dnxhr444_act_rgb_256.mov", "dnxhr444_act_rgb_256.mxf", "dnxhr444_mixed_256.mov"] {
+        for name in ["dnxhr444_rgb_256.mov", "dnxhr444_act_rgb_256.mov", "dnxhr444_act_rgb_256.mxf", "dnxhr444_video_256.mxf", "dnxhr444_mixed_256.mov"] {
             let mut clip = Clip::open(&format!("{}/tests/media/{name}", env!("CARGO_MANIFEST_DIR"))).expect("open");
             clip.start(None).expect("start");
             let mut view = View::new(&gpu, clip, 60.0).expect("view");
@@ -3688,6 +3688,48 @@ mod tests {
                     let at = (y * 256 + x) * 4;
                     let got: [f32; 3] = std::array::from_fn(|c| read[at + c] as f32 / 65535.0);
                     assert!(got.iter().zip(wanted).all(|(g, w)| (g - w).abs() < 3.0 / 255.0), "{name}, the bar at {x}, {y}: {got:?}, not {wanted:?}");
+                }
+            }
+        }
+    }
+
+    /// the color bars from issue #2. set EYEPIECE_AVID to the extracted Avid_Codecs folder and run
+    /// `cargo test avid_color_bars -- --ignored`. these files stay outside the repository.
+    #[test]
+    #[ignore]
+    fn avid_color_bars() {
+        let folder = std::path::PathBuf::from(std::env::var_os("EYEPIECE_AVID").expect("the Avid_Codecs folder"));
+        let mut gpu = Gpu::offscreen().expect("a graphics device");
+        (gpu.w, gpu.h) = (1920, 1080);
+        for profile in ["LB", "SQ", "HQ", "HQX", "444"] {
+            let mut clips = vec![
+                format!("MXF_OpAtom/DNx{profile}.mxf"),
+                format!("MXF_Op1a/DNx{profile}_Op1a.mxf"),
+                format!("MXF_export/DNx{profile}.mxf"),
+                format!("MOV_export/DNx{profile}_10bit.mov"),
+            ];
+            if profile != "HQX" {
+                let depth = if profile == "444" { 12 } else { 8 };
+                clips.push(format!("MOV_export/DNx{profile}_{depth}bit.mov"));
+            }
+            for name in clips {
+                let mut clip = Clip::open(&folder.join(&name).to_string_lossy()).unwrap_or_else(|e| panic!("{name}: {e}"));
+                assert_eq!((clip.codec, clip.width, clip.height, clip.timeline.frames(), clip.rate_text().as_str()), ("dnx", 1920, 1080, 120, "24 fps"), "{name}");
+                assert_eq!(clip.clock.unwrap().at(0), "01:00:00:00", "{name}");
+                clip.start(None).expect("start");
+                let mut view = View::new(&gpu, clip, 60.0).expect("view");
+                for frame in (0..120).chain([8, 119, 0, 60, 59]) {
+                    view.transport.go(frame as i64);
+                    view.load(&gpu, Duration::from_secs(20));
+                    assert_eq!(view.shown, Some(frame), "{name}");
+                    assert!(view.fault.is_none(), "{name} frame {frame}: {:?}", view.fault);
+                }
+                let read = view.read(&gpu, 1920, 1080).expect("the frame");
+                // at the left edge of the near-black bar a y'cbcr block meets an rgb one. both have to read 11.
+                for (x, y, wanted) in [(120, 320, [191; 3]), (1500, 320, [191, 0, 0]), (410, 750, [0; 3]), (460, 930, [255; 3]), (1560, 880, [11; 3]), (1595, 880, [11; 3])] {
+                    let at = (y * 1920 + x) * 4;
+                    let got: [u8; 3] = std::array::from_fn(|c| ((read[at + c] as u32 + 128) / 257) as u8);
+                    assert!(got.iter().zip(wanted).all(|(&g, w)| g.abs_diff(w) <= 2), "{name} at {x}, {y}: {got:?}");
                 }
             }
         }

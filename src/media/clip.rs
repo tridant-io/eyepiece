@@ -1,6 +1,7 @@
 //! one open clip: what the container says about it, its exact frame times, and where its frames come from.
 
 use super::dec::Hardware;
+use super::dnx;
 use super::ff::{self, Input, Sample, Video};
 use super::hap_source::HapLane;
 use super::meta;
@@ -635,9 +636,8 @@ pub struct ForExport {
     pub rate: Option<(i64, i64)>,
     /// the matrix the player assumes for a picture of y'cbcr that states none, which its conversion to rgb takes too
     pub assumed: Option<super::color::Matrix>,
-    /// a dnx picture coded as rgb, which ffmpeg hands over in avid's order, red, green, blue, labeled as its own
-    /// order or as y'cbcr (`dnx`)
-    pub rgb: bool,
+    /// the dnx picture's rgb planes or rgb levels, where they need handling by the encoder
+    pub rgb: Option<dnx::Rgb>,
     pub codec: String,
     pub bits: u32,
     pub sound: bool,
@@ -666,12 +666,20 @@ pub fn for_export(path: &str, stop: &AtomicBool) -> Result<ForExport, String> {
         let bits = if image.samples == still::Samples::U8 { 8 } else { 16 };
         let rate = (frames > 1).then(|| image.rate.unwrap_or_else(sequence_rate));
         let name = run.as_ref().map_or_else(|| file_name(path), |run| run.name.clone());
-        return Ok(ForExport { name, width: image.width, height: image.height, frames, rate, assumed: None, rgb: false, codec: image.codec.to_string(), bits, sound: false, hdr: false, clock: None, run: run.map(|run| (run.pattern, run.first, run.missing)) });
+        return Ok(ForExport { name, width: image.width, height: image.height, frames, rate, assumed: None, rgb: None, codec: image.codec.to_string(), bits, sound: false, hdr: false, clock: None, run: run.map(|run| (run.pattern, run.first, run.missing)) });
     }
     let mut input = Input::open(path)?;
     let video = input.first_video().ok_or_else(|| format!("{path}: {NO_PICTURE}"))?;
     let (samples, shown) = stored(path, &input, &video, &Count::Read { counted: &AtomicUsize::new(0), stop })?;
-    let rgb = video.codec_name == "dnxhd" && samples.first().map(|s| super::dnx::read(path, s)).transpose()?.is_some_and(|h| h.rgb);
+    let dnx = samples.first().filter(|_| video.codec_name == "dnxhd").map(|s| dnx::read(path, s)).transpose()?;
+    let rgb = dnx.as_ref().and_then(|h| {
+        let levels = if h.rgb {
+            if input.color(video.index)[3] == 1 { dnx::levels::Levels::Video } else { dnx::levels::Levels::Full }
+        } else {
+            input.dnx_rgb(video.index)?
+        };
+        Some(dnx::Rgb { bits: h.bits, planes: h.rgb, levels })
+    });
     let (_, timeline, _) = frames(&video, samples, shown);
     let clock = own_clock(&timeline, meta::timecode_tag(&input, video.index).map(|text| (text, input.timecode_base())));
     let (width, height) = turn(&input, &video).shown((video.width, video.height));
@@ -683,8 +691,12 @@ pub fn for_export(path: &str, stop: &AtomicBool) -> Result<ForExport, String> {
         None => {
             input.probe()?;
             let tags = input.color(video.index);
-            let stated = matches!(tags[2], 1 | 5 | 6 | 9);
-            (input.depth(video.index).map_or(8, |(bits, _)| bits), matches!(tags[1], 16 | 18), (!stated && !rgb).then(|| super::color::Matrix::assumed(video.height)))
+            // an mxf descriptor can say rgb while the decoder gives us y'cbcr with the dnx frame's own matrix.
+            // an assumed matrix here would override that one in a png or hap export.
+            let matrix = dnx.as_ref().map_or(tags[2], |h| h.matrix);
+            let assumed = (!matches!(matrix, 1 | 5 | 6 | 9) && !dnx.as_ref().is_some_and(|h| h.rgb)).then(|| super::color::Matrix::assumed(video.height));
+            let bits = dnx.map_or_else(|| input.depth(video.index).map_or(8, |(bits, _)| bits), |h| h.bits);
+            (bits, matches!(tags[1], 16 | 18), assumed)
         }
     };
     let rate = timeline.rate().or_else(|| timeline.derived().and_then(|fps| typed_rate(&meta::decimal(fps, 3)).ok()));

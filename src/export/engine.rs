@@ -531,8 +531,7 @@ impl Work {
             Matrix::Bt709 => "bt709",
             Matrix::Bt2020 => "bt2020",
         });
-        let rgb = read.rgb.then_some(read.bits);
-        let args = command::args(&r, &Input { path: &path, run, timecode, matrix, rgb }, &out);
+        let args = command::args(&r, &Input { path: &path, run, timecode, matrix, rgb: read.rgb }, &out);
         let mut child = probe::spawn(probe::spawnable(&program).args(&args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())).map_err(|e| format!("ffmpeg's program did not start: {e}") + &discard(&passing, frames.as_deref()))?;
         let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
         *control.child.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
@@ -588,7 +587,7 @@ impl Work {
         control.of.store(r.count, Ordering::Relaxed);
         let (path, sound, asked) = (self.path.to_string_lossy(), r.sound.is_some(), (r.frames.0 as usize, r.frames.1 as usize));
         let passing = partial(&self.to, false);
-        let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&passing).map_err(|e| format!("{}: {e}", passing.display()))?;
+        let file = std::fs::File::create_new(&passing).map_err(|e| format!("{}: {e}", passing.display()))?;
         let made = copy::copy(&path, asked, sound, file, &self.to.to_string_lossy(), &control.done, &control.stop).and_then(|cut| copy::check(&passing.to_string_lossy(), &path, &cut, sound, &control.stop).map(|differs| (cut, differs)));
         let (cut, differs) = match made {
             Ok(made) => made,
@@ -1044,7 +1043,7 @@ mod tests {
     /// and gray read back so from each, and from both rows of a frame that mixes the two
     #[test]
     fn dnx_rgb_exports_in_its_own_colors() {
-        let clips = ["dnxhr444_rgb_256.mov", "dnxhr444_act_rgb_256.mov", "dnxhr444_act_rgb_256.mxf", "dnxhr444_mixed_256.mov"];
+        let clips = ["dnxhr444_rgb_256.mov", "dnxhr444_act_rgb_256.mov", "dnxhr444_act_rgb_256.mxf", "dnxhr444_video_256.mxf", "dnxhr444_mixed_256.mov"];
         let dir = scratch("export-dnx-rgb", &clips);
         let mut exports = list();
         for clip in clips {

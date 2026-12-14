@@ -3,6 +3,7 @@
 //! has got on its standard output (`-progress pipe:1`).
 
 use super::{Codec, Out, Picture, Quality, Recipe, PRORES};
+use crate::media::dnx::{levels::Levels, Rgb};
 use std::path::Path;
 
 /// where an encode reads: a file, or a numbered run of stills by ffmpeg's pattern and its first number
@@ -13,8 +14,8 @@ pub(crate) struct Input<'a> {
     pub(crate) timecode: Option<String>,
     /// the matrix the player assumes for a source that states none, by ffmpeg's name for it
     pub(crate) matrix: Option<&'static str>,
-    /// the depth of a dnx source coded as rgb, whose planes ffmpeg hands over in avid's order (`media::dnx`)
-    pub(crate) rgb: Option<u32>,
+    /// the dnx picture's rgb planes or rgb levels
+    pub(crate) rgb: Option<Rgb>,
 }
 
 fn ratio((n, d): (i64, i64)) -> String {
@@ -60,6 +61,10 @@ pub(crate) fn args(r: &Recipe, input: &Input, to: &Path) -> Vec<String> {
         (None, Some((n, d))) if first > 0 => put(&["-ss", &seconds(first as f64 * d as f64 / n as f64 - 0.001)]),
         _ => {}
     }
+    // keep the rgb blocks at their stored levels, just as the player's decoder does
+    if input.rgb.is_some() {
+        put(&["-color_range:v:0", "pc"]);
+    }
     put(&["-i", input.path, "-map", "0:v:0"]);
     if r.sound.is_some() {
         put(&["-map", "0:a:0"]);
@@ -76,8 +81,22 @@ pub(crate) fn args(r: &Recipe, input: &Input, to: &Path) -> Vec<String> {
     let mut filters = Vec::new();
     // dnx's red, green and blue planes, as ffmpeg's own rgb: green, blue, red. its conversion to y'cbcr, if any, by
     // bt.709, which the file it writes then states
-    if let Some(bits) = input.rgb {
-        filters.push(format!("mergeplanes=map0p=1:map1p=2:map2p=0:format=gbrp{bits}le,setparams=colorspace=bt709"));
+    if let Some(Rgb { bits, planes, levels }) = input.rgb {
+        if planes {
+            filters.push(format!("mergeplanes=map0p=1:map1p=2:map2p=0:format=gbrp{bits}le,setparams=colorspace=bt709"));
+        }
+        if levels == Levels::Video {
+            if planes {
+                let step = 1 << (bits - 8);
+                let channel = format!("(val-{})*{}/{}+0.5", 16 * step, (1 << bits) - 1, 219 * step);
+                filters.push(format!("lutrgb=r={channel}:g={channel}:b={channel}"));
+            } else {
+                // as in Layout::conversion, chroma here spans 219 steps. bring it to the 224 of video y'cbcr.
+                let mid = 1 << (bits - 1);
+                let chroma = format!("(val-{mid})*224/219+{mid}+0.5");
+                filters.push(format!("lutyuv=u={chroma}:v={chroma},setparams=range=tv"));
+            }
+        }
     }
     if let Some(rate) = r.rate.filter(|rate| Some(*rate) != r.rate_in) {
         filters.push(format!("fps={}", ratio(rate)));

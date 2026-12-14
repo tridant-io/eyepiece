@@ -8,6 +8,7 @@
 //! a frame or two past it.
 
 use super::clip::{self, Count};
+use super::dnx::levels::{self, Levels};
 use super::ff::{self, Input, Sample};
 use super::meta;
 use super::timeline::Timeline;
@@ -69,7 +70,7 @@ pub fn plan(path: &str, asked: (usize, usize), stop: &AtomicBool) -> Result<Cut,
     Source::open(path, stop)?.plan(asked)
 }
 
-/// copies frames `asked` (both kept) of the clip at `path` into `out`, a file made new for it, with the clip's sound or
+/// copies frames `asked` (both kept) of the clip at `path` into `out`, a new read/write file, with the clip's sound or
 /// without it, as the kind of file `name` names by its extension (the source's own). `done` follows how far it has got
 /// through the picture's bytes, in millionths, and setting `stop` ends the copy with an error. returns how it was cut.
 pub fn copy(path: &str, asked: (usize, usize), sound: bool, out: File, name: &str, done: &AtomicU64, stop: &AtomicBool) -> Result<Cut, String> {
@@ -153,7 +154,8 @@ pub fn copy(path: &str, asked: (usize, usize), sound: bool, out: File, name: &st
     if place.is_none() {
         return Err("the key frame is not where the file's table puts it".into());
     }
-    writer.finish()?;
+    let video_rgb_mxf = source.input.dnx_rgb(source.video) == Some(Levels::Video) && source.input.format_name() == "mxf";
+    writer.finish(video_rgb_mxf)?;
     Ok(cut)
 }
 
@@ -646,7 +648,7 @@ impl Writer {
     }
 
     /// ends the file and has the system put it on the disk.
-    fn finish(&mut self) -> Result<(), String> {
+    fn finish(&mut self, video_rgb_mxf: bool) -> Result<(), String> {
         unsafe {
             let r = ffi::av_write_trailer(self.ctx);
             ffi::avio_flush(self.pb);
@@ -656,7 +658,16 @@ impl Writer {
             if (*self.pb).error < 0 {
                 return Err(ff::err((*self.pb).error));
             }
-            (*self.out).file.sync_all().map_err(|e| e.to_string())
+            let file = &(*self.out).file;
+            if video_rgb_mxf {
+                // mxfenc.c always writes full rgb references, even when told video. its single descriptor is in
+                // the header. restore both values in the new copy before it is checked and given its final name.
+                let d = levels::mxf(file).ok_or("could not find the rgb levels in the new mxf")?;
+                let step = 1u32 << (d.bits - 8);
+                write_at(file, &(16 * step).to_be_bytes(), d.min_at).map_err(|e| e.to_string())?;
+                write_at(file, &(235 * step).to_be_bytes(), d.max_at).map_err(|e| e.to_string())?;
+            }
+            file.sync_all().map_err(|e| e.to_string())
         }
     }
 }
@@ -712,7 +723,7 @@ pub(crate) mod tests {
 
     /// copies frames `asked` of `from` to `to`, both in `dir`, and checks the copy as the player does.
     fn copied(dir: &Path, from: &str, asked: (usize, usize), sound: bool, to: &str) -> Cut {
-        let out = std::fs::OpenOptions::new().write(true).create_new(true).open(dir.join(to)).unwrap();
+        let out = File::create_new(dir.join(to)).unwrap();
         let (done, stop) = (AtomicU64::new(0), AtomicBool::new(false));
         let cut = copy(&at(dir, from), asked, sound, out, to, &done, &stop).unwrap_or_else(|e| panic!("{from}: {e}"));
         assert_eq!(plan(&at(dir, from), asked, &stop).as_ref(), Ok(&cut), "{from}: the plan is the cut");
@@ -878,6 +889,21 @@ pub(crate) mod tests {
         tidy(&dir);
     }
 
+    /// the same 444 profile carries both rgb ranges. the muxer writes full unless we restore video levels.
+    #[test]
+    fn dnx_mxf_keeps_its_rgb_levels() {
+        let clips = [("dnxhr444_video_256.mxf", Levels::Video), ("dnxhr444_act_rgb_256.mxf", Levels::Full)];
+        let dir = scratch("dnx-levels", &clips.map(|(name, _)| name));
+        for (name, wanted) in clips {
+            let to = format!("trim_{name}");
+            let cut = copied(&dir, name, (0, 0), false, &to);
+            let made = Input::open(&at(&dir, &to)).unwrap();
+            assert_eq!(made.dnx_rgb(0), Some(wanted), "{name}");
+            same_pictures(&dir, name, &to, &cut);
+        }
+        tidy(&dir);
+    }
+
     /// the source's creation time is the copy's. none of the test clips has one, so a copy of one is given it in its
     /// movie header: seconds from 1904
     #[test]
@@ -972,7 +998,7 @@ pub(crate) mod tests {
             for (asked, sound, kept) in [((0, frames - 1), false, "nosound"), ((frames / 3, 2 * frames / 3), true, "trim")] {
                 let ext = Path::new(path).extension().unwrap().to_string_lossy().into_owned();
                 let to = format!("{path}.speed_{kept}.{ext}");
-                let out = std::fs::OpenOptions::new().write(true).create_new(true).open(&to).unwrap();
+                let out = File::create_new(&to).unwrap();
                 let started = std::time::Instant::now();
                 let cut = copy(path, asked, sound, out, &to, &AtomicU64::new(0), &AtomicBool::new(false)).unwrap();
                 let took = started.elapsed();

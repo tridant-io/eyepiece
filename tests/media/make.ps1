@@ -41,6 +41,20 @@ function Find-DnxFrame([byte[]]$f, [string]$name) {
     if ($at.Count -ne 1) { throw "$($name): $($at.Count) frame headers found, not 1" }
     $at[0]
 }
+# media composer's 444 mxf stores video-level rgb and names those levels in its rgba descriptor. ffmpeg's muxer
+# always writes 0 and 1023, so set the two references to 64 and 940 and allow the color transform as above.
+$video = Out-Clip 'dnxhr444_video_256.mxf'
+ffmpeg -v error -y -f lavfi -i $bars -frames:v 1 -vf 'format=gbrp10le,lutrgb=r=64+val*876/1023:g=64+val*876/1023:b=64+val*876/1023,shuffleplanes=2:0:1' -c:v dnxhd -profile:v dnxhr_444 -pix_fmt gbrp10le -an $video
+$limited = [IO.File]::ReadAllBytes($video)
+$frame = Find-DnxFrame $limited $video
+$limited[$frame + 0x2c] = $limited[$frame + 0x2c] -bor 1
+$refs = [regex]::Matches([BitConverter]::ToString($limited), '34-06-00-04-00-00-03-FF-34-07-00-04-00-00-00-00')
+if ($refs.Count -ne 1) { throw "$($video): expected one pair of rgb references" }
+$maxAt = $refs[0].Index / 3
+$limited[$maxAt + 7] = 0xac
+$limited[$maxAt + 15] = 64
+[IO.File]::WriteAllBytes($video, $limited)
+
 function Get-DnxRows([byte[]]$f, [int]$at) {
     $n = $f[$at + 0x16c] * 256 + $f[$at + 0x16d]
     @(0..($n - 1) | ForEach-Object { $o = $at + 0x170 + 4 * $_; (($f[$o] * 256 + $f[$o + 1]) * 256 + $f[$o + 2]) * 256 + $f[$o + 3] })

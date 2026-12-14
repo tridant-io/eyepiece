@@ -8,6 +8,17 @@
 
 use super::ff::{self, Sample};
 
+pub mod levels;
+
+/// how an export gets the same rgb picture as the player. the decoder hands over separate rgb planes only if
+/// the header rules out the color transform. otherwise it combines both kinds of block into y'cbcr.
+#[derive(Clone, Copy)]
+pub struct Rgb {
+    pub bits: u32,
+    pub planes: bool,
+    pub levels: levels::Levels,
+}
+
 /// the most bytes of key and length an mxf element (klv) puts before its value: a 16-byte key and a 9-byte length.
 pub const KLV_MAX: usize = 25;
 

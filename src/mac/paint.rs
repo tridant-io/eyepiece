@@ -2,7 +2,6 @@
 
 use super::metal::{Constants, Gpu, Shader, Texture, CONSTANTS_MSL};
 use crate::media::clip::{Clip, Lane};
-use crate::media::color;
 use crate::media::dec::{Layout, Picture};
 use crate::media::hap::Tex;
 use crate::media::source::Frame;
@@ -154,7 +153,7 @@ impl Paint {
             }
             Lane::Video(video) => {
                 let layout = video.layout;
-                let c = if layout.rgb { color::rgb_planes(layout.stored) } else { color::conversion(layout.stored, layout.matrix) };
+                let c = layout.conversion();
                 let constants = Constants {
                     chroma_per_luma: [1.0 / (1 << layout.chroma_shift.0) as f32, 1.0 / (1 << layout.chroma_shift.1) as f32],
                     scale_offset: [c.y_scale, c.y_offset, c.c_scale, c.c_offset],

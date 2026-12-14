@@ -1,7 +1,7 @@
 //! ffmpeg's decoders: in software, or the system's hardware decoder writing into surfaces on the renderer's own device,
 //! so a frame is drawn where it was decoded and never copied through system memory (gate 1).
 
-use super::color::{Matrix, Stored};
+use super::color::{self, Matrix, Stored};
 use super::ff::{err, Input};
 use ffmpeg_sys_next as ffi;
 use std::ffi::{c_void, CStr};
@@ -54,6 +54,24 @@ pub struct Layout {
     /// planes of red, green and blue (avid dnx's, which ffmpeg hands over in that order, labeled otherwise:
     /// `media::dnx`), drawn with no matrix: `matrix` and `chroma_shift` say nothing then
     pub rgb: bool,
+    /// dnx rgb at video levels, decoded without scaling the rgb blocks a second time
+    pub video_rgb: bool,
+}
+
+impl Layout {
+    pub fn conversion(self) -> color::Conversion {
+        if self.rgb {
+            return color::rgb_planes(self.stored);
+        }
+        let mut c = color::conversion(self.stored, self.matrix);
+        if self.video_rgb {
+            // the color transform is on the rgb codes as stored. chroma spans the same 219 steps as luma,
+            // where ordinary video-range y'cbcr gives it 224. keep its zero at the midpoint.
+            c.c_scale *= 224.0 / 219.0;
+            c.c_offset *= 224.0 / 219.0;
+        }
+        c
+    }
 }
 
 /// one decoded frame, owned. software: its planes live in ffmpeg's buffers. hardware: it holds a decoder surface, which
@@ -137,7 +155,7 @@ impl Picture {
                 _ => (0.0, 0.5, true),
             };
             let siting = (if chroma_shift.0 > 0 { across } else { 0.0 }, if chroma_shift.1 > 0 { down } else { 0.0 });
-            Ok(Layout { hardware, stored, chroma_shift, matrix, matrix_assumed, siting, siting_assumed: siting_assumed && chroma_shift != (0, 0), alpha: matches!(samples, F::AV_PIX_FMT_YUVA444P10LE | F::AV_PIX_FMT_YUVA444P12LE), rgb })
+            Ok(Layout { hardware, stored, chroma_shift, matrix, matrix_assumed, siting, siting_assumed: siting_assumed && chroma_shift != (0, 0), alpha: matches!(samples, F::AV_PIX_FMT_YUVA444P10LE | F::AV_PIX_FMT_YUVA444P12LE), rgb, video_rgb: false })
         }
     }
 
@@ -277,6 +295,11 @@ impl Decoder {
                 return Err(err(r));
             }
             (*ctx).pkt_timebase = (*st).time_base;
+            // our ffmpeg converts each rgb block to y'cbcr. keep both kinds of block in the file's code values.
+            // the renderer expands video levels once, after the blocks have been brought together.
+            if input.dnx_rgb(stream).is_some() {
+                (*ctx).color_range = ffi::AVColorRange::AVCOL_RANGE_JPEG;
+            }
             // 0 lets ffmpeg use every core
             (*ctx).thread_count = 0;
             if one_frame_at_a_time {

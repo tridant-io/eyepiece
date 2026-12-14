@@ -59,6 +59,9 @@ needs rust (stable, msvc target) and the visual studio c++ build tools. the test
 # once: fetches our pinned lgpl ffmpeg, its source and a libclang into third_party (ignored by git)
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup.ps1
 cargo test
+# optional, with the 24 media composer clips from issue #2 extracted outside the repo
+$env:EYEPIECE_AVID = 'C:\path\to\Avid_Codecs'
+cargo test avid_color_bars -- --ignored
 cargo run --release -- wall_v012.mov
 # end to end: drives the built program (target\release) with real keys and checks what it says (a window opens for a few seconds)
 powershell -NoProfile -ExecutionPolicy Bypass -File tests\e2e.ps1

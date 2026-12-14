@@ -183,7 +183,7 @@ fn save(ask: &Ask, done: &AtomicU64, stop: &AtomicBool, (refuse, trash): (impl F
     let refused = ask.replace.then(|| refuse(&ask.path)).flatten();
     // written under a passing name of its own in the same folder, so it takes its final name in one step, and no file
     // with that name is ever half written
-    let (passing, file) = match (1..1000).map(|n| folder.join(if n == 1 { format!("{first}.part") } else { format!("{first}.{n}.part") })).find_map(|p| match std::fs::OpenOptions::new().write(true).create_new(true).open(&p) {
+    let (passing, file) = match (1..1000).map(|n| folder.join(if n == 1 { format!("{first}.part") } else { format!("{first}.{n}.part") })).find_map(|p| match std::fs::File::create_new(&p) {
         Ok(file) => Some(Ok((p, file))),
         Err(e) if e.kind() == ErrorKind::AlreadyExists => None,
         Err(e) => Some(Err(format!("{}: {e}", folder.display()))),
